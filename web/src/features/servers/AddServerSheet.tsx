@@ -24,6 +24,7 @@ import { useNow } from "../../lib/time";
 import { PasskeyError } from "../../lib/webauthn";
 import { useMay } from "../auth/may";
 import { StepUpDeclined, withStepUpIfAsked } from "../auth/stepUp";
+import { JoinOffer } from "../domains/JoinOffer";
 import { shortVersion } from "../shell/version";
 import { CopyCommand } from "../system/CopyCommand";
 import { installCommand } from "../updates/updates";
@@ -377,6 +378,10 @@ export function AddServerSheet({
         <p>
           <Trans>Your apps stay where they are. New ones ask where to run.</Trans>
         </p>
+        {connected && joinedId ? (
+          // The fleet domains it can serve, added in one plan (ADR 0145).
+          <JoinOffer server={{ serverId: joinedId, name: joinedName }} onOpen={onClose} />
+        ) : null}
       </section>
     );
   } else {

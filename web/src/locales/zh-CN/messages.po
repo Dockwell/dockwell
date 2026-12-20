@@ -18027,6 +18027,9 @@ msgstr "{server} 与其他服务器之间没有通过测试的路径"
 msgid "Nothing installed from this catalog upgrades to them."
 msgstr "从此目录安装的应用不会升级到它们。"
 
+msgid "Once an install admin sends it, Traffic path gives the record to add."
+msgstr "安装管理员发送后，流量路径会给出要添加的记录。"
+
 msgid "Once destination records are live and DNSSEC checks pass, Traffic path will show {toProvider}'s nameservers for {zone} to enter at your registrar."
 msgstr "目标记录生效且 DNSSEC 检查通过后，流量路径会显示 {toProvider} 为 {zone} 分配的域名服务器，供你在注册商处设置。"
 
@@ -18038,6 +18041,9 @@ msgstr "向 {from} 上的 {app} 开放 {on} 上 {database} 的 {port} 端口"
 
 msgid "Pauses on every placed server"
 msgstr "在每台已部署的服务器上暂停"
+
+msgid "Point {domain} at {server} too."
+msgstr "也将 {domain} 指向 {server}。"
 
 #. placeholder {0}: server.serverName
 msgid "Ports this plan would close on {0}"
@@ -18167,6 +18173,9 @@ msgstr "从 {on} 发送 Dockwell 自身的日志"
 
 msgid "Send access logs from {on}"
 msgstr "从 {on} 发送访问日志"
+
+msgid "Send it from Traffic path."
+msgstr "请在流量路径中发送。"
 
 msgid "Send logs and metrics to {host}"
 msgstr "将日志和指标发送到 {host}"
@@ -19079,6 +19088,9 @@ msgstr "{server} 曾持有它的密码。其他服务器上的 {apps} 会使用�
 msgid "{server} held its password. {apps} on other servers restarts with the new one. Restarting {database} ends the open sessions."
 msgstr "{server} 曾持有它的密码。其他服务器上的 {apps} 会使用新密码重启。重启 {database} 会结束已打开的会话。"
 
+msgid "{server} is back, and waits for {domain}'s certificate."
+msgstr "{server} 已恢复，正在等待 {domain} 的证书。"
+
 msgid "{server} is down · added when it's back"
 msgstr "{server} 已宕机 · 恢复后自动加入"
 
@@ -19097,6 +19109,9 @@ msgstr "{server} 会继续为 {domain} 提供服务，直到 DNS 不再指向它
 msgid "{server} may have held the administrator password for {database}"
 msgstr "{server} 可能保存过 {database} 的管理员密码"
 
+msgid "{server} waits for {domain}'s certificate."
+msgstr "{server} 正在等待 {domain} 的证书。"
+
 msgid "{server} won't serve {where}"
 msgstr "{server} 不会提供 {where}"
 
@@ -19105,6 +19120,9 @@ msgstr "{server} 的代理无法清除 PostgreSQL 同步复制设置"
 
 msgid "{server}'s agent is too old to check whether {app} reaches {database}"
 msgstr "{server} 的代理版本过旧，无法检查 {app} 能否连到 {database}"
+
+msgid "{server}'s records are written once it serves {domain} with its certificate."
+msgstr "{server} 使用证书为 {domain} 提供服务后，其记录才会写入。"
 
 msgid "{service} gets its own fleet address on each server it runs on."
 msgstr "{service} 在它运行的每台服务器上都有自己的集群地址。"
@@ -25776,6 +25794,9 @@ msgstr "{0} 台中有 {serving} 台在提供服务"
 msgid "{withdrawn, plural, one {# record out} other {# records out}}"
 msgstr "{withdrawn, plural, other {# 条记录已移出}}"
 
+msgid "Add ingress server"
+msgstr "添加入口服务器"
+
 msgid "Added once it can serve"
 msgstr "能提供服务后即加入"
 
@@ -25784,6 +25805,9 @@ msgstr "另一个网络占用了它入口网络的地址"
 
 msgid "As it said at {said}, over 30 s ago"
 msgstr "按它在 {said} 所报，已超过 30 秒"
+
+msgid "Can serve {offered}"
+msgstr "可服务 {offered} 个"
 
 msgid "Can't read the ingress servers"
 msgstr "无法读取入口服务器"
@@ -25812,8 +25836,14 @@ msgstr "它的代理没有运行"
 msgid "Leaving"
 msgstr "正在离开"
 
+msgid "More for {name}"
+msgstr "{name} 的更多操作"
+
 msgid "No domain of yours is served from every server yet."
 msgstr "你还没有从所有服务器提供服务的域名。"
+
+msgid "Not ingress"
+msgstr "不是入口"
 
 msgid "Not looked at yet"
 msgstr "尚未检查"
@@ -25848,6 +25878,13 @@ msgstr "于 {stops} 停止"
 msgid "Turn on the private network"
 msgstr "开启私有网络"
 
+msgid "can serve {count}"
+msgstr "可服务 {count} 个"
+
+#. placeholder {0}: s.offered
+msgid "{0, plural, one {Add to # domain} other {Add to # domains}}"
+msgstr "{0, plural, other {添加到 # 个域名}}"
+
 msgid "{count, plural, one {# domain} other {# domains}}"
 msgstr "{count, plural, other {# 个域名}}"
 
@@ -25856,6 +25893,34 @@ msgstr "{total} 台中有 {serving} 台在服务"
 
 msgid "{shared} of connections"
 msgstr "占连接的 {shared}"
+
+msgid "An install admin applies this, as it sends {name} certificate keys."
+msgstr "此变更会向 {name} 发送证书密钥，因此需由安装管理员应用。"
+
+msgid "Leaves out the domains whose keys an install admin sends."
+msgstr "不包含需由安装管理员发送密钥的域名。"
+
+msgid "No fleet domain can take {name} now."
+msgstr "目前没有集群域名可以加入 {name}。"
+
+#. placeholder {0}: others.length
+msgid "{0, plural, one {Add to the # other only} other {Add to the # others only}}"
+msgstr "{0, plural, other {仅添加到其余 # 个}}"
+
+msgid "{domain} · Added"
+msgstr "{domain} · 已添加"
+
+msgid "{domain} · Added, with its certificate key"
+msgstr "{domain} · 已添加，并发送其证书密钥"
+
+msgid "{name} can serve {domains}"
+msgstr "{name} 可服务 {domains}"
+
+msgid "{offered, plural, one {# domain} other {# domains}}"
+msgstr "{offered, plural, other {# 个域名}}"
+
+msgid "{offered, plural, one {Add to # domain} other {Add to # domains}}"
+msgstr "{offered, plural, other {添加到 # 个域名}}"
 
 msgid "<0>{server}</0> has no working path to <1>{to}</1>"
 msgstr "<0>{server}</0> 到 <1>{to}</1> 没有可用的路径"

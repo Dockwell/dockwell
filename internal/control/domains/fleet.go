@@ -281,6 +281,18 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 	if m.GetOwnerDns() && !owner {
 		return nil, authapi.Invalid(fmt.Errorf("%s needs its connected DNS provider", domain))
 	}
+	// Which servers an admin let have the domain's certificate key: one added to a
+	// route that keeps owner DNS already waits for it (ADR 0143, ADR 0145).
+	var keys map[string]map[string]bool
+	if owner {
+		if err := h.db.View(ctx, func(tx *store.Tx) error {
+			var err error
+			keys, err = revision.KeysConfirmed(ctx, tx)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+	}
 	if owner {
 		if strings.HasPrefix(domain, "*.") {
 			return nil, authapi.Invalid(errors.New(domain + " needs a connected DNS provider. Without one, its certificate can't be issued. Connect the zone in Integrations."))
@@ -361,7 +373,9 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		if owner {
 			next.Fleet.OwnerDns = true
 			var membership []revision.Note
-			on, membership = ownerMembership(br, next, on, mesh, fleet, h.now())
+			on, membership = ownerMembership(br, next, on, mesh, fleet, h.now(), func(id string) bool {
+				return !keys[id][certificate.FleetHolder(domain)]
+			})
 			notes = append(notes, membership...)
 		}
 		owner := addressOwner{br.res.Scope, br.spec.GetService()}

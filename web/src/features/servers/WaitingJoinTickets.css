@@ -48,6 +48,13 @@
   cursor: pointer;
 }
 
+/* On a phone the line is a finger's height, as it opens the rows. */
+@media (max-width: 639.98px) {
+  .servers-waiting-toggle {
+    min-height: var(--touch-target);
+  }
+}
+
 .servers-waiting-toggle:hover {
   color: var(--ink);
 }

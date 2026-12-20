@@ -1,0 +1,18 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* A server that just joined, offered for the fleet domains it can serve (ADR 0145):
+   the count and the one button, on a line under what the step says. */
+.join-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+}
+
+.join-offer > span {
+  flex: 1 1 12rem;
+  min-width: 0;
+}

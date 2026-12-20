@@ -4,6 +4,8 @@ import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
+  ChangeSchema,
+  ChangeState,
   Connection,
   DomainSchema,
   DomainServerSchema,
@@ -11,6 +13,7 @@ import {
   type IngressServerSchema,
   IngressState,
   ListIngressResponseSchema,
+  Role,
   TrafficPathSchema,
   TrafficProblem,
   type WatchServersResponse,
@@ -20,6 +23,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { anApp, ENV, places } from "../../test/apps";
+import { authState, mira } from "../../test/auth";
 import { type Api, feed, onPhone, renderAt } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
 
@@ -223,5 +227,110 @@ describe("the Ingress tab", () => {
     const tabs = await screen.findByRole("navigation", { name: "Sites and ingress" });
     await waitFor(() => expect(within(tabs).getByRole("link", { name: /Ingress/ })).toHaveTextContent("3"));
     expect(listIngress).not.toHaveBeenCalled();
+  });
+});
+
+describe("a server that joins (ADR 0145)", () => {
+  const web4 = aServer({ id: "srv_4", name: "web-4", connection: Connection.CONNECTED });
+  const offered: Row = {
+    serverId: "srv_4",
+    name: "web-4",
+    addresses: ["192.0.2.4"],
+    state: IngressState.NOT_INGRESS,
+    offered: 3,
+    need: { kind: IngressNeedKind.ADD },
+  };
+  const joined = (domains: { domain: string; added?: boolean; sendsKey?: boolean; message?: string }[]) => ({
+    change: create(ChangeSchema, { id: "chg_join", summary: "Add web-4 to fleet domains", state: ChangeState.PLANNED }),
+    domains: domains.map((d) => ({ environmentId: ENV, ...d })),
+  });
+
+  it("is offered on its own row, outside the count, and added in one plan", async () => {
+    const user = userEvent.setup();
+    const planIngressJoin = vi.fn((_req: { serverId: string; domains: string[] }) =>
+      joined([
+        { domain: "api.example.com", added: true },
+        { domain: "shop.example.com", added: true, sendsKey: true },
+        {
+          domain: "old.example.com",
+          message:
+            "old.example.com is moving to another DNS provider, so web-4 isn't added to it. Add it once the move finishes.",
+        },
+      ]),
+    );
+    renderIngress([web1, web2, web3, web4], ingress([...rows, offered]), { domains: { planIngressJoin } });
+    const list = await screen.findByRole("list", { name: "Ingress servers" });
+    expect(screen.getByText("1 of 3 serving · DNS at Cloudflare")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Ingress/ })).toHaveTextContent("3");
+    const row = within(list).getByText("web-4").closest("li") as HTMLElement;
+    expect(row).toHaveTextContent("Not ingress");
+    expect(row).toHaveTextContent("Can serve 3");
+    expect(row).not.toHaveTextContent("of connections");
+    await user.click(within(row).getByRole("button", { name: "Add to 3 domains" }));
+    expect(planIngressJoin).toHaveBeenCalledWith(
+      expect.objectContaining({ serverId: "srv_4", domains: [] }),
+      expect.anything(),
+    );
+    expect(await screen.findByText("shop.example.com · Added, with its certificate key")).toBeInTheDocument();
+    expect(screen.getByText("api.example.com · Added")).toBeInTheDocument();
+    expect(screen.getByText(/^old\.example\.com is moving to another DNS provider/)).toBeInTheDocument();
+  });
+
+  it("is a server to pick under Add ingress server", async () => {
+    const user = userEvent.setup();
+    const planIngressJoin = vi.fn((_req: { serverId: string; domains: string[] }) =>
+      joined([{ domain: "api.example.com", added: true }]),
+    );
+    renderIngress([web1, web2, web3, web4], ingress([...rows, offered]), { domains: { planIngressJoin } });
+    await user.click(await screen.findByRole("button", { name: "Add ingress server" }));
+    await user.click(await screen.findByRole("menuitem", { name: /web-4/ }));
+    await waitFor(() => expect(planIngressJoin).toHaveBeenCalledTimes(1));
+    expect(planIngressJoin.mock.calls[0]?.[0]).toMatchObject({ serverId: "srv_4" });
+  });
+
+  it("lets a developer plan alone what doesn't send a key", async () => {
+    const user = userEvent.setup();
+    const planIngressJoin = vi.fn((req: { serverId: string; domains: string[] }) =>
+      req.domains.length > 0
+        ? joined([{ domain: "api.example.com", added: true }])
+        : joined([
+            { domain: "api.example.com", added: true },
+            { domain: "shop.example.com", added: true, sendsKey: true },
+          ]),
+    );
+    renderIngress([web1, web2, web3, web4], ingress([...rows, offered]), {
+      domains: { planIngressJoin },
+      auth: { getAuthState: () => authState({ user: { ...mira, role: Role.DEVELOPER } }) },
+    });
+    const list = await screen.findByRole("list", { name: "Ingress servers" });
+    const row = within(list).getByText("web-4").closest("li") as HTMLElement;
+    await user.click(within(row).getByRole("button", { name: "Add to 3 domains" }));
+    const only = await screen.findByRole("switch", { name: "Add to the 1 other only" });
+    expect(screen.getByText("An install admin applies this, as it sends web-4 certificate keys.")).toBeInTheDocument();
+    await user.click(only);
+    await waitFor(() => expect(planIngressJoin).toHaveBeenCalledTimes(2));
+    expect(planIngressJoin.mock.calls[1]?.[0]).toMatchObject({ serverId: "srv_4", domains: ["api.example.com"] });
+  });
+
+  it("lets a phone add a server whose row needs something else first", async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const planIngressJoin = vi.fn((_req: { serverId: string; domains: string[] }) =>
+      joined([{ domain: "api.example.com", added: true }]),
+    );
+    // web-3 leaves a domain and is offered for two more; web-4 is offered for three.
+    const leaving: Row = { ...rows[2], offered: 2 } as Row;
+    renderIngress([web1, web2, web3, web4], ingress([rows[0] as Row, rows[1] as Row, leaving, offered]), {
+      domains: { planIngressJoin },
+    });
+    const list = await screen.findByRole("list", { name: "Ingress servers" });
+    const three = within(list).getByText("web-3").closest("li") as HTMLElement;
+    expect(within(three).getByRole("button", { name: "Copy records" })).toBeInTheDocument();
+    await user.click(within(three).getByRole("button", { name: "More for web-3" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Add to 2 domains" }));
+    await waitFor(() => expect(planIngressJoin).toHaveBeenCalledTimes(1));
+    expect(planIngressJoin.mock.calls[0]?.[0]).toMatchObject({ serverId: "srv_3" });
+    const four = within(list).getByText("web-4").closest("li") as HTMLElement;
+    expect(within(four).getByRole("button", { name: "Add to 3 domains" })).toBeInTheDocument();
   });
 });

@@ -132,6 +132,8 @@ func render(w io.Writer, msg proto.Message, now time.Time, deliveryZh bool) {
 		} else {
 			fmt.Fprintln(w, "No deployments remain after failover.")
 		}
+	case *dockwellv1.PlanIngressJoinResponse:
+		joinView(w, m, now, deliveryZh)
 	case *dockwellv1.ExportComposeResponse:
 		// The file alone, so it pipes into docker compose -f -. Its comments
 		// say which variables it leaves out.
@@ -2154,4 +2156,23 @@ func jailWords(j *dockwellv1.JailPlan, server string) []string {
 		return []string{"Can ban " + strings.Join(j.GetSignedInNotIgnored(), ", ") + ", signed in to " + server + " over SSH now, as this applies: it isn't in what the jail never bans (" + never + "), and fail2ban counts the failures from just before. Add it to ignore first, or apply this knowing it.", lifting}
 	}
 	return []string{"Never bans " + never + " on " + server + ". Any other address is banned once it keeps failing to sign in, yours included if it isn't one of these, counting failures from just before this applies.", lifting}
+}
+
+// joinView is a join's change, if it made one, then a line for each domain: added,
+// added with its certificate key, or left out with why (ADR 0145).
+func joinView(w io.Writer, m *dockwellv1.PlanIngressJoinResponse, now time.Time, zh bool) {
+	if c := m.GetChange(); c != nil {
+		renderChangeWithOptions(w, c, now, false, zh)
+		fmt.Fprintln(w)
+	}
+	for _, d := range m.GetDomains() {
+		switch {
+		case d.GetAdded() && d.GetSendsKey():
+			fmt.Fprintf(w, "%s\tadded, with its certificate key\n", d.GetDomain())
+		case d.GetAdded():
+			fmt.Fprintf(w, "%s\tadded\n", d.GetDomain())
+		default:
+			fmt.Fprintf(w, "%s\tleft out: %s\n", d.GetDomain(), d.GetMessage())
+		}
+	}
 }

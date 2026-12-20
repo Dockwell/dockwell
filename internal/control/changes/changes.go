@@ -247,7 +247,10 @@ func (h *Handler) ProposeChange(ctx context.Context, req *connect.Request[dockwe
 // words for, as a project it brings to life with an ID its services take, and
 // what the plan should say beside its steps.
 type Also struct {
-	SendCertificate      string
+	SendCertificate string
+	// Join is the server a join adds to fleet domains, whose plan may hold only a
+	// join's own steps (revision.Proposal.Join, ADR 0145).
+	Join                 string
 	SummaryMessage       *dockwellv1.ChangeSummary
 	ClientSummaryMessage *dockwellv1.ChangeSummary
 	// ExternalAccess permits managed rule names in SetDatabaseExternalAccess.
@@ -329,6 +332,17 @@ func (h *Handler) Propose(ctx context.Context, summary string, edits []*dockwell
 	return h.proposeAlso(ctx, who, summary, edits, field, also)
 }
 
+// Preflight plans edits as Propose does, and keeps nothing: no change is made.
+// A join asks it of each domain on its own (ADR 0145). Its error is the plan's
+// refusal, as the API says it.
+func (h *Handler) Preflight(ctx context.Context, summary string, edits []*dockwellv1.Edit, also Also) (*revision.Plan, error) {
+	who, _, err := by(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return h.planAlso(ctx, who, summary, edits, nil, also, true)
+}
+
 // ApplyOwned starts applying a planned change proposed by a resource's own
 // service handler (such as GitDeployKeyService), after that handler has run
 // its own role and step-up checks.
@@ -357,6 +371,15 @@ func (h *Handler) DiscardOwned(ctx context.Context, changeID string) error {
 }
 
 func (h *Handler) proposeAlso(ctx context.Context, who revision.By, summary string, in []*dockwellv1.Edit, field func(*scope.ChoiceError, string) string, also Also) (*dockwellv1.Change, error) {
+	plan, err := h.planAlso(ctx, who, summary, in, field, also, false)
+	if err != nil {
+		return nil, err
+	}
+	return h.change(ctx, plan.Change)
+}
+
+// planAlso plans edits as a change, and with preflight keeps nothing.
+func (h *Handler) planAlso(ctx context.Context, who revision.By, summary string, in []*dockwellv1.Edit, field func(*scope.ChoiceError, string) string, also Also, preflight bool) (*revision.Plan, error) {
 	fail := func(err error) error {
 		var choice *scope.ChoiceError
 		if field != nil && errors.As(err, &choice) {
@@ -452,15 +475,20 @@ func (h *Handler) proposeAlso(ctx context.Context, who revision.By, summary stri
 		also.SummaryMessage = changesummary.New(changesummary.ChangeAutoUpdates, map[string]string{"name": name})
 		summary = changesummary.English(also.SummaryMessage)
 	}
-	plan, err := h.engine.Propose(ctx, revision.Proposal{
-		SendCertificate: also.SendCertificate, Summary: summary, SummaryMessage: also.SummaryMessage, ClientSummaryMessage: also.ClientSummaryMessage, ClientSummaryRefs: clientSummaryRefs,
+	proposal := revision.Proposal{
+		SendCertificate: also.SendCertificate, Join: also.Join, Summary: summary, SummaryMessage: also.SummaryMessage, ClientSummaryMessage: also.ClientSummaryMessage, ClientSummaryRefs: clientSummaryRefs,
 		Actor: who.Actor, Via: who.Via, Edits: slices.Concat(also.Edits, edits), Notes: also.Notes, IfNothing: also.IfNothing, Intent: also.Intent,
 		SkipBackup: also.SkipBackup, BackUp: also.BackUp, BackUpOne: also.BackUpOne, Empties: also.Empties, Records: also.Records,
-	})
+	}
+	propose := h.engine.Propose
+	if preflight {
+		propose = h.engine.Preflight
+	}
+	plan, err := propose(ctx, proposal)
 	if err != nil {
 		return nil, fail(err)
 	}
-	return h.change(ctx, plan.Change)
+	return plan, nil
 }
 
 // checkRawCustomCaddyEdit refuses project edits outside WebsiteService that add or

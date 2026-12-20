@@ -5,6 +5,8 @@ package changes
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/place"
@@ -24,6 +26,9 @@ func Narrow(ctx context.Context, tx *store.Tx, c *dockwellv1.Change) error {
 	caller, ok := place.CallerFrom(ctx)
 	if !ok || store.RoleRank(place.Holds(caller.Grants, place.Install)) >= store.RoleRank(store.RoleAdmin) {
 		return nil
+	}
+	if err := narrowKeys(ctx, tx, caller, c.GetPlan()); err != nil {
+		return err
 	}
 	pl := place.NewPlacer(tx)
 	items, err := pl.Items(ctx, c.GetId())
@@ -200,4 +205,66 @@ func heldPlaces(ctx context.Context, tx *store.Tx, grants []store.Grant) (map[st
 		}
 	}
 	return out, nil
+}
+
+// narrowKeys keeps, of each certificate key a plan sends, the names of the domains
+// the caller can read, and nothing of the rest, not even how many: a server's own
+// certificate and a shared one can name another project's domains. A shared
+// certificate itself is named to an install admin alone, as a trace names it (ADR
+// 0144, ADR 0145). Its holder is a server's ID for a server's own certificate,
+// fleet.<domain> for a fleet domain's, and the shared certificate otherwise.
+func narrowKeys(ctx context.Context, tx *store.Tx, caller place.Caller, plan *dockwellv1.Plan) error {
+	if plan == nil {
+		return nil
+	}
+	reads := map[string]bool{}
+	readable := func(domain string) (bool, error) {
+		if ok, seen := reads[domain]; seen {
+			return ok, nil
+		}
+		places, err := place.Domain(ctx, tx, domain)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return false, err
+		}
+		ok := slices.ContainsFunc(places, func(p place.Place) bool { return place.Holds(caller.Grants, p) != "" })
+		reads[domain] = ok
+		return ok, nil
+	}
+	narrow := func(list []*dockwellv1.HostAccess) error {
+		for _, a := range list {
+			if a.GetKind() != dockwellv1.HostAccessKind_HOST_ACCESS_KIND_CERTIFICATE_KEY {
+				continue
+			}
+			if a.GetDetail() != "" {
+				var kept []string
+				for _, name := range strings.Split(a.GetDetail(), ", ") {
+					ok, err := readable(name)
+					if err != nil {
+						return err
+					}
+					if ok {
+						kept = append(kept, name)
+					}
+				}
+				a.Detail = strings.Join(kept, ", ")
+			}
+			if holder := a.GetAddress(); holder != "" && !strings.HasPrefix(holder, "fleet.") && !strings.HasPrefix(holder, "srv_") {
+				a.Address = ""
+			}
+		}
+		return nil
+	}
+	for _, r := range plan.GetResources() {
+		if err := narrow(r.GetHostAccess()); err != nil {
+			return err
+		}
+	}
+	for _, sp := range plan.GetServers() {
+		for _, st := range sp.GetSteps() {
+			if err := narrow(st.GetHostAccess()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

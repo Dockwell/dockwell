@@ -14,6 +14,8 @@ import {
   EventKind,
   FieldOp,
   GetVersionResponseSchema,
+  IngressNeedKind,
+  IngressState,
   JoinReach,
   JoinTicketState,
   PlanAction,
@@ -572,6 +574,45 @@ describe("Servers", () => {
       expect(within(sheet).getByRole("link", { name: "Open web-3" })).toHaveAttribute("href", "/servers/srv_3");
       expect(sheet).not.toHaveTextContent("TICKET");
       await expectAccessible(sheet);
+    });
+
+    it("offers a server that joined for the fleet domains it can serve, in one plan (ADR 0145)", async () => {
+      stubPasskeys();
+      const user = userEvent.setup();
+      const api = tickets(JoinReach.ANYWHERE, [
+        {},
+        { state: JoinTicketState.JOINED, serverId: "srv_3", serverName: "web-3" },
+      ]);
+      const planIngressJoin = vi.fn((_req: { serverId: string }) => ({
+        change: create(ChangeSchema, { id: "chg_join", summary: "Add web-3 to 2 domains", state: ChangeState.PLANNED }),
+        domains: [{ domain: "shop.example.com", added: true }],
+      }));
+      const web3 = web2({ id: "srv_3", name: "web-3", connection: Connection.CONNECTED });
+      renderServers([web1, web2(), web3], "/servers", {
+        ...release,
+        ...passkey([]),
+        servers: api.servers,
+        domains: {
+          listIngress: () => ({
+            servers: [
+              {
+                serverId: "srv_3",
+                name: "web-3",
+                state: IngressState.NOT_INGRESS,
+                offered: 2,
+                need: { kind: IngressNeedKind.ADD },
+              },
+            ],
+          }),
+          planIngressJoin,
+        },
+      });
+      await user.click(await screen.findByRole("button", { name: "Add server" }));
+      const sheet = await screen.findByRole("dialog", { name: "Add a server" });
+      expect(await within(sheet).findByText("web-3 can serve 2 domains", {}, { timeout: 5000 })).toBeVisible();
+      await user.click(within(sheet).getByRole("button", { name: "Add to 2 domains" }));
+      await waitFor(() => expect(planIngressJoin).toHaveBeenCalledTimes(1));
+      expect(planIngressJoin.mock.calls[0]?.[0]).toMatchObject({ serverId: "srv_3" });
     });
 
     describe("with no passkey for this address (#869)", () => {

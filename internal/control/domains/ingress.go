@@ -156,15 +156,43 @@ func (h *Handler) ListIngress(ctx context.Context, _ *connect.Request[dockwellv1
 		h.judgeIngress(ctx, r, servers[id], raw[id], domains, keys, mesh, admin, now)
 		res.Servers = append(res.Servers, r)
 	}
+	// Servers offered for fleet domains they aren't on, counted over those the
+	// caller may plan (ADR 0145): a row of its own for one on none of them, the
+	// count beside its state for one that is.
+	offered, err := h.offers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for id, n := range offered {
+		if n == 0 {
+			continue
+		}
+		if r := rows[id]; r != nil {
+			r.Offered = n
+			if r.GetNeed() == nil {
+				r.Need = &dockwellv1.IngressNeed{Kind: dockwellv1.IngressNeedKind_INGRESS_NEED_KIND_ADD}
+			}
+			continue
+		}
+		r := row(id)
+		r.State, r.Offered = dockwellv1.IngressState_INGRESS_STATE_NOT_INGRESS, n
+		r.Need = &dockwellv1.IngressNeed{Kind: dockwellv1.IngressNeedKind_INGRESS_NEED_KIND_ADD}
+		res.Servers = append(res.Servers, r)
+	}
 	h.shareIngress(res.Servers, raw, domains)
 	slices.SortFunc(res.Servers, func(a, b *dockwellv1.IngressServer) int {
 		return cmp.Or(cmp.Compare(a.GetRegion(), b.GetRegion()), cmp.Compare(a.GetName(), b.GetName()))
 	})
-	res.Summary.Total = uint32(len(res.Servers)) //nolint:gosec // a fleet's servers
 	for _, r := range res.Servers {
-		if s := r.GetState(); s == dockwellv1.IngressState_INGRESS_STATE_SERVING || s == dockwellv1.IngressState_INGRESS_STATE_SERVING_SOME {
+		switch r.GetState() {
+		case dockwellv1.IngressState_INGRESS_STATE_NOT_INGRESS:
+			// Not ingress for any of them: not counted among the ingress servers.
+			continue
+		case dockwellv1.IngressState_INGRESS_STATE_SERVING, dockwellv1.IngressState_INGRESS_STATE_SERVING_SOME:
 			res.Summary.Serving++
+		default:
 		}
+		res.Summary.Total++
 	}
 	return connect.NewResponse(res), nil
 }

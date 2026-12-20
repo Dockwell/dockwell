@@ -86,11 +86,24 @@ func dropLeaving(rt *resourcev1.Route, id string) bool {
 	return len(old) != len(rt.Fleet.Leaving)
 }
 
+// returnWaiting is the note of a server back on an owner-kept domain that waits
+// for its certificate: no records to set yet, and where to send it.
+func returnWaiting(ref resource.Ref, domain, name string) revision.Note {
+	return revision.Note{
+		Ref: ref, Reason: "owner_dns_return_waits_key", Names: []string{domain, name},
+		Message: name + " is back, and waits for " + domain + "'s certificate. Send it from Traffic path.",
+	}
+}
+
 func ownerJoin(ref resource.Ref, domain, name, ip string) revision.Note {
 	return revision.Note{Ref: ref, Reason: "owner_dns_join", Names: []string{domain, name, ip}, Message: fmt.Sprintf("Add %s to %s's DNS. Until you do, %s serves no visitors.", ip, domain, name)}
 }
 
-func ownerMembership(br *boundRoute, next *resourcev1.Route, on []string, mesh map[string]bool, fleet []*dockwellv1.Server, now time.Time) ([]string, []revision.Note) {
+// ownerMembership marks servers leaving an owner-kept route and notes each one
+// added or leaving. waits, when set, says a server added to a route that keeps
+// owner DNS already has no key for its certificate, so it gets no records to set
+// until it has (ADR 0145).
+func ownerMembership(br *boundRoute, next *resourcev1.Route, on []string, mesh map[string]bool, fleet []*dockwellv1.Server, now time.Time, waits func(string) bool) ([]string, []revision.Note) {
 	var notes []revision.Note
 	domain := next.GetDomain()
 	for _, s := range fleet {
@@ -109,6 +122,10 @@ func ownerMembership(br *boundRoute, next *resourcev1.Route, on []string, mesh m
 				}
 			}
 			next.Fleet.Leaving = append(next.Fleet.Leaving, &resourcev1.RouteFleetLeaving{ServerId: id, SinceUnix: since})
+		}
+		if has && br.spec.GetFleet().GetOwnerDns() && waits != nil && waits(id) {
+			notes = append(notes, ownerWaiting(resource.Ref{Kind: route.Kind, Name: br.res.Name, Scope: br.res.Scope}, domain, name))
+			continue
 		}
 		for _, a := range publicOf(s) {
 			ip := a.String()

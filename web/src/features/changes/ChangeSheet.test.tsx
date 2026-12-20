@@ -1642,6 +1642,32 @@ describe("the plan sheet", () => {
       expect(sheet).not.toHaveTextContent(/slot|isn't ingress|offline/);
     });
 
+    it("says what a join does for each domain, with a domain Dockwell doesn't keep's addresses to copy (ADR 0145)", async () => {
+      const plan = fleetPlan();
+      if (!plan.plan) throw new Error("fleetPlan has no plan");
+      plan.plan.notes = [
+        note("ingress_join_by_hand", `Point ${d} at 198.51.100.9 too.`, [d, "web-4", "198.51.100.9"]),
+        note(
+          "ingress_join_records",
+          "web-4's records are written once it serves api.example.com with its certificate.",
+          ["api.example.com", "web-4"],
+        ),
+        note("owner_dns_waits_key", "web-4 waits for own.example.org's certificate.", ["own.example.org", "web-4"]),
+      ];
+      renderRouted(plan);
+      const sheet = await screen.findByRole("dialog", { name: /plan/i });
+      expect(await within(sheet).findByText(`Point ${d} at web-4 too.`)).toBeInTheDocument();
+      expect(within(sheet).getByRole("button", { name: "Copy the address" })).toBeInTheDocument();
+      expect(within(sheet).queryByRole("link", { name: "Connect Cloudflare" })).toBeNull();
+      expect(
+        within(sheet).getByText("web-4's records are written once it serves api.example.com with its certificate."),
+      ).toBeInTheDocument();
+      expect(
+        within(sheet).getByText("Once an install admin sends it, Traffic path gives the record to add."),
+      ).toBeInTheDocument();
+      expect(sheet).not.toHaveTextContent("198.51.100.9 too");
+    });
+
     it("gives the addresses to copy, and leaves out Connect where a connected zone holds the domain", async () => {
       const plan = fleetPlan();
       if (!plan.plan) throw new Error("fleetPlan has no plan");

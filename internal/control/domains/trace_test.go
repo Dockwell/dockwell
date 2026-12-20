@@ -28,6 +28,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/certificate"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
+	"github.com/dockwell/dockwell/internal/resource/host"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/resource/service"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -62,6 +63,10 @@ type traceStand struct {
 	// apply plans and applies edits on the stand's engine.
 	apply func(edits ...revision.Edit)
 	org   string
+	// The stand's engine, its agents and its kinds, for a join's plans (ADR 0145).
+	eng    *revision.Engine
+	agents *answeringAgents
+	kinds  *resource.Registry
 }
 
 func (s *traceStand) now() time.Time {
@@ -77,10 +82,25 @@ func (s *traceStand) advance(d time.Duration) {
 }
 
 // answeringAgents are agents that answer HTTP-01 challenges, as a domain whose
-// records you keep asks of its servers (ADR 0143).
-type answeringAgents struct{}
+// records you keep asks of its servers (ADR 0143), but for a server a test has
+// taken offline or whose agent doesn't answer.
+type answeringAgents struct {
+	mu       sync.Mutex
+	offline  map[string]bool
+	noAnswer map[string]bool
+}
 
-func (answeringAgents) Agent(string) (resource.Agent, bool) { return answeringAgent{}, true }
+func (a *answeringAgents) Agent(id string) (resource.Agent, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.offline[id] {
+		return nil, false
+	}
+	if a.noAnswer[id] {
+		return anAgent{}, true
+	}
+	return answeringAgent{}, true
+}
 
 type traceAgents struct{ s *traceStand }
 
@@ -114,8 +134,9 @@ func newTraceStand(t *testing.T, b store.Backend) *traceStand {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	kinds := resource.NewRegistry(&dnsprovider.Type{}, &service.Driver{}, &route.Driver{}, certificate.Type{})
-	e := revision.New(db, kinds, answeringAgents{}, secretstest.Keeper(db, kinds), logger)
+	kinds := resource.NewRegistry(&dnsprovider.Type{}, &service.Driver{}, &route.Driver{}, certificate.Type{}, &host.Driver{})
+	agents := &answeringAgents{offline: map[string]bool{}, noAnswer: map[string]bool{}}
+	e := revision.New(db, kinds, agents, secretstest.Keeper(db, kinds), logger)
 	apply := func(edits ...revision.Edit) {
 		t.Helper()
 		p, err := e.Propose(t.Context(), revision.Proposal{Summary: "stand", Actor: "usr_test", Edits: edits})
@@ -136,7 +157,7 @@ func newTraceStand(t *testing.T, b store.Backend) *traceStand {
 		}
 		return tr
 	}
-	s := &traceStand{db: db, clock: now, conclusive: true, guarded: true, answers: map[string]map[string]uint32{}, serving: map[string]bool{}, apply: apply}
+	s := &traceStand{db: db, clock: now, conclusive: true, guarded: true, answers: map[string]map[string]uint32{}, serving: map[string]bool{}, apply: apply, eng: e, agents: agents, kinds: kinds}
 	org := tree().Organization.ID
 	s.org = org
 	s.projA, s.envA = tree().Projects[0].ID, tree().Projects[0].Environments[0].ID
