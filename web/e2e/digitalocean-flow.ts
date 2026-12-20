@@ -142,7 +142,7 @@ async function connectAndDisconnect(page: Page, origin: string, step: (what: str
   step("DigitalOcean: the scopes copied as listed, and the connection planned, applied with the passkey and connected");
   await card.getByRole("button", { name: "Disconnect" }).click();
   await plan.getByText(/keep running at DigitalOcean, and keep billing/).waitFor({ timeout: 30_000 });
-  await plan.getByRole("button", { name: /Delete digitalocean|Apply plan/ }).click();
+  await plan.getByRole("button", { name: "Disconnect DigitalOcean" }).click();
   await plan.getByRole("button", { name: "Done" }).waitFor({ timeout: 30_000 });
   await plan.getByRole("button", { name: "Done" }).click();
   await card.getByText("Not connected").waitFor({ timeout: 15_000 });

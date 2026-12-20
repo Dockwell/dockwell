@@ -197,9 +197,17 @@ export function routeWhereOf(planned: PlannedResource): string | undefined {
   return `${domain}${path?.to || path?.from || ""}`;
 }
 
+/** A cloud provider's connection by the name the product gives it, such as Hetzner Cloud (ADR 0125, ADR 0146). */
+const CLOUD_PROJECTS: Record<string, string> = { hetzner: "Hetzner Cloud", digitalocean: "DigitalOcean" };
+
+export function cloudProjectName(name: string): string {
+  return CLOUD_PROJECTS[name] ?? name;
+}
+
 /**
- * What a person calls what a plan changes: a route's domain, which they typed, not the name made from it, and a
- * server's host by its server's name, from serverName where it's known (ADR 0091).
+ * What a person calls what a plan changes: a route's domain, which they typed, not the name made from it, a
+ * server's host by its server's name, from serverName where it's known (ADR 0091), and a cloud provider's
+ * connection by the provider's name.
  */
 export function shownName(
   planned: PlannedResource | undefined,
@@ -208,6 +216,7 @@ export function shownName(
   if (!planned) return "";
   if (planned.resource?.kind === "route") return routeWhereOf(planned) ?? planned.resource.name;
   if (planned.resource?.kind === "server.host") return serverName?.(planned.resource.scope) ?? planned.resource.name;
+  if (planned.resource?.kind === "cloud.project") return cloudProjectName(planned.resource.name);
   // A database's external rule goes by what it's for, such as "External access to db, allow", not
   // its name made from the database's ID (#849's L5).
   if (planned.resource?.kind === "firewall.rule" && /^external-[0-9a-z]+-(allow|deny)$/.test(planned.resource.name)) {

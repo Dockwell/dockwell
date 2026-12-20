@@ -876,13 +876,17 @@ function ChangeSheet({
     ...(plan?.servers ?? []).map((s) => s.serverName),
   ];
   const serverName = plan?.removes?.serverName;
+  // Deleting a cloud provider's connection alone is disconnecting it, as its summary says.
+  const disconnects = deleting && changing(plan).length === 1 && changing(plan)[0]?.resource?.kind === "cloud.project";
   const applyWords = serverName
     ? t`Remove ${serverName}`
-    : deleting
-      ? changing(plan).length === 1
-        ? t`Delete ${subject}`
-        : plural(changing(plan).length, { one: "Delete # resource", other: "Delete # resources" })
-      : t`Apply plan`;
+    : disconnects
+      ? t`Disconnect ${subject}`
+      : deleting
+        ? changing(plan).length === 1
+          ? t`Delete ${subject}`
+          : plural(changing(plan).length, { one: "Delete # resource", other: "Delete # resources" })
+        : t`Apply plan`;
 
   const applyButton = (
     <Button

@@ -14630,6 +14630,9 @@ msgstr "正在取消 {name} 在 {server} 上的开机启动"
 msgid "Discarded"
 msgstr "已丢弃"
 
+msgid "Disconnect {subject}"
+msgstr "断开 {subject}"
+
 msgid "Docker actions applied"
 msgstr "Docker 操作已执行"
 

@@ -14635,6 +14635,9 @@ msgstr "Disabling {name} at boot on {server}"
 msgid "Discarded"
 msgstr "Discarded"
 
+msgid "Disconnect {subject}"
+msgstr "Disconnect {subject}"
+
 msgid "Docker actions applied"
 msgstr "Docker actions applied"
 
