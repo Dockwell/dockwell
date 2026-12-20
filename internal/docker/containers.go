@@ -578,6 +578,12 @@ func (c *Client) eachContainer(ctx context.Context, filters map[string][]string,
 
 // eachListed reads Docker's list as it comes.
 func (c *Client) eachListed(ctx context.Context, filters map[string][]string, each func(*ContainerSummary) error, bounds ...bool) error {
+	return readContainerList(ctx, c, filters, len(bounds) > 0 && bounds[0], func() *ContainerSummary {
+		return new(ContainerSummary)
+	}, each)
+}
+
+func readContainerList[T any](ctx context.Context, c *Client, filters map[string][]string, bounded bool, next func() *T, each func(*T) error) error {
 	q, err := listQuery(filters)
 	if err != nil {
 		return err
@@ -594,7 +600,7 @@ func (c *Client) eachListed(ctx context.Context, filters map[string][]string, ea
 	defer discard(res.Body)
 	read := func(err error) error { return fmt.Errorf("can't read Docker's list of containers: %w", err) }
 	var body io.Reader = res.Body
-	if len(bounds) > 0 && bounds[0] {
+	if bounded {
 		body = io.LimitReader(body, maxInventoryBytes)
 	}
 	dec := json.NewDecoder(body)
@@ -602,11 +608,11 @@ func (c *Client) eachListed(ctx context.Context, filters map[string][]string, ea
 		return read(err)
 	}
 	for dec.More() {
-		var s ContainerSummary
-		if err := dec.Decode(&s); err != nil {
+		s := next()
+		if err := dec.Decode(s); err != nil {
 			return read(err)
 		}
-		if err := each(&s); err != nil {
+		if err := each(s); err != nil {
 			return err
 		}
 	}

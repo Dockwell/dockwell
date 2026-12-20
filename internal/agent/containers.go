@@ -48,8 +48,8 @@ func containers(ctx context.Context, client *docker.Client, call *agentv1.Contai
 	}
 	out := &agentv1.ContainersResult{}
 	size := 0
-	err := client.EachContainer(ctx, containerFilter(call.GetContainer()), func(s *docker.ContainerSummary) error {
-		if kind, ok := s.Labels[docker.LabelIngress]; ok {
+	err := client.EachContainerListing(ctx, containerFilter(call.GetContainer()), func(s *docker.ContainerListing) error {
+		if kind, ok := s.Ingress(); ok {
 			if kind == "caddy" && call.GetContainer() == ingress.ContainerName && slices.Contains(s.Names, "/"+ingress.ContainerName) {
 				out.IngressId = s.ID
 			}
@@ -58,16 +58,7 @@ func containers(ctx context.Context, client *docker.Client, call *agentv1.Contai
 		}
 		// A helper lives for one backup or restore, and a drill's database for one
 		// check of a backup: nobody's to look at.
-		if _, ok := s.Labels[docker.LabelVolumeTool]; ok {
-			return nil
-		}
-		if _, ok := s.Labels[docker.LabelDrill]; ok {
-			return nil
-		}
-		if _, ok := s.Labels[docker.LabelCopy]; ok {
-			return nil
-		}
-		if _, ok := s.Labels[docker.LabelProbe]; ok {
+		if s.IsHelper() {
 			return nil
 		}
 		c := serverContainer(s)
@@ -308,19 +299,17 @@ func containerFilter(ref string) map[string][]string { return docker.Exactly(ref
 // serverContainer is what the API says of a container: a list's fields, and of its
 // labels only those that say which Compose project it is in, as anything else in
 // them can hold what a person meant to keep to themselves.
-func serverContainer(s *docker.ContainerSummary) *dockwellv1.ServerContainer {
+func serverContainer(s *docker.ContainerListing) *dockwellv1.ServerContainer {
 	c := &dockwellv1.ServerContainer{
 		Id:             s.ID,
 		Name:           plainName(s.Names),
 		Image:          s.Image,
 		State:          containerState(s.State),
 		Status:         s.Status,
-		ComposeProject: s.Labels[docker.LabelProject],
-		ComposeService: s.Labels[docker.LabelService],
-		OneOff:         s.Labels[docker.LabelOneoff] == "True",
-	}
-	if s.Created > 0 {
-		c.CreateTime = timestamppb.New(time.Unix(s.Created, 0))
+		ComposeProject: s.Labels.Project,
+		ComposeService: s.Labels.Service,
+		OneOff:         s.Labels.OneOff == "True",
+		CreateTime:     containerCreatedAt(s.Created),
 	}
 	ports := publishedPorts(s.Ports)
 	c.MorePorts = int32(max(len(ports)-listEach, 0)) //nolint:gosec // a container has far fewer than that
@@ -329,6 +318,13 @@ func serverContainer(s *docker.ContainerSummary) *dockwellv1.ServerContainer {
 	c.MoreMounts = int32(max(len(mounts)-listEach, 0)) //nolint:gosec // a container has far fewer than that
 	c.Mounts = mounts[:min(len(mounts), listEach)]
 	return c
+}
+
+func containerCreatedAt(created int64) *timestamppb.Timestamp {
+	if created <= 0 {
+		return nil
+	}
+	return timestamppb.New(time.Unix(created, 0))
 }
 
 // plainName is a container's own name, without Docker's leading slash. A list also

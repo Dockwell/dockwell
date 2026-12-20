@@ -36,6 +36,15 @@ func TestAListHoldsNoneOfWhatAContainerKeepsToItself(t *testing.T) {
 		ID: "c1", Name: "/" + docker.CopyPrefix + "blog-1",
 		Config: docker.Config{Image: "acme/shop:1", Labels: map[string]string{docker.LabelOneoff: "True", docker.LabelCopy: "blog"}},
 	})
+	e.AddContainer(docker.Container{
+		ID: "d1", Name: "/outside",
+		Config: docker.Config{Labels: map[string]string{
+			strings.ToUpper(docker.LabelProject): "other", strings.ToUpper(docker.LabelCopy): "not-a-helper",
+		}},
+	})
+	e.AddContainer(docker.Container{
+		ID: "e1", Name: "/empty-helper-label", Config: docker.Config{Labels: map[string]string{docker.LabelProbe: ""}},
+	})
 	found, err := containers(t.Context(), e.Client(), &agentv1.ContainersCall{})
 	if err != nil {
 		t.Fatal(err)
@@ -47,13 +56,20 @@ func TestAListHoldsNoneOfWhatAContainerKeepsToItself(t *testing.T) {
 	if strings.Contains(string(wire), "hunter2") {
 		t.Errorf("the list carries a value a plan wouldn't show: %v", found)
 	}
-	if len(found.GetContainers()) != 1 {
+	if len(found.GetContainers()) != 2 {
 		t.Fatalf("listed %v", found.GetContainers())
 	}
-	c := found.GetContainers()[0]
+	listed := make(map[string]*dockwellv1.ServerContainer, 2)
+	for _, c := range found.GetContainers() {
+		listed[c.GetName()] = c
+	}
+	c := listed["shop"]
 	if c.GetName() != "shop" || c.GetImage() != "acme/shop:1" || c.GetComposeProject() != "shopstack" || c.GetComposeService() != "shop" || !c.GetOneOff() ||
 		c.GetState() != dockwellv1.ContainerState_CONTAINER_STATE_RUNNING {
 		t.Errorf("listed %v", c)
+	}
+	if other := listed["outside"]; other == nil || other.GetComposeProject() != "" || other.GetComposeService() != "" || other.GetOneOff() {
+		t.Errorf("outside's labels read as %v", other)
 	}
 	for _, r := range e.Seen() {
 		if !strings.HasPrefix(r, "GET ") {
