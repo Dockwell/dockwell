@@ -282,9 +282,10 @@ func TestOwnerDNSOfflineAdditionChecksLastHello(t *testing.T) {
 		ctx := t.Context()
 		db, _ := storetest.Open(t, b)
 		now := time.Now()
-		const id = "web-3"
+		// Its ID isn't its name: what a person reads names it (ADR 0145's review).
+		const id = "srv_3"
 		if err := db.Update(ctx, func(tx *store.Tx) error {
-			return tx.CreateServer(ctx, store.Server{ID: id, Name: id, CreatedAt: now, CertSerial: "3", CertNotAfter: now.Add(time.Hour)})
+			return tx.CreateServer(ctx, store.Server{ID: id, Name: "web-3", CreatedAt: now, CertSerial: "3", CertNotAfter: now.Add(time.Hour)})
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -292,10 +293,14 @@ func TestOwnerDNSOfflineAdditionChecksLastHello(t *testing.T) {
 		e := &Engine{db: db, agents: agents}
 		owner := &resourcev1.Route{Domain: "shop.example.com", Fleet: &resourcev1.RouteFleet{OwnerDns: true}}
 		r := &PublishRoute{Before: owner, After: owner, Servers: []string{id}}
-		check := func(allowed bool) {
+		check := func(allowed bool, words ...string) {
 			t.Helper()
+			said := "Update the agent on web-3, then plan this again"
+			if len(words) > 0 {
+				said = words[0]
+			}
 			err := e.checkFleetProof(ctx, &keyContext{}, r, "shop", nil)
-			if (err == nil) != allowed || err != nil && !strings.Contains(err.Error(), "Update the agent on web-3, then plan this again") {
+			if (err == nil) != allowed || err != nil && !strings.Contains(err.Error(), said) {
 				t.Fatalf("allowed %t, got %v", allowed, err)
 			}
 		}
@@ -307,7 +312,8 @@ func TestOwnerDNSOfflineAdditionChecksLastHello(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		check(true) // Never reported.
+		// Never reported: no evidence it answers, so not added (ADR 0145).
+		check(false, "Dockwell can't tell whether web-3 answers certificate checks. Bring web-3 back, then plan this again")
 		report(false)
 		check(false)
 		r.PreviousServers = r.Servers

@@ -692,7 +692,12 @@ type Note struct {
 
 // Proposal is a set of edits someone wants to make.
 type Proposal struct {
-	SendCertificate          string
+	SendCertificate string
+	// Join is the server a join adds to fleet domains (ADR 0145): its plan holds
+	// only a join's own steps, checked here, and again as it commits.
+	Join string
+	// preflight plans it and stores nothing (Engine.Preflight).
+	preflight                bool
 	promotionRecovery        *promotionRecovery
 	previewProvenance        *previewProvenanceMeta
 	previewTeardown          *previewTeardownPlan
@@ -828,7 +833,13 @@ type Intent struct {
 
 // Plan is what applying a change would do.
 type Plan struct {
-	SendCertificate   string                       `json:",omitempty"`
+	SendCertificate string `json:",omitempty"`
+	// Join is the server a join adds to fleet domains (ADR 0145), whose commit
+	// checks the plan again for a join's own steps.
+	Join string `json:",omitempty"`
+	// JoinUndone is the server a rollback of a join takes back off its routes,
+	// whose plan holds no step for any other server's records (ADR 0145).
+	JoinUndone        string                       `json:",omitempty"`
 	WaveRules         uint32                       `json:",omitempty"`
 	WaveConstraints   []*dockwellv1.WaveConstraint `json:",omitempty"`
 	PromotionRecovery *promotionRecovery           `json:",omitempty"`
@@ -1793,7 +1804,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 			return nil, err
 		}
 	}
-	plan, err := e.plan(ctx, changeID, items, false, planWith{sendCertificate: p.SendCertificate, drains: p.Drains, loss: p.LossMove, fleetMove: p.FleetMove, removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo, previewProvenance: p.previewProvenance, previewTeardown: p.previewTeardown, previewDeployGuard: p.previewDeployGuard, previewShareOp: p.previewShareOp, previewStripSharedValues: p.previewStripSharedValues})
+	plan, err := e.plan(ctx, changeID, items, false, planWith{join: p.Join, sendCertificate: p.SendCertificate, drains: p.Drains, loss: p.LossMove, fleetMove: p.FleetMove, removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo, previewProvenance: p.previewProvenance, previewTeardown: p.previewTeardown, previewDeployGuard: p.previewDeployGuard, previewShareOp: p.previewShareOp, previewStripSharedValues: p.previewStripSharedValues})
 	if err != nil {
 		return nil, err
 	}
@@ -1942,6 +1953,11 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 				plan.Defers = append(plan.Defers, s)
 			}
 		}
+	}
+	if p.preflight {
+		// Planned in full, kept nowhere: a join asks of each domain whether it would
+		// plan on its own before one change holds them all (ADR 0145).
+		return plan, nil
 	}
 	if p.PinDockerArchive != nil {
 		if err := p.PinDockerArchive(ctx, changeID); err != nil {
@@ -3818,7 +3834,7 @@ func itOrThem(n int) string {
 // A rollback's plan never fails for an agent: one that can't plan now is
 // planned from its server's last known desired state, like an offline
 // one, and its steps wait for Resume to plan them against the server.
-func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollback bool, with planWith) (*Plan, error) {
+func (e *Engine) planItems(ctx context.Context, changeID string, items []item, rollback bool, with planWith) (*Plan, error) {
 	if len(items) == 1 && items[0].signInRepairServer != "" {
 		return e.planSignInRepair(ctx, changeID, &items[0])
 	}
@@ -5866,7 +5882,15 @@ func (e *Engine) rollBack(ctx context.Context, failed store.Change, edits []Edit
 		return nil, err
 	}
 	// A rollback has no plan until commitOwned makes it, and then reads that one.
-	r, err := e.commitOwned(ctx, c, moveForRollback(took), items, system, &newChangePlan{because: because, summaryMessage: wrappedSummary(changesummary.RollBack, took.plan)})
+	asked := moveForRollback(took)
+	if took.plan != nil && took.plan.Join != "" {
+		// A join's rollback undoes the join alone (ADR 0145).
+		if asked == nil {
+			asked = &planRead{plan: &Plan{}}
+		}
+		asked.plan.JoinUndone = took.plan.Join
+	}
+	r, err := e.commitOwned(ctx, c, asked, items, system, &newChangePlan{because: because, summaryMessage: wrappedSummary(changesummary.RollBack, took.plan)})
 	if err != nil {
 		e.letGo(ctx, c.ID)
 	}
@@ -6120,6 +6144,11 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 				return err
 			}
 			if err := drainSees(ctx, tx.Tx, plan); err != nil {
+				return err
+			}
+			// Nor may a server a join adds have been cordoned, drained or set to
+			// leave since, or lost the answering an owner-kept route needs (ADR 0145).
+			if err := e.stillJoins(ctx, tx.Tx, c, plan, items); err != nil {
 				return err
 			}
 		}
@@ -8615,6 +8644,27 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 		resumePreviewStrip = planned.plan.PreviewStripSharedValues
 	}
 	plan, err := e.plan(ctx, c.ID, items, false, planWith{fleetMove: move, moveCleanup: cutover, removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan, previewProvenance: resumePreviewProv, previewTeardown: resumePreviewTD, previewDeployGuard: resumePreviewGuard, previewShareOp: resumePreviewShare, previewStripSharedValues: resumePreviewStrip})
+	if err == nil && plan.Join != "" {
+		// A join resumed is checked as it was as it committed: its server may not
+		// have been cordoned, drained or set to leave since (ADR 0145).
+		err = e.db.View(ctx, func(tx *store.Tx) error {
+			if err := e.stillJoins(ctx, tx, c, plan, items); err != nil {
+				return joinRefused{err}
+			}
+			return nil
+		})
+	}
+	if refused := (joinRefused{}); errors.As(err, &refused) && ctx.Err() == nil {
+		// Nothing more of it runs: it fails, with the refusal's words, before any
+		// step it has left, and what it committed goes back.
+		defer e.letGo(ctx, changeID)
+		e.track(c.ID, before)
+		at := resource.Ref{}
+		if len(items) > 0 {
+			at = items[0].ref
+		}
+		return nil, e.fail(ctx, c, at, refused.error, refused.Error())
+	}
 	if err != nil {
 		defer e.letGo(ctx, changeID)
 		if len(items) > 0 && !slices.ContainsFunc(items, func(it item) bool { return !it.resumeDNSMove }) && ctx.Err() == nil {

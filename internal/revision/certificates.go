@@ -307,24 +307,40 @@ func (e *Engine) checkPublishingCertificates(ctx context.Context, items []item, 
 
 // Prefer a connected agent's Hello. Undo and direct edits may add an
 // offline server, so check its last report too. A build version alone
-// cannot identify the capabilities of a development build.
-func (e *Engine) canAddChallengeServer(ctx context.Context, id string) (bool, error) {
+// cannot identify the capabilities of a development build. known says there was
+// evidence either way: only a report that says so allows it, as a server whose
+// last report doesn't say may not answer, and would hold up the domain's
+// renewals (ADR 0145).
+func (e *Engine) canAddChallengeServer(ctx context.Context, id string) (supported, known bool, err error) {
 	if e.agents != nil {
 		if agent, connected := e.agents.Agent(id); connected {
 			capable, ok := agent.(interface{ AnswersChallenges() bool })
-			return ok && capable.AnswersChallenges(), nil
+			return ok && capable.AnswersChallenges(), true, nil
 		}
 	}
 	if e.db == nil {
-		return true, nil
+		return true, true, nil
 	}
-	var allowed bool
-	err := e.db.View(ctx, func(tx *store.Tx) error {
-		supported, known, err := tx.ChallengeSupport(ctx, id)
-		allowed = !known || supported
+	err = e.db.View(ctx, func(tx *store.Tx) error {
+		supported, known, err = tx.ChallengeSupport(ctx, id)
 		return err
 	})
-	return allowed, err
+	return supported && known, known, err
+}
+
+// serverName is a server's name for what a person reads, or its ID when the store
+// can't say.
+func (e *Engine) serverName(ctx context.Context, id string) string {
+	name := id
+	if e.db != nil {
+		_ = e.db.View(ctx, func(tx *store.Tx) error {
+			if s, err := tx.GetServer(ctx, id); err == nil && s.Name != "" {
+				name = s.Name
+			}
+			return nil
+		})
+	}
+	return name
 }
 
 // checkFleetProof checks a single control-plane proof for the entire fleet.
@@ -364,12 +380,16 @@ func (e *Engine) checkFleetProof(ctx context.Context, keys *keyContext, r *Publi
 			if slices.Contains(r.PreviousServers, id) {
 				continue
 			}
-			supported, err := e.canAddChallengeServer(ctx, id)
+			supported, known, err := e.canAddChallengeServer(ctx, id)
 			if err != nil {
 				return err
 			}
+			name := e.serverName(ctx, id)
+			if !known {
+				return fault.New(ErrInvalid, "Dockwell can't tell whether %s answers certificate checks. Bring %s back, then plan this again", name, name)
+			}
 			if !supported {
-				return fault.New(ErrInvalid, "Update the agent on %s, then plan this again", id)
+				return fault.New(ErrInvalid, "Update the agent on %s, then plan this again", name)
 			}
 		}
 		return nil

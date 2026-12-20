@@ -51,6 +51,9 @@ type Rollout struct {
 // takes out of the fleet (ADR 0090), and the rollout a change was proposed with
 // or the waves it was planned in (ADR 0094).
 type planWith struct {
+	// join is the server a proposal joins to fleet domains (Proposal.Join); a
+	// commit and a resume read it from the plan reviewed or resumed (ADR 0145).
+	join            string
 	sendCertificate string
 	reviewed        *Plan
 	drains          []string

@@ -302,6 +302,26 @@ service DomainService {
     option (google.api.http) = {get: "/v1/domains/ingress"};
   }
 
+  // PlanIngressJoin plans adding a server that joined to the fleet domains it's
+  // offered for, as one change: each domain planned on its own first, those that
+  // can't take it left out with why, and the plan holding only the server's own
+  // routes and records. Its certificate keys go as any fleet plan's do. See
+  // docs/adr/0145-servers-that-join-fleet-ingress.md.
+  rpc PlanIngressJoin(PlanIngressJoinRequest) returns (PlanIngressJoinResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
+    option (dockwell.v1.min_role_protected) = NEEDS_DEVELOPER;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {
+      noun: "domains"
+      verb: "add-ingress"
+    };
+    option (google.api.http) = {
+      post: "/v1/domains/ingress/{server_id}:join"
+      body: "*"
+    };
+  }
+
   // RenewCertificate requests an immediate certificate renewal for a domain,
   // respecting certificate authority rate limits. Refuses when renewal is not
   // yet due unless force is set, explaining why.
@@ -2806,6 +2826,9 @@ message IngressServer {
   google.protobuf.Timestamp stops_at = 13;
   // Not serving for its ingress: what's wrong, as a code.
   IngressProblem ingress_problem = 14;
+  // How many of the caller's fleet domains it could be added to (ADR 0145).
+  // Numbered in ADR 0145's block, 800 to 809.
+  uint32 offered = 800;
 }
 
 // IngressState is how an ingress server stands.
@@ -2821,6 +2844,8 @@ enum IngressState {
   INGRESS_STATE_LEAVING = 4;
   // Its fleet status is older than 30 s (read_at), so how it serves isn't known.
   INGRESS_STATE_UNKNOWN = 5;
+  // It's on none of the caller's fleet domains, and offered for some (offered).
+  INGRESS_STATE_NOT_INGRESS = 800;
 }
 
 // IngressDomain is one fleet domain a server is on, or awaited by.
@@ -2858,4 +2883,39 @@ enum IngressNeedKind {
   INGRESS_NEED_KIND_PRIVATE_NETWORK = 4;
   // It's leaving, and DNS still sends visitors to it.
   INGRESS_NEED_KIND_COPY_RECORDS = 5;
+  // It can be added to fleet domains it isn't on (offered).
+  INGRESS_NEED_KIND_ADD = 800;
+}
+
+// PlanIngressJoinRequest names a server to add to the fleet domains it's offered
+// for.
+message PlanIngressJoinRequest {
+  // The server, by ID.
+  string server_id = 1;
+  // The domains to add it to; empty is every domain it's offered for that the
+  // caller may plan.
+  repeated string domains = 2;
+  // What the change is for, for the timeline. Empty says what it does.
+  string summary = 3;
+}
+
+// PlanIngressJoinResponse is the change, and a line for each domain.
+message PlanIngressJoinResponse {
+  // The change, planned, with its plan; unset when no domain could take it.
+  Change change = 1;
+  repeated IngressJoinDomain domains = 2;
+}
+
+// IngressJoinDomain is what a join does for one domain.
+message IngressJoinDomain {
+  string domain = 1;
+  // The domain's environment, by ID.
+  string environment_id = 2;
+  // The change adds the server to it.
+  bool added = 3;
+  // Adding it sends the server the domain's certificate key for the first time,
+  // which only an install admin may apply.
+  bool sends_key = 4;
+  // Left out: why, with what to do. Added: what to know, or empty.
+  string message = 5;
 }

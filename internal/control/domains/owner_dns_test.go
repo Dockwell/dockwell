@@ -47,6 +47,12 @@ func (f *answeringFleet) Agent(id string) (resource.Agent, bool) {
 type reviewReturn struct {
 	returnsEngine
 	accepted bool
+	notes    []revision.Note
+}
+
+func (r *reviewReturn) Propose(ctx context.Context, p revision.Proposal) (*revision.Plan, error) {
+	r.notes = append(r.notes, p.Notes...)
+	return r.returnsEngine.Propose(ctx, p)
 }
 
 func (r *reviewReturn) Apply(ctx context.Context, change string) error {
@@ -144,7 +150,7 @@ func testOwnerDNSLifecycle(t *testing.T, backend store.Backend) {
 	}
 	servers[1].Connection = v1.Connection_CONNECTION_CONNECTED
 	ret := &Returns{DB: h.db, Decoder: keeper, Engine: eng, Logger: h.logger, Ready: func(string) bool { return true }, Answers: h.Fleet.AnswersChallenges, Owner: o, Mesh: func() map[string]bool { return map[string]bool{a: true, b: true} }}
-	reviewOffline := func() {
+	reviewOffline := func(waits bool) {
 		t.Helper()
 		fleet.disconnected.Store(true)
 		review := &reviewReturn{returnsEngine: eng}
@@ -152,10 +158,17 @@ func testOwnerDNSLifecycle(t *testing.T, backend store.Backend) {
 		if err := ret.Once(ctx); err != nil || !review.accepted {
 			t.Fatalf("automatic plan with one disconnected ingress: %v", err)
 		}
+		// web-3 has no key yet: its note says it waits, and gives no record to set
+		// (ADR 0145).
+		if waits && !slices.ContainsFunc(review.notes, func(n revision.Note) bool {
+			return n.Message == "web-3 is back, and waits for shop.example.com's certificate. Send it from Traffic path."
+		}) || slices.ContainsFunc(review.notes, func(n revision.Note) bool { return strings.Contains(n.Message, "192.0.2.3") }) {
+			t.Fatalf("a waiting return's notes: %v", review.notes)
+		}
 		ret.Engine = eng
 		fleet.disconnected.Store(false)
 	}
-	reviewOffline()
+	reviewOffline(true)
 	if err = ret.Once(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -266,11 +279,11 @@ func testOwnerDNSLifecycle(t *testing.T, backend store.Backend) {
 	}
 	br := &binding.routes[0]
 	dropped := proto.CloneOf(br.spec)
-	ids, notes := ownerMembership(br, dropped, []string{a}, nil, servers, now)
+	ids, notes := ownerMembership(br, dropped, []string{a}, nil, servers, now, nil)
 	if len(ids) != 1 || len(notes) != 1 || notes[0].Reason != "owner_dns_off_mesh" || len(dropped.Fleet.Leaving) != 0 {
 		t.Fatalf("off mesh: %v %v", ids, notes)
 	}
-	ids, notes = ownerMembership(br, dropped, []string{a}, ret.Mesh(), servers, now)
+	ids, notes = ownerMembership(br, dropped, []string{a}, ret.Mesh(), servers, now, nil)
 	if len(ids) != 2 || len(notes) != 1 || notes[0].Reason != "owner_dns_leaving" || len(dropped.Fleet.Leaving) != 1 {
 		t.Fatalf("on mesh: %v %v", ids, notes)
 	}
@@ -319,7 +332,7 @@ func testOwnerDNSLifecycle(t *testing.T, backend store.Backend) {
 	now = now.Add(3 * time.Minute)
 	hold() // Four minutes absent, with one minute left on the A record.
 	now = now.Add(time.Minute)
-	reviewOffline()
+	reviewOffline(false)
 	servers[1].Connection = v1.Connection_CONNECTION_CONNECTED
 	assigned[b] = []netip.Addr{netip.MustParseAddr("192.0.2.3")}
 	if err = ret.Once(ctx); err != nil {

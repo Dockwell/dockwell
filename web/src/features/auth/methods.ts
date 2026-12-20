@@ -254,6 +254,7 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "DomainService.traceRequest": "read",
   "DomainService.planDnsProviderMove": "may",
   "DomainService.planFleetDomain": "may",
+  "DomainService.planIngressJoin": "may",
   "DomainService.planTestAddress": "may",
   "DomainService.previewTestAddress": "may",
   "DomainService.listSigninProviders": "read",

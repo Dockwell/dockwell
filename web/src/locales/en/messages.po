@@ -18032,6 +18032,9 @@ msgstr "No tested path connects {server} to another server"
 msgid "Nothing installed from this catalog upgrades to them."
 msgstr "Nothing installed from this catalog upgrades to them."
 
+msgid "Once an install admin sends it, Traffic path gives the record to add."
+msgstr "Once an install admin sends it, Traffic path gives the record to add."
+
 msgid "Once destination records are live and DNSSEC checks pass, Traffic path will show {toProvider}'s nameservers for {zone} to enter at your registrar."
 msgstr "Once destination records are live and DNSSEC checks pass, Traffic path will show {toProvider}'s nameservers for {zone} to enter at your registrar."
 
@@ -18043,6 +18046,9 @@ msgstr "Opens {database}'s port {port} on {on} to {app} on {from}"
 
 msgid "Pauses on every placed server"
 msgstr "Pauses on every placed server"
+
+msgid "Point {domain} at {server} too."
+msgstr "Point {domain} at {server} too."
 
 #. placeholder {0}: server.serverName
 msgid "Ports this plan would close on {0}"
@@ -18172,6 +18178,9 @@ msgstr "Send Dockwell's own logs from {on}"
 
 msgid "Send access logs from {on}"
 msgstr "Send access logs from {on}"
+
+msgid "Send it from Traffic path."
+msgstr "Send it from Traffic path."
 
 msgid "Send logs and metrics to {host}"
 msgstr "Send logs and metrics to {host}"
@@ -19084,6 +19093,9 @@ msgstr "{server} held its password. {apps} on other servers restarts with the ne
 msgid "{server} held its password. {apps} on other servers restarts with the new one. Restarting {database} ends the open sessions."
 msgstr "{server} held its password. {apps} on other servers restarts with the new one. Restarting {database} ends the open sessions."
 
+msgid "{server} is back, and waits for {domain}'s certificate."
+msgstr "{server} is back, and waits for {domain}'s certificate."
+
 msgid "{server} is down · added when it's back"
 msgstr "{server} is down · added when it's back"
 
@@ -19102,6 +19114,9 @@ msgstr "{server} keeps serving {domain} until DNS stops pointing at it, then sto
 msgid "{server} may have held the administrator password for {database}"
 msgstr "{server} may have held the administrator password for {database}"
 
+msgid "{server} waits for {domain}'s certificate."
+msgstr "{server} waits for {domain}'s certificate."
+
 msgid "{server} won't serve {where}"
 msgstr "{server} won't serve {where}"
 
@@ -19110,6 +19125,9 @@ msgstr "{server}'s agent cannot clear PostgreSQL's synchronous setting"
 
 msgid "{server}'s agent is too old to check whether {app} reaches {database}"
 msgstr "{server}'s agent is too old to check whether {app} reaches {database}"
+
+msgid "{server}'s records are written once it serves {domain} with its certificate."
+msgstr "{server}'s records are written once it serves {domain} with its certificate."
 
 msgid "{service} gets its own fleet address on each server it runs on."
 msgstr "{service} gets its own fleet address on each server it runs on."
@@ -25781,6 +25799,9 @@ msgstr "{serving} of {0} serving"
 msgid "{withdrawn, plural, one {# record out} other {# records out}}"
 msgstr "{withdrawn, plural, one {# record out} other {# records out}}"
 
+msgid "Add ingress server"
+msgstr "Add ingress server"
+
 msgid "Added once it can serve"
 msgstr "Added once it can serve"
 
@@ -25789,6 +25810,9 @@ msgstr "Another network holds its ingress network's addresses"
 
 msgid "As it said at {said}, over 30 s ago"
 msgstr "As it said at {said}, over 30 s ago"
+
+msgid "Can serve {offered}"
+msgstr "Can serve {offered}"
 
 msgid "Can't read the ingress servers"
 msgstr "Can't read the ingress servers"
@@ -25817,8 +25841,14 @@ msgstr "Its proxy isn't running"
 msgid "Leaving"
 msgstr "Leaving"
 
+msgid "More for {name}"
+msgstr "More for {name}"
+
 msgid "No domain of yours is served from every server yet."
 msgstr "No domain of yours is served from every server yet."
+
+msgid "Not ingress"
+msgstr "Not ingress"
 
 msgid "Not looked at yet"
 msgstr "Not looked at yet"
@@ -25853,6 +25883,13 @@ msgstr "Stops at {stops}"
 msgid "Turn on the private network"
 msgstr "Turn on the private network"
 
+msgid "can serve {count}"
+msgstr "can serve {count}"
+
+#. placeholder {0}: s.offered
+msgid "{0, plural, one {Add to # domain} other {Add to # domains}}"
+msgstr "{0, plural, one {Add to # domain} other {Add to # domains}}"
+
 msgid "{count, plural, one {# domain} other {# domains}}"
 msgstr "{count, plural, one {# domain} other {# domains}}"
 
@@ -25861,6 +25898,34 @@ msgstr "{serving} of {total} serving"
 
 msgid "{shared} of connections"
 msgstr "{shared} of connections"
+
+msgid "An install admin applies this, as it sends {name} certificate keys."
+msgstr "An install admin applies this, as it sends {name} certificate keys."
+
+msgid "Leaves out the domains whose keys an install admin sends."
+msgstr "Leaves out the domains whose keys an install admin sends."
+
+msgid "No fleet domain can take {name} now."
+msgstr "No fleet domain can take {name} now."
+
+#. placeholder {0}: others.length
+msgid "{0, plural, one {Add to the # other only} other {Add to the # others only}}"
+msgstr "{0, plural, one {Add to the # other only} other {Add to the # others only}}"
+
+msgid "{domain} · Added"
+msgstr "{domain} · Added"
+
+msgid "{domain} · Added, with its certificate key"
+msgstr "{domain} · Added, with its certificate key"
+
+msgid "{name} can serve {domains}"
+msgstr "{name} can serve {domains}"
+
+msgid "{offered, plural, one {# domain} other {# domains}}"
+msgstr "{offered, plural, one {# domain} other {# domains}}"
+
+msgid "{offered, plural, one {Add to # domain} other {Add to # domains}}"
+msgstr "{offered, plural, one {Add to # domain} other {Add to # domains}}"
 
 msgid "<0>{server}</0> has no working path to <1>{to}</1>"
 msgstr "<0>{server}</0> has no working path to <1>{to}</1>"

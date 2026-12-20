@@ -1534,3 +1534,23 @@ func TestPlanViewSaysWhereANeedComesFrom(t *testing.T) {
 		t.Errorf("the project's row reads:\n%s", got)
 	}
 }
+
+// A join prints its change, then a line for each domain, the ones it left out
+// among them, with why (ADR 0145).
+func TestAJoinPrintsEachDomainWithItsChange(t *testing.T) {
+	var buf bytes.Buffer
+	Render(&buf, &dockwellv1.PlanIngressJoinResponse{
+		Change: &dockwellv1.Change{Id: "chg_join", Summary: "Add web-4 to 2 domains", State: dockwellv1.ChangeState_CHANGE_STATE_PLANNED},
+		Domains: []*dockwellv1.IngressJoinDomain{
+			{Domain: "api.example.com", Added: true},
+			{Domain: "shop.example.com", Added: true, SendsKey: true},
+			{Domain: "docs.example.com", Message: "docs.example.com is moving to another DNS provider, so web-4 isn't added to it. Add it once the move finishes."},
+		},
+	}, time.Now())
+	out := buf.String()
+	for _, want := range []string{"chg_join", "api.example.com\tadded\n", "shop.example.com\tadded, with its certificate key\n", "docs.example.com\tleft out: docs.example.com is moving"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the join's output has no %q:\n%s", want, out)
+		}
+	}
+}

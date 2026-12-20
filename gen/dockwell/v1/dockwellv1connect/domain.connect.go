@@ -86,6 +86,9 @@ const (
 	// DomainServiceListIngressProcedure is the fully-qualified name of the DomainService's ListIngress
 	// RPC.
 	DomainServiceListIngressProcedure = "/dockwell.v1.DomainService/ListIngress"
+	// DomainServicePlanIngressJoinProcedure is the fully-qualified name of the DomainService's
+	// PlanIngressJoin RPC.
+	DomainServicePlanIngressJoinProcedure = "/dockwell.v1.DomainService/PlanIngressJoin"
 	// DomainServiceRenewCertificateProcedure is the fully-qualified name of the DomainService's
 	// RenewCertificate RPC.
 	DomainServiceRenewCertificateProcedure = "/dockwell.v1.DomainService/RenewCertificate"
@@ -188,6 +191,12 @@ type DomainServiceClient interface {
 	// action the caller may take. Shares are summed only over the caller's
 	// domains. See docs/adr/0144-trace-a-request-computed-and-the-ingress-tab.md.
 	ListIngress(context.Context, *connect.Request[v1.ListIngressRequest]) (*connect.Response[v1.ListIngressResponse], error)
+	// PlanIngressJoin plans adding a server that joined to the fleet domains it's
+	// offered for, as one change: each domain planned on its own first, those that
+	// can't take it left out with why, and the plan holding only the server's own
+	// routes and records. Its certificate keys go as any fleet plan's do. See
+	// docs/adr/0145-servers-that-join-fleet-ingress.md.
+	PlanIngressJoin(context.Context, *connect.Request[v1.PlanIngressJoinRequest]) (*connect.Response[v1.PlanIngressJoinResponse], error)
 	// RenewCertificate requests an immediate certificate renewal for a domain,
 	// respecting certificate authority rate limits. Refuses when renewal is not
 	// yet due unless force is set, explaining why.
@@ -327,6 +336,12 @@ func NewDomainServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		planIngressJoin: connect.NewClient[v1.PlanIngressJoinRequest, v1.PlanIngressJoinResponse](
+			httpClient,
+			baseURL+DomainServicePlanIngressJoinProcedure,
+			connect.WithSchema(domainServiceMethods.ByName("PlanIngressJoin")),
+			connect.WithClientOptions(opts...),
+		),
 		renewCertificate: connect.NewClient[v1.RenewCertificateRequest, v1.RenewCertificateResponse](
 			httpClient,
 			baseURL+DomainServiceRenewCertificateProcedure,
@@ -367,6 +382,7 @@ type domainServiceClient struct {
 	listTrafficPaths     *connect.Client[v1.ListTrafficPathsRequest, v1.ListTrafficPathsResponse]
 	traceRequest         *connect.Client[v1.TraceRequestRequest, v1.TraceRequestResponse]
 	listIngress          *connect.Client[v1.ListIngressRequest, v1.ListIngressResponse]
+	planIngressJoin      *connect.Client[v1.PlanIngressJoinRequest, v1.PlanIngressJoinResponse]
 	renewCertificate     *connect.Client[v1.RenewCertificateRequest, v1.RenewCertificateResponse]
 	setCustomCertificate *connect.Client[v1.SetCustomCertificateRequest, v1.SetCustomCertificateResponse]
 	downloadCertificate  *connect.Client[v1.DownloadCertificateRequest, v1.DownloadCertificateResponse]
@@ -455,6 +471,11 @@ func (c *domainServiceClient) TraceRequest(ctx context.Context, req *connect.Req
 // ListIngress calls dockwell.v1.DomainService.ListIngress.
 func (c *domainServiceClient) ListIngress(ctx context.Context, req *connect.Request[v1.ListIngressRequest]) (*connect.Response[v1.ListIngressResponse], error) {
 	return c.listIngress.CallUnary(ctx, req)
+}
+
+// PlanIngressJoin calls dockwell.v1.DomainService.PlanIngressJoin.
+func (c *domainServiceClient) PlanIngressJoin(ctx context.Context, req *connect.Request[v1.PlanIngressJoinRequest]) (*connect.Response[v1.PlanIngressJoinResponse], error) {
+	return c.planIngressJoin.CallUnary(ctx, req)
 }
 
 // RenewCertificate calls dockwell.v1.DomainService.RenewCertificate.
@@ -563,6 +584,12 @@ type DomainServiceHandler interface {
 	// action the caller may take. Shares are summed only over the caller's
 	// domains. See docs/adr/0144-trace-a-request-computed-and-the-ingress-tab.md.
 	ListIngress(context.Context, *connect.Request[v1.ListIngressRequest]) (*connect.Response[v1.ListIngressResponse], error)
+	// PlanIngressJoin plans adding a server that joined to the fleet domains it's
+	// offered for, as one change: each domain planned on its own first, those that
+	// can't take it left out with why, and the plan holding only the server's own
+	// routes and records. Its certificate keys go as any fleet plan's do. See
+	// docs/adr/0145-servers-that-join-fleet-ingress.md.
+	PlanIngressJoin(context.Context, *connect.Request[v1.PlanIngressJoinRequest]) (*connect.Response[v1.PlanIngressJoinResponse], error)
 	// RenewCertificate requests an immediate certificate renewal for a domain,
 	// respecting certificate authority rate limits. Refuses when renewal is not
 	// yet due unless force is set, explaining why.
@@ -698,6 +725,12 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	domainServicePlanIngressJoinHandler := connect.NewUnaryHandler(
+		DomainServicePlanIngressJoinProcedure,
+		svc.PlanIngressJoin,
+		connect.WithSchema(domainServiceMethods.ByName("PlanIngressJoin")),
+		connect.WithHandlerOptions(opts...),
+	)
 	domainServiceRenewCertificateHandler := connect.NewUnaryHandler(
 		DomainServiceRenewCertificateProcedure,
 		svc.RenewCertificate,
@@ -752,6 +785,8 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 			domainServiceTraceRequestHandler.ServeHTTP(w, r)
 		case DomainServiceListIngressProcedure:
 			domainServiceListIngressHandler.ServeHTTP(w, r)
+		case DomainServicePlanIngressJoinProcedure:
+			domainServicePlanIngressJoinHandler.ServeHTTP(w, r)
 		case DomainServiceRenewCertificateProcedure:
 			domainServiceRenewCertificateHandler.ServeHTTP(w, r)
 		case DomainServiceSetCustomCertificateProcedure:
@@ -833,6 +868,10 @@ func (UnimplementedDomainServiceHandler) TraceRequest(context.Context, *connect.
 
 func (UnimplementedDomainServiceHandler) ListIngress(context.Context, *connect.Request[v1.ListIngressRequest]) (*connect.Response[v1.ListIngressResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.ListIngress is not implemented"))
+}
+
+func (UnimplementedDomainServiceHandler) PlanIngressJoin(context.Context, *connect.Request[v1.PlanIngressJoinRequest]) (*connect.Response[v1.PlanIngressJoinResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.PlanIngressJoin is not implemented"))
 }
 
 func (UnimplementedDomainServiceHandler) RenewCertificate(context.Context, *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResponse], error) {

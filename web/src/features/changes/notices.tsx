@@ -1772,6 +1772,36 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
         const [domain, server] = note.names;
         return { key, title: t`DNS no longer points ${domain} at ${server}, so it stops serving the domain` };
       }
+      // A server that joins a fleet domain (ADR 0145): where its records come from,
+      // and the addresses to point a domain Dockwell doesn't keep at, to copy.
+      case "ingress_join_records": {
+        const [domain, server] = note.names;
+        return { key, title: t`${server}'s records are written once it serves ${domain} with its certificate.` };
+      }
+      case "ingress_join_by_hand": {
+        const [domain = "", server = "", ...addresses] = note.names;
+        return {
+          key,
+          title: t`Point ${domain} at ${server} too.`,
+          detail: <ByHandActions addresses={addresses} connected />,
+        };
+      }
+      case "owner_dns_waits_key": {
+        const [domain, server] = note.names;
+        return {
+          key,
+          title: t`${server} waits for ${domain}'s certificate.`,
+          detail: t`Once an install admin sends it, Traffic path gives the record to add.`,
+        };
+      }
+      case "owner_dns_return_waits_key": {
+        const [domain, server] = note.names;
+        return {
+          key,
+          title: t`${server} is back, and waits for ${domain}'s certificate.`,
+          detail: t`Send it from Traffic path.`,
+        };
+      }
       case "fleet_records_by_hand": {
         // After the domain, "zone" where a connected zone holds it, then the addresses to point it at (#1049, D3).
         const [domain = "", zone = "", ...addresses] = note.names;

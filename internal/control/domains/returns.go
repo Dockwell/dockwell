@@ -19,6 +19,7 @@ import (
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/fleetingress"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/certificate"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
@@ -227,13 +228,28 @@ func (r *Returns) Once(ctx context.Context) error {
 			edits, notes, summary = returning(group, ready, mesh, fleet)
 			if group[0].spec.GetFleet().GetOwnerDns() && r.Owner != nil && len(edits) > 0 {
 				// A return may still need its key. Describe the DNS step
-				// instead of claiming this server already serves visitors.
+				// instead of claiming this server already serves visitors, and
+				// for one still waiting for its key, no records to set: an
+				// address in DNS for it would send visitors nowhere (ADR 0145).
 				addresses := r.Owner.Records.Addresses()
+				var keys map[string]map[string]bool
+				if err := r.DB.View(ctx, func(tx *store.Tx) error {
+					var err error
+					keys, err = revision.KeysConfirmed(ctx, tx)
+					return err
+				}); err != nil {
+					errs = append(errs, err)
+					continue
+				}
 				var updated []revision.Note
 				for i := range notes {
 					n := &notes[i]
 					if n.Reason != ReturnedReason {
 						updated = append(updated, *n)
+						continue
+					}
+					if !keys[n.Names[2]][certificate.FleetHolder(domain)] {
+						updated = append(updated, returnWaiting(n.Ref, domain, n.Names[1]))
 						continue
 					}
 					for _, ip := range addresses[n.Names[2]] {

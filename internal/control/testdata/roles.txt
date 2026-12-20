@@ -214,6 +214,7 @@ DomainService.ListSigninProviders                    read         viewer     vie
 DomainService.ListTrafficPaths                       read         viewer     viewer     project
 DomainService.PlanDnsProviderMove                    plan         developer  developer  project
 DomainService.PlanFleetDomain                        plan         developer  developer  project
+DomainService.PlanIngressJoin                        plan         developer  developer  project
 DomainService.PlanTestAddress                        plan         developer  developer  project
 DomainService.PreviewTestAddress                     read         developer  developer  project
 DomainService.RenewCertificate                       apply        developer  admin      project

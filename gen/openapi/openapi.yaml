@@ -5446,6 +5446,43 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/domains/ingress/{serverId}:join:
+        post:
+            tags:
+                - DomainService
+            description: |-
+                PlanIngressJoin plans adding a server that joined to the fleet domains it's
+                 offered for, as one change: each domain planned on its own first, those that
+                 can't take it left out with why, and the plan holding only the server's own
+                 routes and records. Its certificate keys go as any fleet plan's do. See
+                 docs/adr/0145-servers-that-join-fleet-ingress.md.
+            operationId: DomainService_PlanIngressJoin
+            parameters:
+                - name: serverId
+                  in: path
+                  description: The server, by ID.
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanIngressJoinRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanIngressJoinResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/domains/trace:
         get:
             tags:
@@ -32592,6 +32629,27 @@ components:
             description: |-
                 IngressEffect is what a step does to the proxy that holds a server's public
                  ports.
+        IngressJoinDomain:
+            type: object
+            properties:
+                domain:
+                    type: string
+                environmentId:
+                    type: string
+                    description: The domain's environment, by ID.
+                added:
+                    type: boolean
+                    description: The change adds the server to it.
+                sendsKey:
+                    type: boolean
+                    description: |-
+                        Adding it sends the server the domain's certificate key for the first time,
+                         which only an install admin may apply.
+                message:
+                    type: string
+                    description: 'Left out: why, with what to do. Added: what to know,
+                        or empty.'
+            description: IngressJoinDomain is what a join does for one domain.
         IngressNeed:
             type: object
             properties:
@@ -32603,6 +32661,7 @@ components:
                         - INGRESS_NEED_KIND_SEND_CERTIFICATE
                         - INGRESS_NEED_KIND_PRIVATE_NETWORK
                         - INGRESS_NEED_KIND_COPY_RECORDS
+                        - INGRESS_NEED_KIND_ADD
                     type: string
                     format: enum
                 domain:
@@ -32669,6 +32728,7 @@ components:
                         - INGRESS_STATE_NOT_SERVING
                         - INGRESS_STATE_LEAVING
                         - INGRESS_STATE_UNKNOWN
+                        - INGRESS_STATE_NOT_INGRESS
                     type: string
                     format: enum
                 problem:
@@ -32725,6 +32785,12 @@ components:
                     description: 'Not serving for its ingress: what''s wrong, as a
                         code.'
                     format: enum
+                offered:
+                    type: integer
+                    description: |-
+                        How many of the caller's fleet domains it could be added to (ADR 0145).
+                         Numbered in ADR 0145's block, 800 to 809.
+                    format: uint32
             description: IngressServer is one ingress server as the caller's fleet
                 domains see it.
         IngressStatus:
@@ -38224,6 +38290,40 @@ components:
                     $ref: '#/components/schemas/Change'
             description: PlanHostToolboxResponse carries the change to review and
                 apply.
+        PlanIngressJoinRequest:
+            type: object
+            properties:
+                serverId:
+                    type: string
+                    description: The server, by ID.
+                domains:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        The domains to add it to; empty is every domain it's offered for that the
+                         caller may plan.
+                summary:
+                    type: string
+                    description: What the change is for, for the timeline. Empty says
+                        what it does.
+            description: |-
+                PlanIngressJoinRequest names a server to add to the fleet domains it's offered
+                 for.
+        PlanIngressJoinResponse:
+            type: object
+            properties:
+                change:
+                    allOf:
+                        - $ref: '#/components/schemas/Change'
+                    description: The change, planned, with its plan; unset when no
+                        domain could take it.
+                domains:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/IngressJoinDomain'
+            description: PlanIngressJoinResponse is the change, and a line for each
+                domain.
         PlanInstallUpdatesRequest:
             type: object
             properties:
