@@ -1708,7 +1708,13 @@ function PanelLink({ offer, onClick, children }: { offer: Offer; onClick: () => 
 function ServerLink({ id, name }: { id: string; name: string }) {
   const { t } = useLingui();
   return (
-    <RouterButtonLink to="/servers/$serverId" params={{ serverId: id }} icon="server">
+    <RouterButtonLink
+      to="/servers/$serverId"
+      params={{ serverId: id }}
+      icon="server"
+      className="app-server-link"
+      title={t`Open ${name}`}
+    >
       {t`Open ${name}`}
     </RouterButtonLink>
   );
