@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
@@ -36,9 +37,15 @@ type ownershipFleet struct {
 
 func liveFleet(t *testing.T, kind string, backend store.Backend) *ownershipFleet {
 	t.Helper()
+	return liveFleetOn(t, kind, backend, []string{"one", "two"})
+}
+
+func liveFleetOn(t *testing.T, kind string, backend store.Backend, servers []string) *ownershipFleet {
+	t.Helper()
 	s := newDNSStand(t, map[string]publish.Facts{
-		"one": {Name: "one", Public: []netip.Addr{netip.MustParseAddr(ownerIP)}},
-		"two": {Name: "two", Public: []netip.Addr{netip.MustParseAddr("203.0.113.11")}},
+		"three": {Name: "three", Public: []netip.Addr{netip.MustParseAddr("203.0.113.12")}},
+		"one":   {Name: "one", Public: []netip.Addr{netip.MustParseAddr(ownerIP)}},
+		"two":   {Name: "two", Public: []netip.Addr{netip.MustParseAddr("203.0.113.11")}},
 	}, backend)
 	token := testCFToken
 	if kind == dnsprovider.Hetzner {
@@ -47,7 +54,7 @@ func liveFleet(t *testing.T, kind string, backend store.Backend) *ownershipFleet
 	s.saveProvider(t, "dnp_web", kind, kind, token, []string{ownerZone})
 	r := revision.PublishRoute{
 		ID: "rte_web", Ref: resource.Ref{Kind: "route", Scope: "env_1", Name: "web"}, Environment: "env_1", Project: "prj_1",
-		Servers: []string{"one", "two"},
+		Servers: servers,
 		After: &resourcev1.Route{
 			Domain: ownerName, Fleet: &resourcev1.RouteFleet{},
 			Publish: &resourcev1.RoutePublish{Provider: kind, Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
@@ -78,7 +85,7 @@ func liveFleet(t *testing.T, kind string, backend store.Backend) *ownershipFleet
 			f.first = rows[i]
 		}
 	}
-	if len(rows) != 2 || f.first.State != store.CloudflarePublished {
+	if len(rows) != len(servers) || f.first.State != store.CloudflarePublished {
 		t.Fatalf("initial fleet: %+v", rows)
 	}
 	return f
@@ -118,9 +125,6 @@ func (f *ownershipFleet) preserved(t *testing.T, want cftest.Record) {
 func TestDNSOwnershipWithdrawal(t *testing.T) {
 	for _, edit := range []string{"value", "proxy", "comment", "id"} {
 		t.Run(edit, func(t *testing.T) {
-			if edit != "id" {
-				t.Skip("reproduces #1258: Cloudflare withdrawal after an edit")
-			}
 			f := liveFleet(t, dnsprovider.Cloudflare, store.SQLite)
 			r := f.cfRecord(t, f.first.ID)
 			switch edit {
@@ -139,6 +143,19 @@ func TestDNSOwnershipWithdrawal(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.preserved(t, r)
+			assertChanged := func() {
+				t.Helper()
+				if !slices.ContainsFunc(f.rows(t), func(row store.CloudflareRecord) bool {
+					return row.ID == f.first.ID && row.State == store.CloudflareChanged
+				}) {
+					t.Fatalf("missing changed receipt: %+v", f.rows(t))
+				}
+			}
+			assertChanged()
+			if err := f.pub.Sync(t.Context(), dnsprovider.Cloudflare); err != nil {
+				t.Fatal(err)
+			}
+			assertChanged()
 		})
 	}
 }
@@ -147,9 +164,6 @@ func TestDNSOwnershipLastAddress(t *testing.T) {
 	for _, kind := range []string{dnsprovider.Cloudflare, dnsprovider.Hetzner} {
 		for _, reason := range []string{"ordinary", "compromised"} {
 			t.Run(kind+"/"+reason, func(t *testing.T) {
-				if kind == dnsprovider.Cloudflare && reason == "ordinary" {
-					t.Skip("reproduces #1258: ordinary withdrawal of Cloudflare's last address")
-				}
 				f := liveFleet(t, kind, store.SQLite)
 				ctx := t.Context()
 				if err := f.pub.Withdraw(ctx, f.first.ID); err != nil {
@@ -187,9 +201,6 @@ func TestDNSOwnershipLastAddress(t *testing.T) {
 func TestDNSOwnershipPutBack(t *testing.T) {
 	for _, edit := range []string{"new-id", "new-id-and-proxy", "different-comment"} {
 		t.Run(edit, func(t *testing.T) {
-			if edit != "different-comment" {
-				t.Skip("reproduces #1258: Cloudflare PutBack adopting a replacement")
-			}
 			f := liveFleet(t, dnsprovider.Cloudflare, store.SQLite)
 			r := f.cfRecord(t, f.first.ID)
 			if err := f.pub.Withdraw(t.Context(), r.ID); err != nil {
@@ -202,20 +213,11 @@ func TestDNSOwnershipPutBack(t *testing.T) {
 				r.Comment = "owner"
 			}
 			r.ID = f.cf.Put(ownerZone, r)
-			// A person has already put the address back. Follow a successful
-			// restoration through the next health withdrawal to show actual loss.
-			if err := f.pub.PutBack(t.Context(), f.first.ID); err == nil {
-				receipts := f.rows(t)
-				for i := range receipts {
-					row := &receipts[i]
-					if row.Content == r.Content && row.State == store.CloudflarePublished {
-						if err := f.pub.Withdraw(t.Context(), row.ID); err != nil {
-							t.Log(err)
-						}
-					}
-				}
-			} else {
-				t.Log(err)
+			if err := f.pub.PutBack(t.Context(), f.first.ID); !errors.Is(err, dnsproviders.ErrOwnershipChanged) {
+				t.Fatalf("restoration over a replacement: %v", err)
+			}
+			if slices.ContainsFunc(f.rows(t), func(row store.CloudflareRecord) bool { return row.ID == r.ID }) {
+				t.Fatal("adopted the replacement")
 			}
 			f.preserved(t, r)
 		})
@@ -223,7 +225,6 @@ func TestDNSOwnershipPutBack(t *testing.T) {
 }
 
 func TestDNSOwnershipReplacement(t *testing.T) {
-	t.Skip("reproduces #1258: Cloudflare replacement after review")
 	f := liveFleet(t, dnsprovider.Cloudflare, store.SQLite)
 	// A change to a single-server route moves it to another server.
 	// The owner repoints its existing record after the plan is reviewed.
@@ -250,20 +251,35 @@ func TestDNSOwnershipReplacement(t *testing.T) {
 	if step.Action != resource.ProviderReplaceRecord {
 		t.Fatalf("expected replacement, got %+v", step)
 	}
-	f.cf.EditInPlace(ownerZone, step.Record.ID, func(x *cftest.Record) { x.Content = "192.0.2.99" })
-	want := f.cfRecord(t, step.Record.ID)
-	if _, err := f.pub.Apply(ctx, "chg_switch", r, step); err != nil {
-		t.Log(err)
+	original := f.cfRecord(t, step.Record.ID)
+	for _, edit := range []string{"value", "comment", "proxy", "ttl", "new-id"} {
+		t.Run(edit, func(t *testing.T) {
+			want := original
+			switch edit {
+			case "value":
+				want.Content = "192.0.2.99"
+			case "comment":
+				want.Comment = "owner"
+			case "proxy":
+				want.Proxied = true
+			case "ttl":
+				want.TTL = 300
+			case "new-id":
+				f.cf.Remove(ownerZone, want.ID)
+				want.ID = f.cf.Put(ownerZone, want)
+			}
+			f.cf.EditInPlace(ownerZone, want.ID, func(x *cftest.Record) { *x = want })
+			if _, err := f.pub.Apply(ctx, "chg_switch", r, step); err == nil || !strings.Contains(err.Error(), "plan again") {
+				t.Fatalf("stale replacement: %v", err)
+			}
+			f.preserved(t, want)
+		})
 	}
-	f.preserved(t, want)
 }
 
 func TestDNSOwnershipMoveConflictDeletion(t *testing.T) {
 	for _, edit := range []string{"comment", "value"} {
 		t.Run(edit, func(t *testing.T) {
-			if edit == "comment" {
-				t.Skip("reproduces #1258: Cloudflare move conflict deletion after a comment edit")
-			}
 			f := liveFleet(t, dnsprovider.Cloudflare, store.SQLite)
 			old := cftest.Record{Name: ownerName, Type: "A", Content: "192.0.2.88", Comment: "retire", TTL: 300}
 			old.ID = f.cf.Put(ownerZone, old)
@@ -279,10 +295,8 @@ func TestDNSOwnershipMoveConflictDeletion(t *testing.T) {
 				}
 			})
 			want := f.cfRecord(t, old.ID)
-			if _, err := f.pub.Apply(t.Context(), "chg_move", f.route, step); err != nil {
-				t.Log(err)
-			} else if edit == "value" {
-				t.Error("accepted stale move consent")
+			if _, err := f.pub.Apply(t.Context(), "chg_move", f.route, step); err == nil || !strings.Contains(err.Error(), "plan again") {
+				t.Fatalf("stale move consent: %v", err)
 			}
 			f.preserved(t, want)
 		})
@@ -319,12 +333,11 @@ func TestDNSOwnershipCloudEntryCreationRetry(t *testing.T) {
 		owner := records[0]
 		f.cf.Remove(ownerZone, owner.ID)
 		owner.ID = f.cf.Put(ownerZone, owner)
-		if err := f.pub.EntryDNS(ctx, a, true, nil); err == nil {
-			if err := f.pub.EntryDNS(ctx, a, false, func(string) bool { return true }); err != nil {
-				t.Log(err)
-			}
-		} else {
-			t.Log(err)
+		if err := f.pub.EntryDNS(ctx, a, true, nil); !errors.Is(err, dnsproviders.ErrOwnershipChanged) {
+			t.Fatalf("cutover over replacement: %v", err)
+		}
+		if err := f.pub.EntryDNS(ctx, a, false, func(string) bool { return true }); err != nil {
+			t.Fatal(err)
 		}
 		f.preserved(t, owner)
 	})
@@ -333,7 +346,6 @@ func TestDNSOwnershipCloudEntryCreationRetry(t *testing.T) {
 func TestDNSOwnershipCloudEntryFallback(t *testing.T) {
 	for _, kind := range []string{dnsprovider.Cloudflare, dnsprovider.Hetzner} {
 		t.Run(kind, func(t *testing.T) {
-			t.Skip("reproduces #1258: cloud entry fallback by comment")
 			f := liveFleet(t, kind, store.SQLite)
 			a := store.CloudAsset{Name: ownerName, Marker: "lb", IPv4: "192.0.2.50"}
 			if err := f.pub.EntryDNS(t.Context(), a, true, nil); err != nil {
@@ -358,7 +370,23 @@ func TestDNSOwnershipCloudEntryFallback(t *testing.T) {
 				f.hz.AddRecord(ownerZone, "web", "A", other.Content, other.Comment, other.TTL)
 			}
 			if _, err := f.pub.FallbackEntryDNS(t.Context(), a, publish.EntryFallback{}, func(store.CloudflareRecord) bool { return true }); err != nil {
-				t.Log(err)
+				t.Fatal(err)
+			}
+			if slices.ContainsFunc(f.rows(t), func(row store.CloudflareRecord) bool { return row.ID == entry.ID }) {
+				t.Fatal("entry receipt survived fallback")
+			}
+			if kind == dnsprovider.Cloudflare {
+				if slices.ContainsFunc(f.cf.Records(ownerZone), func(row cftest.Record) bool { return row.ID == entry.ID }) {
+					t.Fatal("managed entry survived fallback")
+				}
+			} else {
+				for _, set := range f.hz.RRSets(ownerZone) {
+					for _, r := range set.Records {
+						if r.Value == a.IPv4 {
+							t.Fatal("managed entry survived fallback")
+						}
+					}
+				}
 			}
 			if kind == dnsprovider.Cloudflare {
 				f.preserved(t, other)
@@ -418,7 +446,6 @@ func TestDNSOwnershipHetznerMutation(t *testing.T) {
 // An unowned sibling can arrive while a server is out. Adding the server
 // back must not reset the TTL of the owner's entire RRSet.
 func TestDNSOwnershipHetznerPutBackSharedTTL(t *testing.T) {
-	t.Skip("reproduces #1258: Hetzner PutBack changing an owner's TTL")
 	f := liveFleet(t, dnsprovider.Hetzner, store.SQLite)
 	if err := f.pub.Withdraw(t.Context(), f.first.ID); err != nil {
 		t.Fatal(err)
@@ -427,8 +454,9 @@ func TestDNSOwnershipHetznerPutBackSharedTTL(t *testing.T) {
 	f.hz.AddRecord(ownerZone, "web", "A", "192.0.2.90", "owner", 300)
 	f.hzPreserved(t, "192.0.2.90", "owner", 300)
 	if err := f.pub.PutBack(t.Context(), f.first.ID); err != nil {
-		t.Log(err)
+		t.Fatal(err)
 	}
+	f.hzPreserved(t, ownerIP, f.first.Comment, 300)
 	f.hzPreserved(t, "192.0.2.90", "owner", 300)
 }
 
@@ -525,4 +553,25 @@ func TestDNSOwnershipFinishMoveWithoutComment(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestDNSOwnershipHetznerPutBackCopiedIdentity(t *testing.T) {
+	f := liveFleet(t, dnsprovider.Hetzner, store.SQLite)
+	if err := f.pub.Withdraw(t.Context(), f.first.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Recreating the exact same wire value and comment recreates the ID.
+	f.hz.AddRecord(ownerZone, "web", "A", ownerIP, f.first.Comment, f.first.TTL)
+	if err := f.pub.PutBack(t.Context(), f.first.ID); !errors.Is(err, dnsproviders.ErrOwnershipChanged) {
+		t.Fatalf("restoration over a replacement: %v", err)
+	}
+	if err := f.pub.Sync(t.Context(), dnsprovider.Hetzner); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(f.rows(t), func(row store.CloudflareRecord) bool {
+		return row.ID == f.first.ID && row.State == store.CloudflareChanged
+	}) {
+		t.Fatalf("drift re-adopted the replacement: %+v", f.rows(t))
+	}
+	f.hzPreserved(t, ownerIP, f.first.Comment, f.first.TTL)
 }

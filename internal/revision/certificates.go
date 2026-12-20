@@ -247,7 +247,8 @@ func CertificateHeld(ctx context.Context, tx *store.Tx, routeID string, rt *reso
 	if err != nil {
 		return nil, err
 	}
-	for _, r := range released {
+	for i := range released {
+		r := &released[i]
 		if _, seen := held[r.Provider]; !seen && strings.EqualFold(r.Name, rt.GetDomain()) {
 			held[r.Provider] = r.ZoneID
 		}

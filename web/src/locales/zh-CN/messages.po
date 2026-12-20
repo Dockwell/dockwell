@@ -26013,6 +26013,9 @@ msgstr "需待 {zone} 的公开 DNS 确认仍由 {fromLabel} 提供解析后才�
 msgid "Cancelling move to {toLabel}"
 msgstr "正在取消迁移至 {toLabel}"
 
+msgid "Changed outside Dockwell. Review taking over this record to manage it again."
+msgstr "这条记录已在 Dockwell 外部更改。如需重新管理，请审核接管这条记录的计划。"
+
 msgid "Choose Hetzner entry"
 msgstr "选择 Hetzner 入口"
 

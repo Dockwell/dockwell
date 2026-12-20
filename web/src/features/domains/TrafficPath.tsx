@@ -999,6 +999,10 @@ function useCancelBlockedNote(): (
   };
 }
 
+function EditedRecord() {
+  return <Trans>Changed outside Dockwell. Review taking over this record to manage it again.</Trans>;
+}
+
 function ProviderRecordList({
   entry,
   heading,
@@ -1032,7 +1036,7 @@ function ProviderRecordList({
                 <span className={r.withdrawn ? "traffic-mono traffic-withdrawn" : "traffic-mono"}>
                   {r.type} {r.address}
                 </span>
-                <span className="traffic-meta">{meta}</span>
+                <span className="traffic-meta">{r.externallyEdited ? <EditedRecord /> : meta}</span>
               </li>
             );
           })}
@@ -1683,8 +1687,13 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
         ) : null}
         <ul className="traffic-list">
           {[...cloud.addresses, ...cloudDirectV6].map((address) => (
-            <li key={address} className="traffic-item traffic-mono">
-              {address}
+            <li key={address} className="traffic-item">
+              <span className="traffic-mono">{address}</span>
+              {entry?.records.some((record) => record.address === address && record.externallyEdited) ? (
+                <span className="traffic-meta">
+                  <EditedRecord />
+                </span>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -1748,7 +1757,13 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
               {r.type} {r.address}
             </span>
             <span className="traffic-meta">
-              {r.withdrawn ? withdrawn(r.serverId, r.serverName || r.address) : r.serverName}
+              {r.externallyEdited ? (
+                <EditedRecord />
+              ) : r.withdrawn ? (
+                withdrawn(r.serverId, r.serverName || r.address)
+              ) : (
+                r.serverName
+              )}
             </span>
           </li>
         ))}

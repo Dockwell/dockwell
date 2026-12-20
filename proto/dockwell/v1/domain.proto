@@ -2081,6 +2081,9 @@ message TrafficRecord {
   bool withdrawn = 5;
   // When it was taken out.
   google.protobuf.Timestamp withdrawn_at = 6;
+  // The provider record changed outside Dockwell. The address is the last
+  // one Dockwell managed, and automatic withdrawals leave the record alone.
+  bool externally_edited = 7;
 }
 
 // TrafficIngress is one ingress server for a fleet domain.

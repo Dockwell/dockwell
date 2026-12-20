@@ -573,3 +573,19 @@ func TestGetTrafficPathLogsAndOmitsMoveRenewalError(t *testing.T) {
 		}
 	})
 }
+
+func TestTrafficPathShowsEditedReceiptDuringAndOutsideAMove(t *testing.T) {
+	h := &Handler{}
+	plan := &trafficDomainPlan{cfRecords: []store.CloudflareRecord{
+		{Provider: "cloudflare", Type: "A", Content: "192.0.2.1", State: store.CloudflareChanged},
+		{Provider: "cloudflare", Type: "A", Content: "192.0.2.2", State: store.CloudflareWithdrawn},
+	}}
+	for _, entry := range []*dockwellv1.TrafficEntry{
+		h.trafficEntryFromRecords(plan, nil, nil, nil),
+		h.trafficEntryForProvider(plan, plan.cfRecords, "cloudflare", "cloudflare", "example.com", false, nil, nil, true, nil, false),
+	} {
+		if len(entry.Records) != 2 || !entry.Records[0].ExternallyEdited || entry.Records[0].Withdrawn || entry.Records[1].ExternallyEdited || !entry.Records[1].Withdrawn {
+			t.Errorf("Traffic path lost the distinction between an edit and a health withdrawal: %v", entry.Records)
+		}
+	}
+}

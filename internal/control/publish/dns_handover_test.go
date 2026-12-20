@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -214,19 +215,42 @@ func TestDNSOwnershipRestoreOlderSnapshot(t *testing.T) {
 }
 
 func TestDNSOwnershipReleasedTakeBack(t *testing.T) {
-	for _, path := range []string{"new-id", "edited-comment", "same-comment-recovery"} {
+	for _, path := range []string{"original", "imported", "legacy", "new-id", "edited-comment", "same-comment-recovery"} {
 		t.Run(path, func(t *testing.T) {
-			if path == "new-id" || path == "same-comment-recovery" {
-				t.Skip("reproduces #1258: released Cloudflare record taken back as Dockwell's own")
-			}
 			f := liveFleet(t, dnsprovider.Cloudflare, store.SQLite)
 			want := f.cfRecord(t, f.first.ID)
+			if path == "imported" {
+				// A reviewed import can already carry this route's comment.
+				// Releasing it must not erase its provenance.
+				row := f.first
+				row.TakenOnAt = &row.CreatedAt
+				if err := f.db.Update(t.Context(), func(tx *store.Tx) error { return tx.PutCloudflareRecord(t.Context(), row) }); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := f.release(t); err != nil {
 				t.Fatal(err)
 			}
 			r := f.route
 			r.Before = &resourcev1.Route{Domain: ownerName, Fleet: &resourcev1.RouteFleet{}, Publish: &resourcev1.RoutePublish{Way: resourcev1.RouteWay_ROUTE_WAY_FRONT}}
 			switch path {
+			case "legacy":
+				ctx := t.Context()
+				if err := f.db.Update(ctx, func(tx *store.Tx) error {
+					rows, err := tx.ReleasedDNSRecordsOf(ctx, r.ID)
+					if err != nil {
+						return err
+					}
+					for _, row := range rows {
+						if row.RecordID == want.ID {
+							row.RecordID = ""
+							return tx.PutReleasedDNSRecord(ctx, r.ID, row)
+						}
+					}
+					return store.ErrNotFound
+				}); err != nil {
+					t.Fatal(err)
+				}
 			case "new-id":
 				f.cf.Remove(ownerZone, want.ID)
 				want.ID = f.cf.Put(ownerZone, want)
@@ -247,34 +271,44 @@ func TestDNSOwnershipReleasedTakeBack(t *testing.T) {
 			want = f.cfRecord(t, want.ID)
 			ctx := t.Context()
 			plan, err := f.pub.Plan(ctx, "chg_reconnect", []revision.PublishRoute{r}, nil)
-			if err != nil {
-				t.Log(err)
+			if path == "same-comment-recovery" {
+				if err == nil || !strings.Contains(err.Error(), "An admin can replace it") {
+					t.Fatalf("reclaiming changed address: %v", err)
+				}
 				f.preserved(t, want)
 				return
 			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			access := resource.AccessCloudflareTakeover
+			if path == "original" || path == "imported" {
+				access = resource.AccessDNSTakeBack
+			}
+			reviewed := false
 			for i := range plan[r.Ref] {
 				step := &plan[r.Ref][i]
 				if step.Provider == nil {
 					continue
 				}
 				if step.Provider.Record != nil && step.Provider.Record.ID == want.ID {
-					t.Logf("reviewed step: action %v, mode %q, access %+v", step.Provider.Action, step.Provider.Mode, step.HostAccess)
+					if path == "legacy" && !strings.Contains(step.Provider.Routing, "Released before this version") {
+						t.Errorf("legacy release wording: %s", step.Provider.Routing)
+					}
+					reviewed = step.Provider.Action == resource.ProviderTakeOnRecord && len(step.HostAccess) == 1 && step.HostAccess[0].Kind == access
 				}
 				if _, err := f.pub.Apply(ctx, "chg_reconnect", r, *step.Provider); err != nil {
-					t.Log(err)
-					break
+					t.Fatal(err)
 				}
 			}
-			// An explicitly taken-on edit is allowed by ADR 0138. An
-			// operator replacement must not silently become our own.
+			if !reviewed {
+				t.Fatalf("missing reviewed adoption: %+v", plan[r.Ref])
+			}
 			receipts := f.rows(t)
-			for i := range receipts {
-				row := &receipts[i]
-				if row.ID == want.ID && row.TakenOnAt == nil {
-					if err := f.pub.Withdraw(ctx, row.ID); err != nil {
-						t.Log(err)
-					}
-				}
+			if !slices.ContainsFunc(receipts, func(row store.CloudflareRecord) bool {
+				return row.ID == want.ID && (row.TakenOnAt == nil) == (path == "original")
+			}) {
+				t.Fatalf("wrong adoption state: %+v", receipts)
 			}
 			f.preserved(t, want)
 		})

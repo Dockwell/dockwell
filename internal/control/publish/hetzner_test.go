@@ -1490,10 +1490,9 @@ func TestScopedSyncJoinsOnlyOwnProviderAndSkippedProviderReadAtStaysUnchanged(t 
 	}
 }
 
-// C5 + Additional checks: Cloudflare keeps main's identity rules (matching by
-// zone ID across Cloudflare connections), ignores comment differences on
-// Cloudflare, and keeps main's withdrawal path without Hetzner-only guards.
-func TestCloudflareKeepsMainIdentityCommentAndWithdrawalRules(t *testing.T) {
+// The same zone ID shares receipts across Cloudflare connections. An
+// edited comment still invalidates the receipt.
+func TestCloudflareSharesZoneIdentityButRefusesEditedWithdrawal(t *testing.T) {
 	t.Parallel()
 	s := newHetznerStand(t, map[string]publish.Facts{
 		"srv_1": {Name: "cf-1", Public: []netip.Addr{netip.MustParseAddr("203.0.113.10")}},
@@ -1548,9 +1547,7 @@ func TestCloudflareKeepsMainIdentityCommentAndWithdrawalRules(t *testing.T) {
 		t.Fatalf("Check state through second Cloudflare connection = %v, want OURS", chk.GetState())
 	}
 
-	// Edit the record's comment at Cloudflare directly, then withdraw the only
-	// live Cloudflare record: on Cloudflare (as on main), withdrawal succeeds
-	// without Hetzner-only comment rejection or keep-one sibling requirement.
+	// Equivalent connections share a zone, but an owner edit ends management.
 	recs := s.cf.Records("example.com")
 	if len(recs) != 1 {
 		t.Fatalf("Cloudflare records = %+v, want 1", recs)
@@ -1566,11 +1563,11 @@ func TestCloudflareKeepsMainIdentityCommentAndWithdrawalRules(t *testing.T) {
 	}); err != nil || len(rows) != 1 {
 		t.Fatalf("CloudflareRecordsOf after PutBack = %+v, %v", rows, err)
 	}
-	if err := s.pub.Withdraw(t.Context(), rows[0].ID); err != nil {
-		t.Fatalf("Cloudflare Withdraw = %v, want nil (main behavior)", err)
+	if err := s.pub.Withdraw(t.Context(), rows[0].ID); !errors.Is(err, dnsproviders.ErrOwnershipChanged) {
+		t.Fatalf("Cloudflare Withdraw after edit = %v", err)
 	}
-	if got := s.cf.Records("example.com"); len(got) != 0 {
-		t.Fatalf("Cloudflare records after Withdraw = %+v, want 0", got)
+	if got := s.cf.Records("example.com"); len(got) != 1 || got[0].Comment != "edited by operator" {
+		t.Fatalf("edited record after Withdraw = %+v", got)
 	}
 }
 
@@ -1678,10 +1675,7 @@ func TestCloudflareConnectionChangeSameZoneIDKeepsWorkingAndReaddresses(t *testi
 	}
 }
 
-// D4: On Cloudflare, drift marking an edited unhealthy server's record as
-// changed still lets the fleet keeper withdraw it when a healthy sibling exists
-// (preserving main behavior; Hetzner-only skip rules stay on Hetzner).
-func TestCloudflareKeeperWithdrawsAfterDriftChanged(t *testing.T) {
+func TestCloudflareKeeperPreservesDriftChangedRecord(t *testing.T) {
 	t.Parallel()
 	s := newHetznerStand(t, map[string]publish.Facts{
 		"srv_1": {Name: "cf-1", Public: []netip.Addr{netip.MustParseAddr("203.0.113.10")}},
@@ -1761,7 +1755,7 @@ func TestCloudflareKeeperWithdrawsAfterDriftChanged(t *testing.T) {
 		t.Fatalf("drifted Cloudflare row state = %q, want changed", row.State)
 	}
 
-	// srv_1 goes unhealthy; on Cloudflare (as on main), the keeper MUST still withdraw it.
+	// The server going unhealthy does not give the keeper ownership again.
 	s1Healthy = false
 	for range 3 {
 		if err := keeper.Look(t.Context()); err != nil {
@@ -1769,8 +1763,8 @@ func TestCloudflareKeeperWithdrawsAfterDriftChanged(t *testing.T) {
 		}
 	}
 	recs := s.cf.Records("example.com")
-	if len(recs) != 1 || recs[0].Content != "203.0.113.11" {
-		t.Fatalf("Cloudflare keeper failed to withdraw drifted-changed record: records = %+v, want only srv_2", recs)
+	if len(recs) != 2 || !slices.ContainsFunc(recs, func(x cftest.Record) bool { return x.ID == editedID && x.Content == "198.51.100.99" }) {
+		t.Fatalf("Cloudflare keeper changed an owner edit: %+v", recs)
 	}
 }
 
@@ -1878,9 +1872,11 @@ func TestCloudflareEquivalentConnectionSwitchReassignsHeldAndWithdrawnReceipts(t
 			withdrawnID = r.ID
 		}
 	}
+	sibling := s.cf.Put("example.com", cftest.Record{Name: "e7.example.com", Type: "A", Content: "192.0.2.99", TTL: 300})
 	if err := s.pub.Withdraw(t.Context(), withdrawnID); err != nil {
 		t.Fatal(err)
 	}
+	s.cf.Remove("example.com", sibling)
 
 	// Switch the route from cf-one to cf-two (same Cloudflare zone ID).
 	onCF2 := revision.PublishRoute{

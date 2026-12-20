@@ -8415,9 +8415,12 @@ type TrafficRecord struct {
 	// Taken out while its server is unhealthy, and put back once it's healthy.
 	Withdrawn bool `protobuf:"varint,5,opt,name=withdrawn,proto3" json:"withdrawn,omitempty"`
 	// When it was taken out.
-	WithdrawnAt   *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=withdrawn_at,json=withdrawnAt,proto3" json:"withdrawn_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	WithdrawnAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=withdrawn_at,json=withdrawnAt,proto3" json:"withdrawn_at,omitempty"`
+	// The provider record changed outside Dockwell. The address is the last
+	// one Dockwell managed, and automatic withdrawals leave the record alone.
+	ExternallyEdited bool `protobuf:"varint,7,opt,name=externally_edited,json=externallyEdited,proto3" json:"externally_edited,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *TrafficRecord) Reset() {
@@ -8490,6 +8493,13 @@ func (x *TrafficRecord) GetWithdrawnAt() *timestamppb.Timestamp {
 		return x.WithdrawnAt
 	}
 	return nil
+}
+
+func (x *TrafficRecord) GetExternallyEdited() bool {
+	if x != nil {
+		return x.ExternallyEdited
+	}
+	return false
 }
 
 // TrafficIngress is one ingress server for a fleet domain.
@@ -10665,7 +10675,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x0fforeign_records\x18\x8c\x06 \x03(\v2!.dockwell.v1.TrafficForeignRecordR\x0eforeignRecords\x12\x1c\n" +
 	"\tttl_floor\x18\x8d\x06 \x01(\rR\bttlFloor\x12I\n" +
 	"\x0eunsure_records\x18\x8e\x06 \x03(\v2!.dockwell.v1.TrafficForeignRecordR\runsureRecords\x12>\n" +
-	"\fbudget_until\x18\x8f\x06 \x01(\v2\x1a.google.protobuf.TimestampR\vbudgetUntil\"\xd8\x01\n" +
+	"\fbudget_until\x18\x8f\x06 \x01(\v2\x1a.google.protobuf.TimestampR\vbudgetUntil\"\x85\x02\n" +
 	"\rTrafficRecord\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x1b\n" +
@@ -10673,7 +10683,8 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\vserver_name\x18\x04 \x01(\tR\n" +
 	"serverName\x12\x1c\n" +
 	"\twithdrawn\x18\x05 \x01(\bR\twithdrawn\x12=\n" +
-	"\fwithdrawn_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\vwithdrawnAt\"\xfd\x01\n" +
+	"\fwithdrawn_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\vwithdrawnAt\x12+\n" +
+	"\x11externally_edited\x18\a \x01(\bR\x10externallyEdited\"\xfd\x01\n" +
 	"\x0eTrafficIngress\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\x02 \x01(\tR\n" +

@@ -49504,6 +49504,11 @@ components:
                     type: string
                     description: When it was taken out.
                     format: date-time
+                externallyEdited:
+                    type: boolean
+                    description: |-
+                        The provider record changed outside Dockwell. The address is the last
+                         one Dockwell managed, and automatic withdrawals leave the record alone.
             description: TrafficRecord is one A or AAAA record Dockwell keeps.
         TrafficReplica:
             type: object
