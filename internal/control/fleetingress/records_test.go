@@ -3,8 +3,10 @@
 package fleetingress
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -17,6 +19,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/cftest"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/hztest"
+	"github.com/dockwell/dockwell/internal/control/dnswork"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -1090,5 +1093,53 @@ func TestProviderQueueDoesNotReportUnstartedWithdrawals(t *testing.T) {
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type pendingFirstWithdrawal struct {
+	*fakeRecorder
+	first string
+}
+
+func (r *pendingFirstWithdrawal) Withdraw(ctx context.Context, id string) error {
+	if r.first == "" {
+		r.first = id
+	}
+	if id == r.first {
+		return dnswork.ErrRemovalPending
+	}
+	return r.fakeRecorder.Withdraw(ctx, id)
+}
+
+func TestKeeperContinuesPastPendingWithdrawal(t *testing.T) {
+	s := newRecordStand(t, store.SQLite)
+	rec := &pendingFirstWithdrawal{fakeRecorder: s.rec}
+	s.records.Recorder = rec
+	s.set("srv_1", false)
+	s.set("srv_2", false)
+	s.look(t, badLooks)
+	if rec.first == "" || len(rec.withdraw) != 1 || rec.withdraw[0] == rec.first {
+		t.Fatalf("pending %q, withdrawn %v", rec.first, rec.withdraw)
+	}
+}
+
+type unconfirmedReaddress struct{ *fakeRecorder }
+
+func (r unconfirmedReaddress) Readdress(context.Context, string, string) error {
+	return errors.Join(dnswork.ErrRemovalPending, errors.New("lost removal response"))
+}
+
+func TestKeeperWarnsAboutUnconfirmedOldAddress(t *testing.T) {
+	s := newRecordStand(t, store.SQLite)
+	var logs bytes.Buffer
+	s.records.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	s.records.Recorder = unconfirmedReaddress{s.rec}
+	s.look(t, goodLooks)
+	s.addresses["srv_3"] = []netip.Addr{netip.MustParseAddr("192.0.2.33")}
+	s.look(t, 1)
+	for _, want := range []string{"level=WARN", "app.example.com", "192.0.2.3", "lost removal response"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Fatalf("missing %q in %s", want, logs.String())
+		}
 	}
 }

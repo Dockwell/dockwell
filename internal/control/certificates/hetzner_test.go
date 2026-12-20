@@ -75,14 +75,17 @@ func TestHetznerDNS01WildcardAndCleanup(t *testing.T) {
 		t.Fatalf("journal still holds %v", list)
 	}
 
-	// Crash mid-order leaves a noted TXT record that cleanupNoted deletes by name/value.
-	if _, err := api.AppendTXT(t.Context(), zones[0], "_acme-challenge.example.com", "crash-leftover"); err != nil {
+	// A confirmed ID survives a restart and authorizes cleanup.
+	crashID, err := api.AppendTXT(t.Context(), zones[0], "_acme-challenge.example.com", "crash-leftover")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.note(t.Context(), noted{
-		Provider: "hetzner", ZoneID: zones[0].ID, Zone: zones[0].Name,
-		Name: "_acme-challenge.example.com", Value: "crash-leftover",
-	}, ""); err != nil {
+	if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+		return noteChallenge(t.Context(), tx, noted{
+			Provider: "hetzner", ZoneID: zones[0].ID, Zone: zones[0].Name,
+			Name: "_acme-challenge.example.com", Value: "crash-leftover", ID: crashID,
+		})
+	}); err != nil {
 		t.Fatal(err)
 	}
 	m.cleanupNoted(t.Context())

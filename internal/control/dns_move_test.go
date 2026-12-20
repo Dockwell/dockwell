@@ -1807,17 +1807,43 @@ func (d pausedDNSCreate) CreateRecord(ctx context.Context, zone dnsproviders.Zon
 	}
 }
 
+// Start the overlap inside the reviewed operation. Letting the keeper
+// finish during passkey approval can legitimately change the reviewed plan.
+type keeperOverlap struct {
+	*publish.Publisher
+	finishSoon func()
+}
+
+func (p keeperOverlap) Apply(ctx context.Context, changeID string, r revision.PublishRoute, step resource.ProviderStep) (string, error) {
+	if step.Action == resource.ProviderReleaseDNS {
+		p.finishSoon()
+	}
+	return p.Publisher.Apply(ctx, changeID, r, step)
+}
+
+func (p keeperOverlap) CheckDNSRemoval(ctx context.Context, tx *store.Tx, routeID string) error {
+	err := p.Publisher.CheckDNSRemoval(ctx, tx, routeID)
+	if errors.Is(err, store.ErrDNSLease) {
+		p.finishSoon()
+	}
+	return err
+}
+
 // P6 and Q6: a keeper put-back that races a release or a domain removal brings
 // back neither the receipt nor an untracked record.
 func TestLiveFleetDnsMoveReleaseDoesNotResurrectAReceipt(t *testing.T) {
 	for _, ending := range []string{"release", "domain removal"} {
 		t.Run(ending, func(t *testing.T) {
 			t.Parallel()
-			ms := newDNSMoveStand(t)
 			const domain = "keeper-release.example.com"
 			started, finish := make(chan struct{}), make(chan struct{})
-			var once sync.Once
-			defer once.Do(func() { close(finish) })
+			resume := sync.OnceFunc(func() { close(finish) })
+			defer resume()
+			ms := newDNSMoveStandOn(t, store.SQLite, func(_ *dnsMoveStand, srv *Server) {
+				srv.changes.SetPublisher(keeperOverlap{srv.publisher, sync.OnceFunc(func() {
+					time.AfterFunc(300*time.Millisecond, resume)
+				})})
+			})
 			ms.hz.AddRecord("example.com", "keeper-release", "A", "198.51.100.20", "operator import", 300)
 			ms.establishMove(t, "keeper-release", domain)
 			var receipt store.CloudflareRecord
@@ -1850,6 +1876,8 @@ func TestLiveFleetDnsMoveReleaseDoesNotResurrectAReceipt(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("put back did not start")
 			}
+			// A keeper holding the set briefly must finish before the reviewed
+			// change commits. The change should succeed on its first apply.
 			if ending == "release" {
 				plan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
 					Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE,
@@ -1863,12 +1891,11 @@ func TestLiveFleetDnsMoveReleaseDoesNotResurrectAReceipt(t *testing.T) {
 			} else {
 				ms.removeFleetRoute(t, "keeper-release")
 			}
-			once.Do(func() { close(finish) })
 			if err := <-putBack; err != nil {
 				t.Fatal(err)
 			}
-			if slices.ContainsFunc(ms.hzARecords(domain), func(r hztest.Record) bool { return r.Value == ms.addrs[ms.server].String() }) {
-				t.Fatalf("the put-back left an untracked record after the %s: %+v", ending, ms.hzARecords(domain))
+			if live := slices.ContainsFunc(ms.hzARecords(domain), func(r hztest.Record) bool { return r.Value == ms.addrs[ms.server].String() }); live != (ending == "release") {
+				t.Fatalf("unexpected live addresses after the %s: %+v", ending, ms.hzARecords(domain))
 			}
 			if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
 				rows, err := tx.CloudflareRecordsOf(t.Context(), receipt.RouteID)
@@ -1876,10 +1903,10 @@ func TestLiveFleetDnsMoveReleaseDoesNotResurrectAReceipt(t *testing.T) {
 					t.Fatalf("keeper resurrected a receipt: %+v", rows)
 				}
 				manual, err2 := tx.ReleasedDNSRecordsOf(t.Context(), receipt.RouteID)
-				if slices.ContainsFunc(manual, func(r store.ReleasedDNSRecord) bool {
+				if remembered := slices.ContainsFunc(manual, func(r store.ReleasedDNSRecord) bool {
 					return r.Provider == "hetzner" && r.Address == ms.addrs[ms.server].String()
-				}) {
-					t.Fatalf("a withdrawn address was remembered as published: %+v", manual)
+				}); remembered != (ending == "release") {
+					t.Fatalf("unexpected released addresses after the %s: %+v", ending, manual)
 				}
 				if keepsImport := slices.ContainsFunc(manual, func(r store.ReleasedDNSRecord) bool { return r.Provider == "hetzner" && r.OriginalTTL == 300 }); keepsImport != (ending == "release") {
 					t.Fatalf("released addresses after the %s: %+v", ending, manual)

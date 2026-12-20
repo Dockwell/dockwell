@@ -499,6 +499,9 @@ func (t *RevisionTx) SetChangeState(ctx context.Context, changeID, state, errTex
 		return err
 	}
 	if state != ChangeApplying {
+		if _, err := t.exec(ctx, "DELETE FROM dns_write_intents WHERE change_id = ?", changeID); err != nil {
+			return err
+		}
 		reason := "change_failed"
 		if state == ChangeDiscarded {
 			reason = "change_discarded"

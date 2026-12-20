@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"slices"
 	"strings"
 	"time"
@@ -227,7 +226,18 @@ func (p *Providers) openGuarded(ctx context.Context, s Saved, check bool) (Guard
 // Budget counts the guarded REST providers' requests in this database.
 func (p *Providers) Budget() *Budget { return &Budget{DB: p.db} }
 
-// Held reports the restore barrier for guarded writers.
+// CheckWrites applies the same restore barrier to writers outside Guarded.
+func CheckWrites(ctx context.Context, db *store.DB) error {
+	return db.View(ctx, func(tx *store.Tx) error {
+		held, err := tx.DNSWorkHeld(ctx)
+		if held {
+			return store.ErrDNSHeld
+		}
+		return err
+	})
+}
+
+// Held reports the restore barrier for DNS writers.
 func (p *Providers) Held(ctx context.Context) (bool, error) {
 	var held bool
 	err := p.db.View(ctx, func(tx *store.Tx) error { var err error; held, err = tx.DNSWorkHeld(ctx); return err })
@@ -317,6 +327,15 @@ type Leases struct {
 // WithLeases takes all sets in a stable order, retrying contention outside
 // the transaction. A waiter never holds a partial batch.
 func WithLeases(ctx context.Context, db *store.DB, provider, zoneID string, sets []RRSet, fn func(context.Context, *Leases) error) error {
+	return withLeases(ctx, db, provider, zoneID, sets, (*store.Tx).TakeDNSLease, fn)
+}
+
+// WithEmergencyWithdrawalLease allows only one address set during a restore.
+func WithEmergencyWithdrawalLease(ctx context.Context, db *store.DB, provider, zoneID string, set RRSet, fn func(context.Context, *Leases) error) error {
+	return withLeases(ctx, db, provider, zoneID, []RRSet{set}, (*store.Tx).TakeEmergencyDNSLease, fn)
+}
+
+func withLeases(ctx context.Context, db *store.DB, provider, zoneID string, sets []RRSet, take func(*store.Tx, context.Context, *store.DNSLease) error, fn func(context.Context, *Leases) error) error {
 	if len(sets) == 0 {
 		return errors.New("a DNS lease needs a record set")
 	}
@@ -330,34 +349,20 @@ func WithLeases(ctx context.Context, db *store.DB, provider, zoneID string, sets
 	keys = slices.CompactFunc(keys, func(a, b RRSet) bool { return a.Name == b.Name && a.Type == b.Type })
 	ls := &Leases{db: db}
 	holder := cryptorand.Text()
-	wait, stop := context.WithTimeoutCause(ctx, 10*time.Second, store.ErrDNSLease)
-	defer stop()
-	for {
-		err := db.Update(wait, func(tx *store.Tx) error {
+	if err := store.WaitForDNSLease(ctx, func(wait context.Context) error {
+		return db.Update(wait, func(tx *store.Tx) error {
 			ls.rows = ls.rows[:0]
 			for _, k := range keys {
 				l := store.DNSLease{Provider: provider, ZoneID: zoneID, Name: k.Name, Type: k.Type, Holder: holder}
-				if err := tx.TakeDNSLease(wait, &l); err != nil {
+				if err := take(tx, wait, &l); err != nil {
 					return err
 				}
 				ls.rows = append(ls.rows, l)
 			}
 			return tx.ClearExpiredDNSLeases(wait)
 		})
-		if err == nil {
-			break
-		}
-		if wait.Err() != nil {
-			return context.Cause(wait)
-		}
-		if !errors.Is(err, store.ErrDNSLease) {
-			return err
-		}
-		select {
-		case <-wait.Done():
-			return context.Cause(wait)
-		case <-time.After(50*time.Millisecond + rand.N(100*time.Millisecond)): //nolint:gosec // scheduling jitter only
-		}
+	}); err != nil {
+		return err
 	}
 	defer func() {
 		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

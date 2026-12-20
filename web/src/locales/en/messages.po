@@ -22848,8 +22848,8 @@ msgstr "Copy Knot ACL"
 msgid "Copy PowerDNS policy"
 msgstr "Copy PowerDNS policy"
 
-msgid "DNS changes at RFC 2136, deSEC, DigitalOcean and Route 53 are paused after the restore"
-msgstr "DNS changes at RFC 2136, deSEC, DigitalOcean and Route 53 are paused after the restore"
+msgid "DNS changes are paused after the restore"
+msgstr "DNS changes are paused after the restore"
 
 msgid "DNS work resumed"
 msgstr "DNS work resumed"
@@ -26354,9 +26354,6 @@ msgstr "Cancel is unavailable until public DNS for {zone} confirms {fromLabel} i
 msgid "Cancelling move to {toLabel}"
 msgstr "Cancelling move to {toLabel}"
 
-msgid "Changed outside Dockwell. Review taking over this record to manage it again."
-msgstr "Changed outside Dockwell. Review taking over this record to manage it again."
-
 msgid "Choose Hetzner entry"
 msgstr "Choose Hetzner entry"
 
@@ -26656,6 +26653,9 @@ msgstr "Renews through {provider} · the domain moved to {provider}"
 
 msgid "Renews through {provider} · the move was cancelled"
 msgstr "Renews through {provider} · the move was cancelled"
+
+msgid "Review takeover"
+msgstr "Review takeover"
 
 msgid "Route"
 msgstr "Route"

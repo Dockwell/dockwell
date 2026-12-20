@@ -102,6 +102,14 @@ func (p *Publisher) apply(ctx context.Context, changeID string, route revision.P
 		return "", p.applyGuarded(ctx, changeID, route, s)
 	}
 	switch s.Action {
+	case resource.ProviderCreateRecord, resource.ProviderRestoreRecord, resource.ProviderDeleteRecord, resource.ProviderReplaceRecord, resource.ProviderTakeOnRecord, resource.ProviderReleaseDNS, resource.ProviderDisableDNSSEC, resource.ProviderSetZoneMode:
+		if err := dnsproviders.CheckWrites(ctx, p.DB); err != nil {
+			return "", err
+		}
+	default:
+		// Tunnel and non-DNS steps do not write DNS records.
+	}
+	switch s.Action {
 	case resource.ProviderCreateRecord, resource.ProviderRestoreRecord:
 		return p.createRecord(ctx, changeID, route, s, "")
 	case resource.ProviderDeleteRecord:
@@ -511,7 +519,7 @@ func (p *Publisher) removeConflictRecord(ctx context.Context, changeID string, r
 	}); err != nil {
 		return "", err
 	}
-	if err := t.deleteOwned(ctx, expected, removeOwned); errors.Is(err, dnsproviders.ErrOwnershipChanged) {
+	if err := t.deleteOwned(ctx, expected, removeOwned, nil); errors.Is(err, dnsproviders.ErrOwnershipChanged) {
 		return "", t.changedSinceReview(s.Name)
 	} else if err != nil && !notFound(err) {
 		return "", fmt.Errorf("can't remove the conflicting DNS record at %s: %w", s.Name, err)
@@ -521,14 +529,6 @@ func (p *Publisher) removeConflictRecord(ctx context.Context, changeID string, r
 
 // deleteRecord lets go of externally edited records without removing them.
 func (p *Publisher) deleteRecord(ctx context.Context, changeID, routeID string, s resource.ProviderStep) (string, error) {
-	forget := func() error {
-		return p.DB.Update(ctx, func(tx *store.Tx) error {
-			if err := p.keepBackup(ctx, tx, s.Record.ID); err != nil {
-				return err
-			}
-			return tx.DeleteCloudflareRecord(ctx, s.Record.ID)
-		})
-	}
 	// A fleet route's record held back or taken out isn't at the DNS provider (ADR 0120).
 	var row store.CloudflareRecord
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
@@ -539,6 +539,24 @@ func (p *Publisher) deleteRecord(ctx context.Context, changeID, routeID string, 
 		return "", letGo{}
 	} else if err != nil {
 		return "", err
+	}
+	var said string
+	err := p.withFleetRecord(ctx, &row, false, func(ctx context.Context, commit receiptCommit) error {
+		var err error
+		said, err = p.deleteRecordLeased(ctx, changeID, routeID, s, row, commit)
+		return err
+	})
+	return said, err
+}
+
+func (p *Publisher) deleteRecordLeased(ctx context.Context, changeID, routeID string, s resource.ProviderStep, row store.CloudflareRecord, commit receiptCommit) (string, error) {
+	forget := func() error {
+		return commit(ctx, func(tx *store.Tx) error {
+			if err := p.keepBackup(ctx, tx, s.Record.ID); err != nil {
+				return err
+			}
+			return tx.DeleteCloudflareRecord(ctx, s.Record.ID)
+		})
 	}
 	if row.State == store.CloudflareWithdrawn {
 		return "", forget()
@@ -574,7 +592,7 @@ func (p *Publisher) deleteRecord(ctx context.Context, changeID, routeID string, 
 	if s.Mode == moveDropServer {
 		policy = keepSibling
 	}
-	if err := t.deleteOwned(ctx, expected, policy); err != nil {
+	if err := p.removeWithReceipt(ctx, t, row, policy, commit); err != nil {
 		if errors.Is(err, dnsproviders.ErrLastLiveRecord) {
 			return "", lastMoveRecord(s.Name, row.Type, t.displayName)
 		}
@@ -720,7 +738,7 @@ func (p *Publisher) replaceRecord(ctx context.Context, changeID string, route re
 	} else if err := p.rememberWrite(ctx, intent); err != nil {
 		return "", err
 	}
-	if err := t.deleteOwned(ctx, expected, removeOwned); errors.Is(err, dnsproviders.ErrOwnershipChanged) {
+	if err := t.deleteOwned(ctx, expected, removeOwned, nil); errors.Is(err, dnsproviders.ErrOwnershipChanged) {
 		return "", t.changedSinceReview(s.Name)
 	} else if err != nil && !notFound(err) {
 		return "", fmt.Errorf("can't remove the record at %s to replace it: %w", s.Name, err)
@@ -752,15 +770,24 @@ func (p *Publisher) replaceRecord(ctx context.Context, changeID string, route re
 // letGoOfRecord stops holding a record, leaving it at Cloudflare as it is: what it
 // replaced, if anything, stays kept (keepBackup).
 func (p *Publisher) letGoOfRecord(ctx context.Context, s resource.ProviderStep) (string, error) {
-	if err := p.DB.Update(ctx, func(tx *store.Tx) error {
+	if _, err := p.handoverReceipt(ctx, s.Record.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		return "", err
+	}
+	if err := p.updateHandover(ctx, func(ctx context.Context, tx *store.Tx) error {
+		row, err := tx.CloudflareRecordByID(ctx, s.Record.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := p.fenceHandover(ctx, tx, row); err != nil {
+			return err
+		}
 		if err := p.keepBackup(ctx, tx, s.Record.ID); err != nil {
 			return err
 		}
 		if s.Mode == moveCancelRelease {
-			row, err := tx.CloudflareRecordByID(ctx, s.Record.ID)
-			if err != nil && !errors.Is(err, store.ErrNotFound) {
-				return err
-			}
 			if err := p.keepWithdrawnImport(ctx, tx, row); err != nil {
 				return err
 			}
@@ -808,12 +835,18 @@ func (p *Publisher) detachMoveBackup(ctx context.Context, id string) error {
 // stays available for manual recovery at the connection, independent of the
 // route that released it.
 func (p *Publisher) releaseMoveRecord(ctx context.Context, s resource.ProviderStep) (string, error) {
-	if err := p.DB.Update(ctx, func(tx *store.Tx) error {
+	if _, err := p.handoverReceipt(ctx, s.Record.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		return "", err
+	}
+	if err := p.updateHandover(ctx, func(ctx context.Context, tx *store.Tx) error {
 		row, err := tx.CloudflareRecordByID(ctx, s.Record.ID)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
 		}
 		if err != nil {
+			return err
+		}
+		if err := p.fenceHandover(ctx, tx, row); err != nil {
 			return err
 		}
 		if row.Type == store.CloudflarePendingType {
@@ -851,7 +884,10 @@ func (p *Publisher) releaseDNSManagement(ctx context.Context, changeID string, r
 	if singleServer == "" && len(route.PreviousServers) == 1 {
 		singleServer = route.PreviousServers[0]
 	}
-	if err := p.DB.Update(ctx, func(tx *store.Tx) error {
+	if err := p.settleWithdrawals(ctx, routeID); err != nil {
+		return "", err
+	}
+	if err := p.updateHandover(ctx, func(ctx context.Context, tx *store.Tx) error {
 		move, err := tx.DNSProviderMoveOf(ctx, s.Name)
 		if err != nil {
 			return err
@@ -868,6 +904,9 @@ func (p *Publisher) releaseDNSManagement(ctx context.Context, changeID string, r
 		}
 		for i := range rows {
 			row := &rows[i]
+			if err := p.fenceHandover(ctx, tx, *row); err != nil {
+				return err
+			}
 			rec := *row
 			if rec.ServerID == "" && route.Before.GetFleet() == nil {
 				rec.ServerID = singleServer
@@ -912,12 +951,8 @@ func (p *Publisher) releaseDNSManagement(ctx context.Context, changeID string, r
 // store-only, writing nothing at the DNS provider.
 func (p *Publisher) handOverRecord(ctx context.Context, changeID string, route revision.PublishRoute, s resource.ProviderStep) (string, error) {
 	expected := plannedRecord(s.Record)
-	var before store.CloudflareRecord
-	if err := p.DB.View(ctx, func(tx *store.Tx) error {
-		var err error
-		before, err = tx.CloudflareRecordByID(ctx, s.Record.ID)
-		return err
-	}); errors.Is(err, store.ErrNotFound) {
+	before, err := p.handoverReceipt(ctx, s.Record.ID)
+	if errors.Is(err, store.ErrNotFound) {
 		return "", nil
 	} else if err != nil {
 		return "", err
@@ -938,13 +973,16 @@ func (p *Publisher) handOverRecord(ctx context.Context, changeID string, route r
 			return "", t.changedSinceReview(s.Name)
 		}
 	}
-	if err := p.DB.Update(ctx, func(tx *store.Tx) error {
+	if err := p.updateHandover(ctx, func(ctx context.Context, tx *store.Tx) error {
 		row, err := tx.CloudflareRecordByID(ctx, s.Record.ID)
 		if err != nil {
 			return err
 		}
 		if row.State != before.State || (row.RouteID != route.ID && row.RouteID != s.HandOverTo) || !ownsLive(expected, receiptRecord(row)) {
 			return dnsproviders.ErrOwnershipChanged
+		}
+		if err := p.fenceHandover(ctx, tx, row); err != nil {
+			return err
 		}
 		row.RouteID, row.ChangeID = s.HandOverTo, changeID
 		if s.Provider != "" {
@@ -1073,7 +1111,7 @@ func changeRecordTTL(ctx context.Context, t *target, record dnsproviders.Record,
 	case dnsproviders.TTLUpdater:
 		return dns.ChangeTTL(ctx, t.zone, record, ttl)
 	case *dnsproviders.Cloudflare:
-		return dns.SetRecordTTL(ctx, t.zone, record.ID, ttl)
+		return dns.SetRecordTTL(ctx, t.zone, record, ttl)
 	}
 	return dnsproviders.Record{}, errors.New("this provider can't change the TTL of a live record")
 }
@@ -1130,12 +1168,8 @@ func changedMoveRecord(domain, provider string) *revision.DNSMoveRefusal {
 }
 
 func (p *Publisher) markRetainedRecord(ctx context.Context, routeID string, s resource.ProviderStep) (string, error) {
-	var row store.CloudflareRecord
-	if err := p.DB.View(ctx, func(tx *store.Tx) error {
-		var err error
-		row, err = tx.CloudflareRecordByID(ctx, s.Record.ID)
-		return err
-	}); errors.Is(err, store.ErrNotFound) {
+	row, err := p.handoverReceipt(ctx, s.Record.ID)
+	if errors.Is(err, store.ErrNotFound) {
 		return "", letGo{}
 	} else if err != nil {
 		return "", err

@@ -54,7 +54,7 @@ export function DnsRestoreHold({ held, refresh }: { held: boolean; refresh: () =
   return (
     <Callout
       tone="warning"
-      title={t`DNS changes at RFC 2136, deSEC, DigitalOcean and Route 53 are paused after the restore`}
+      title={t`DNS changes are paused after the restore`}
       actions={
         may.allowed ? (
           <Button loading={busy} onClick={resume}>

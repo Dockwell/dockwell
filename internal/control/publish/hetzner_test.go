@@ -2212,7 +2212,7 @@ func TestHetznerWithdrawalTimeoutReconcilesOnDriftAndRecovery(t *testing.T) {
 	}
 
 	// Path C: Request fails BEFORE Hetzner deletes the record ->
-	// receipt stays withdrawing -> drift sees it still live and reconciles back to published.
+	// the transport never wrote the request, so the next look can retry.
 	mu.Lock()
 	failBeforeRemove = true
 	mu.Unlock()
@@ -2227,6 +2227,12 @@ func TestHetznerWithdrawalTimeoutReconcilesOnDriftAndRecovery(t *testing.T) {
 	}
 	if got := findSrv2().State; got != store.CloudflarePublished {
 		t.Fatalf("Path C state after drift saw live record intact = %q, want published", got)
+	}
+	if err := s.pub.Withdraw(t.Context(), findSrv2().ID); err != nil {
+		t.Fatalf("retry after the unsent request: %v", err)
+	}
+	if got := findSrv2().State; got != store.CloudflareWithdrawn {
+		t.Fatalf("Path C retry left state %q", got)
 	}
 }
 

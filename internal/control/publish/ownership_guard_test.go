@@ -43,7 +43,7 @@ func TestDNSOwnershipWriteBoundaries(t *testing.T) {
 				case *ast.SelectorExpr:
 					allowed := false
 					switch x.Sel.Name {
-					case "Delete", "DeleteKeepingOne":
+					case "Delete", "DeleteKeepingOne", "DeleteTracked":
 						if id, ok := x.X.(*ast.Ident); ok && id.Name == "slices" {
 							return true
 						}

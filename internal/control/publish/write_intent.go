@@ -13,13 +13,15 @@ import (
 	"github.com/dockwell/dockwell/internal/store"
 )
 
+type writeIdentity struct {
+	Provider, Kind, ZoneID, OldID string
+	Record                        dnsproviders.Record
+}
+
 // Bind retry evidence to the exact planned request, including the old ID on
 // a replacement. A delete and its subsequent create can fail independently.
 func (t *target) writeIntent(routeID, changeID, operation, oldID string, want dnsproviders.Record) (store.DNSWriteIntent, error) {
-	b, err := json.Marshal(struct {
-		Provider, Kind, ZoneID, OldID string
-		Record                        dnsproviders.Record
-	}{t.provider, t.providerKind, t.zone.ID, oldID, want})
+	b, err := json.Marshal(writeIdentity{t.provider, t.providerKind, t.zone.ID, oldID, want})
 	return store.DNSWriteIntent{RouteID: routeID, ChangeID: changeID, Operation: operation, IdentityJSON: string(b)}, err
 }
 

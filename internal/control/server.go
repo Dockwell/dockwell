@@ -616,7 +616,7 @@ func New(cfg Config) (*Server, error) {
 				if err != nil {
 					return err
 				}
-				res := dnsproviders.Check(ctx, api, zones)
+				res := dnsProvs.CheckConnection(ctx, api, zones)
 				dnsProvs.DrainProbeCleanups(ctx, "", provision.Hetzner, api, res.Found)
 				dnsProvs.QueueProbeCleanups("", provision.Hetzner, res.PendingCleanups)
 				if res.State != dnsproviders.Writes {

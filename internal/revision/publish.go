@@ -133,6 +133,51 @@ type PublishCommitter interface {
 	Committed(ctx context.Context, changeID string, routes []PublishRoute)
 }
 
+// DNSRemovalGuard checks outstanding provider writes before a route deletion
+// commits. Once the route is gone the operator cannot propose its removal again.
+type DNSRemovalGuard interface {
+	CheckDNSRemoval(ctx context.Context, tx *store.Tx, routeID string) error
+}
+
+// Fence every removed route before entering the revision body. On a busy
+// set, roll back and drop the engine lock before waiting, without replaying
+// any revision work. The lease deadline only applies to the guard.
+func (e *Engine) reviseWithDNSGuard(ctx context.Context, items []item, commit func(*store.RevisionTx) error) error {
+	guard, ok := e.publisher.(DNSRemovalGuard)
+	var removed []string
+	if ok {
+		for i := range items {
+			it := &items[i]
+			if _, route := it.current.(*resourcev1.Route); route && it.spec == nil && it.changes() {
+				removed = append(removed, it.id)
+			}
+		}
+	}
+	attempt := func(wait context.Context) error {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return e.db.Revise(ctx, func(tx *store.RevisionTx) error {
+			for _, id := range removed {
+				if err := guard.CheckDNSRemoval(wait, tx.Tx, id); err != nil {
+					if errors.Is(err, store.ErrDNSLease) {
+						return err
+					}
+					return fault.New(ErrStale, "%s", err.Error())
+				}
+			}
+			return commit(tx)
+		})
+	}
+	if len(removed) == 0 {
+		return attempt(ctx)
+	}
+	err := store.WaitForDNSLease(ctx, attempt)
+	if errors.Is(err, store.ErrDNSLease) {
+		return fault.New(ErrStale, "%s", err.Error())
+	}
+	return err
+}
+
 // DNSReleaseCommitter records an interrupted Start's move alongside a release revision.
 type DNSReleaseCommitter interface {
 	PrepareDNSRelease(ctx context.Context, tx *store.Tx, changeID string, route PublishRoute) error

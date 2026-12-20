@@ -6,11 +6,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
@@ -22,6 +24,46 @@ import (
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
+
+func TestKeeperSkipsBusyDNSLeaseUntilNextTick(t *testing.T) {
+	f := liveFleet(t, dnsprovider.Cloudflare, store.SQLite)
+	ctx := t.Context()
+	keeper := &fleetingress.Records{
+		DB: f.db, Recorder: f.pub,
+		Routes: func(context.Context) ([]fleetingress.Route, error) {
+			return []fleetingress.Route{{ID: f.route.ID, Domain: ownerName, Ingress: f.route.Servers}}, nil
+		},
+		Addresses: func() map[string][]netip.Addr {
+			return map[string][]netip.Addr{"one": {netip.MustParseAddr(ownerIP)}, "two": {netip.MustParseAddr("203.0.113.11")}}
+		},
+		Healthy: func(_ context.Context, server, _ string, _ []string, _ fleetingress.Family) (bool, bool) {
+			return server != "one", true
+		},
+	}
+	l := store.DNSLease{Provider: f.first.ProviderKind, ZoneID: f.first.ZoneID, Name: f.first.Name, Type: f.first.Type, Holder: "release"}
+	if err := f.db.Update(ctx, func(tx *store.Tx) error { return tx.TakeDNSLease(ctx, &l) }); err != nil {
+		t.Fatal(err)
+	}
+	tick, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	for range 3 {
+		if err := keeper.Look(tick); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if tick.Err() != nil || len(f.cf.Records(ownerZone)) != 2 {
+		t.Fatalf("keeper waited for or bypassed a busy lease: %v", tick.Err())
+	}
+	if err := f.db.Update(ctx, func(tx *store.Tx) error { return tx.FenceDNSLease(ctx, l, true) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := keeper.Look(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if live := f.cf.Records(ownerZone); len(live) != 1 || live[0].Content == ownerIP {
+		t.Fatalf("keeper did not retry on the next tick: %+v", live)
+	}
+}
 
 func TestPutBackOwnershipConflictStillWithdrawsUnhealthySibling(t *testing.T) {
 	for _, variant := range []string{"owner", "copied"} {
@@ -316,5 +358,125 @@ func TestEmergencyWithdrawalHetznerComment(t *testing.T) {
 	sets := f.hz.RRSets(ownerZone)
 	if len(sets) != 1 || len(sets[0].Records) != 1 || sets[0].Records[0].Value != "203.0.113.11" {
 		t.Fatalf("expected only the healthy sibling: %+v", sets)
+	}
+}
+
+func TestDisabledEntryRemovesLostCreate(t *testing.T) {
+	ctx := t.Context()
+	f := liveFleet(t, dnsprovider.Cloudflare, store.SQLite)
+	a := store.CloudAsset{Name: ownerName, Marker: "lb", IPv4: "192.0.2.50", ChangeID: "chg_entry"}
+	reset := loseCreateResponse(f)
+	err := f.pub.EntryDNS(ctx, a, true, nil)
+	reset()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if err := f.pub.EntryDNS(ctx, a, false, func(string) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(f.cf.Records(ownerZone), func(r cftest.Record) bool { return r.Content == a.IPv4 }) {
+		t.Fatal("entry address survived shutdown")
+	}
+	if err := f.db.View(ctx, func(tx *store.Tx) error {
+		intents, err := tx.EntryDNSIntents(ctx, f.first.RouteID)
+		if len(intents) != 0 {
+			t.Errorf("resolved intent still present: %+v", intents)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.pub.EntryDNS(ctx, a, true, nil); err != nil {
+		t.Fatalf("new entry run: %v", err)
+	}
+}
+
+func TestDriftResolvesCompromisedAlertAfterManualRemoval(t *testing.T) {
+	ctx := t.Context()
+	f := liveFleet(t, dnsprovider.Cloudflare, store.SQLite)
+	r := f.cfRecord(t, f.first.ID)
+	f.cf.Remove(ownerZone, r.ID)
+	r.ID = f.cf.Put(ownerZone, r)
+	if err := f.pub.WithdrawCompromised(ctx, f.first.ID); !errors.Is(err, dnsproviders.ErrOwnershipChanged) {
+		t.Fatal(err)
+	}
+	if err := f.db.Update(ctx, func(tx *store.Tx) error { return tx.DeleteCloudflareRecord(ctx, f.first.ID) }); err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []bool{false, true} {
+		if gone {
+			f.cf.Remove(ownerZone, r.ID)
+		}
+		if err := f.pub.Sync(ctx, dnsprovider.Cloudflare); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.View(ctx, func(tx *store.Tx) error {
+			_, err := tx.OpenAlertFor(ctx, store.CompromisedDNSAlert, f.first.ID)
+			if gone != errors.Is(err, store.ErrNotFound) {
+				t.Errorf("address gone=%v, alert read: %v", gone, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestDisableRefusesEditedUnconfirmedEntry(t *testing.T) {
+	ctx := t.Context()
+	f := liveFleet(t, dnsprovider.Cloudflare, store.SQLite)
+	a := store.CloudAsset{Name: ownerName, Marker: "lb", IPv4: "192.0.2.50", ChangeID: "chg_entry"}
+	reset := loseCreateResponse(f)
+	err := f.pub.EntryDNS(ctx, a, true, nil)
+	reset()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	for _, r := range f.cf.Records(ownerZone) {
+		if r.Content == a.IPv4 {
+			f.cf.EditInPlace(ownerZone, r.ID, func(x *cftest.Record) { x.Comment = "edited" })
+		}
+	}
+	if err := f.pub.EntryDNS(ctx, a, false, func(string) bool { return true }); !errors.Is(err, dnsproviders.ErrOwnershipChanged) || !strings.Contains(err.Error(), ownerName) || !strings.Contains(err.Error(), a.IPv4) {
+		t.Fatalf("expected refusal naming the domain and address: %v", err)
+	}
+	if err := f.db.View(ctx, func(tx *store.Tx) error {
+		intents, err := tx.EntryDNSIntents(ctx, f.first.RouteID)
+		if len(intents) != 1 {
+			t.Errorf("unresolved intent lost: %+v", intents)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEntryShutdownPrunesOnlyRetiredScopes(t *testing.T) {
+	ctx := t.Context()
+	f := liveFleet(t, dnsprovider.Cloudflare, store.SQLite)
+	f.saveProvider(t, "dnp_other", "other", dnsprovider.Cloudflare, testCFToken, []string{ownerZone})
+	a := store.CloudAsset{Name: ownerName, Marker: "lb", IPv4: "192.0.2.50", ChangeID: "chg_entry"}
+	if err := f.db.Update(ctx, func(tx *store.Tx) error {
+		for _, scope := range []struct{ provider, zone string }{{"deleted", f.first.ZoneID}, {"cloudflare", "deleted-zone"}, {"other", f.first.ZoneID}} {
+			identity := fmt.Sprintf(`{"Provider":%q,"Kind":"cloudflare","ZoneID":%q,"Record":{"name":%q,"type":"A","content":%q}}`, scope.provider, scope.zone, ownerName, a.IPv4)
+			if err := tx.PutDNSWriteIntent(ctx, store.DNSWriteIntent{RouteID: f.route.ID, ChangeID: a.ChangeID, Operation: "entry", IdentityJSON: identity}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.pub.EntryDNS(ctx, a, false, func(string) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.View(ctx, func(tx *store.Tx) error {
+		intents, err := tx.EntryDNSIntents(ctx, f.route.ID)
+		if len(intents) != 1 || !strings.Contains(intents[0].IdentityJSON, `"other"`) {
+			t.Errorf("expected only the other active connection: %+v", intents)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

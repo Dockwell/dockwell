@@ -3,7 +3,15 @@
 // Package dnswork describes guarded DNS changes without importing provider clients.
 package dnswork
 
-import "github.com/dockwell/dockwell/internal/store"
+import (
+	"errors"
+
+	"github.com/dockwell/dockwell/internal/store"
+)
+
+// ErrRemovalPending means the next look must reconcile this address, while
+// withdrawals of other unhealthy servers can proceed.
+var ErrRemovalPending = errors.New("the DNS provider hasn't confirmed removing an address")
 
 // Intent describes the state to reconcile after acquiring every affected lease.
 type Intent struct {

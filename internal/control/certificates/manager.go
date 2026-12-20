@@ -647,7 +647,9 @@ func (m *Manager) placeFleet(out map[Holder]*want, shared []certificate.Shared, 
 func (m *Manager) Tick(ctx context.Context) error {
 	m.working.Lock()
 	defer m.working.Unlock()
-	m.once.Do(func() { m.cleanupNoted(ctx) })
+	if dnsproviders.CheckWrites(ctx, m.DB) == nil {
+		m.once.Do(func() { m.cleanupNoted(ctx) })
+	}
 	// What a compromised server had goes first, whatever else this tick can do.
 	m.revokeCompromised(ctx)
 	wanted, zones, err := m.wants(ctx)
@@ -1377,33 +1379,65 @@ func sentence(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// note writes down a challenge record before it's written, and its ID once it is.
-func (m *Manager) note(ctx context.Context, n noted, id string) error {
-	return m.DB.Update(context.WithoutCancel(ctx), func(tx *store.Tx) error {
-		list, err := journal(ctx, tx)
-		if err != nil {
-			return err
+func noteChallenge(ctx context.Context, tx *store.Tx, n noted) error {
+	list, err := journal(ctx, tx)
+	if err != nil {
+		return err
+	}
+	list = slices.DeleteFunc(list, func(o noted) bool {
+		// A retry without an ID cannot retire a previously confirmed
+		// receipt. Distinct confirmed IDs each need their own cleanup.
+		return (o.ID == "" || o.ID == n.ID) && o.Provider == n.Provider && o.ZoneID == n.ZoneID && o.Name == n.Name && o.Value == n.Value
+	})
+	return putJSON(ctx, tx, journalSetting, append(list, n))
+}
+
+func (n noted) matches(o noted) bool {
+	return n.Provider == o.Provider && n.ZoneID == o.ZoneID && n.Name == o.Name &&
+		n.Value == o.Value && n.ID == o.ID && n.At.Equal(o.At)
+}
+
+func forgetChallenge(ctx context.Context, tx *store.Tx, n noted) error {
+	list, err := journal(ctx, tx)
+	if err != nil {
+		return err
+	}
+	list = slices.DeleteFunc(list, n.matches)
+	return putJSON(ctx, tx, journalSetting, list)
+}
+
+// removeChallenge never infers ownership from a proof value after a lost
+// response. A later record at the same name may belong to someone else.
+func (m *Manager) removeChallenge(ctx context.Context, api dnsproviders.API, n noted) error {
+	return dnsproviders.WithLeases(ctx, m.DB, n.Provider, n.ZoneID, []dnsproviders.RRSet{{Name: n.Name, Type: "TXT"}}, func(ctx context.Context, lease *dnsproviders.Leases) error {
+		zone := dnsproviders.Zone{ID: n.ZoneID, Name: n.Zone}
+		if n.ID != "" && api != nil {
+			// A second cleanup must not reuse a retired receipt. Hetzner
+			// assigns the same ID to a later, identical proof.
+			var active bool
+			err := lease.Commit(ctx, func(tx *store.Tx) error {
+				list, err := journal(ctx, tx)
+				active = slices.ContainsFunc(list, n.matches)
+				return err
+			})
+			if err != nil || !active {
+				return err
+			}
+			matches, err := dnsproviders.OwnsChallenge(ctx, api, zone, n.ID, n.Name, n.Value)
+			if err != nil {
+				return err
+			}
+			if matches {
+				if err := api.Delete(ctx, zone, n.ID); err != nil {
+					return err
+				}
+			}
 		}
-		list = slices.DeleteFunc(list, func(o noted) bool { return o.Provider == n.Provider && o.Name == n.Name && o.Value == n.Value })
-		n.ID = cmp.Or(id, n.ID)
-		return putJSON(ctx, tx, journalSetting, append(list, n))
+		return lease.Commit(ctx, func(tx *store.Tx) error { return forgetChallenge(ctx, tx, n) })
 	})
 }
 
-// forget crosses a record off the journal once it's deleted.
-func (m *Manager) forget(ctx context.Context, n noted) error {
-	return m.DB.Update(ctx, func(tx *store.Tx) error {
-		list, err := journal(ctx, tx)
-		if err != nil {
-			return err
-		}
-		list = slices.DeleteFunc(list, func(o noted) bool { return o.Provider == n.Provider && o.Name == n.Name && o.Value == n.Value })
-		return putJSON(ctx, tx, journalSetting, list)
-	})
-}
-
-// cleanupNoted deletes what a crash mid-order left in a zone: each noted record,
-// by its ID or by its name and value where it was never answered.
+// cleanupNoted reconciles a crash mid-order using only confirmed record IDs.
 func (m *Manager) cleanupNoted(ctx context.Context) {
 	var list []noted
 	if err := m.DB.View(ctx, func(tx *store.Tx) error {
@@ -1415,37 +1449,12 @@ func (m *Manager) cleanupNoted(ctx context.Context) {
 	}
 	for _, n := range list {
 		api, err := m.apiOf(ctx, n.Provider)
-		if errors.Is(err, dnsproviders.ErrNoProvider) {
-			_ = m.forget(ctx, n)
+		if err != nil && !errors.Is(err, dnsproviders.ErrNoProvider) {
 			continue
 		}
-		if err != nil {
-			continue
+		if err := m.removeChallenge(ctx, api, n); err != nil {
+			m.logger().Warn("Dockwell couldn't remove a challenge record after a restart. Check the record at the provider", "name", n.Name, "error", err.Error())
 		}
-		zone := dnsproviders.Zone{ID: n.ZoneID, Name: n.Zone}
-		ids := []string{n.ID}
-		if n.ID == "" {
-			ids = nil
-			found, err := api.TXTAt(ctx, zone, n.Name)
-			if err != nil {
-				continue
-			}
-			for _, t := range found {
-				if t.Value == n.Value {
-					ids = append(ids, t.ID)
-				}
-			}
-		}
-		var errs []error
-		for _, id := range ids {
-			errs = append(errs, api.Delete(ctx, zone, id))
-		}
-		if err := errors.Join(errs...); err != nil {
-			m.logger().Warn("can't delete a challenge record a crash left; delete it at the provider", "name", n.Name, "error", err.Error())
-			continue
-		}
-		_ = m.forget(ctx, n)
-		m.logger().Info("deleted a challenge record a crash left", "name", n.Name)
 	}
 }
 

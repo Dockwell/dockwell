@@ -215,7 +215,7 @@ func (h *Handler) CheckDnsProvider(ctx context.Context, req *connect.Request[doc
 	if err != nil {
 		return nil, authapi.Invalid(err)
 	}
-	r := dnsproviders.Check(ctx, api, clean)
+	r := h.DNS.CheckConnection(ctx, api, clean)
 	// H9 + C9: Drain any previously queued probe cleanups for this pinned
 	// connection and zones now that we have a live API handle, and queue any
 	// new probe cleanup failures for automatic retry. Only pin to the saved

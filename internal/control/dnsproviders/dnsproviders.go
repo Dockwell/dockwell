@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -52,7 +53,8 @@ type API interface {
 	Verify(ctx context.Context) error
 	// Zones lists the zones the token reaches.
 	Zones(ctx context.Context) ([]Zone, error)
-	// AppendTXT adds a TXT record of value at name, and returns its ID.
+	// AppendTXT adds a TXT record and returns its ID. An empty ID on
+	// success means a pre-existing proof, which the caller must leave alone.
 	AppendTXT(ctx context.Context, zone Zone, name, value string) (string, error)
 	// TXTAt lists the TXT records at name.
 	TXTAt(ctx context.Context, zone Zone, name string) ([]TXT, error)
@@ -240,7 +242,7 @@ func (p *Providers) PendingProbeCleanups() []PendingProbeCleanup {
 // value. Queue results are merged atomically so items enqueued concurrently
 // while a drain is in flight are never lost (C9).
 func (p *Providers) DrainProbeCleanups(ctx context.Context, connName, kind string, api API, found []Zone) {
-	if p == nil || api == nil {
+	if p == nil || api == nil || p.db != nil && CheckWrites(ctx, p.db) != nil {
 		return
 	}
 	byID := map[string]Zone{}
@@ -640,6 +642,16 @@ type Result struct {
 // checkTimeout bounds a whole check, as a form waits on it.
 const checkTimeout = 30 * time.Second
 
+// CheckConnection allows discovery during a restore but holds write probes.
+func (p *Providers) CheckConnection(ctx context.Context, api API, zones []string) Result {
+	if len(zones) > 0 {
+		if err := CheckWrites(ctx, p.db); err != nil {
+			return failed(err)
+		}
+	}
+	return Check(ctx, api, zones)
+}
+
 // Check verifies a token, lists the zones it reaches, and in each of zones writes a
 // TXT record, reads it back and deletes it, whatever else happens. It never says
 // the token.
@@ -725,6 +737,9 @@ func writeAndDelete(ctx context.Context, api API, zone Zone) (ok bool, detail st
 	name := "_dockwell-check-" + hex.EncodeToString(tag) + "." + zone.Name
 	value := "dockwell check " + hex.EncodeToString(tag)
 	id, err := api.AppendTXT(ctx, zone, name, value)
+	if err == nil && id == "" {
+		return false, "The temporary check record already exists. Check the connection again", false, nil
+	}
 	// Start the cleanup timeout AFTER AppendTXT finishes so a slow add action
 	// never exhausts the cleanup budget before cleanup begins (H9).
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
@@ -950,4 +965,36 @@ func writeDeniedHint(api API, err error) string {
 		}
 	}
 	return words(err)
+}
+
+// OwnsChallenge checks the creation receipt against the current TXT record.
+// Hetzner shares TTL across the set and includes the comment in the ID.
+func OwnsChallenge(ctx context.Context, api API, zone Zone, id, name, value string) (bool, error) {
+	if id == "" {
+		return false, nil
+	}
+	if reader, ok := api.(RecordAPI); ok {
+		r, err := reader.RecordByID(ctx, zone, id)
+		if errors.Is(err, ErrOwnershipChanged) || isRecordMissing(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if r.ID != id || r.Type != "TXT" || !strings.EqualFold(r.Name, name) || r.Comment != "" || r.Proxied {
+			return false, nil
+		}
+		if _, ok := parseHetznerRecordID(id); ok {
+			return r.Content == value, nil
+		}
+		// Cloudflare can return either presentation of a TXT proof and
+		// normalize its TTL. Neither changes which proof this ID holds.
+		content := r.Content
+		if unquoted, err := strconv.Unquote(content); err == nil {
+			content = unquoted
+		}
+		return content == value, nil
+	}
+	records, err := api.TXTAt(ctx, zone, name)
+	return slices.ContainsFunc(records, func(r TXT) bool { return r.ID == id && r.Value == value }), err
 }

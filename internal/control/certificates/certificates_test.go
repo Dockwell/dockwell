@@ -230,9 +230,8 @@ func TestBackoffAndRenewal(t *testing.T) {
 	}
 }
 
-// A crash mid-order leaves a noted record in a zone, which goes as the control
-// plane next starts, found by its name and value where it never got its ID.
-func TestACrashMidOrderLeavesNothingBehind(t *testing.T) {
+// A crash before the ID is known leaves no authority to delete by value.
+func TestACrashMidOrderLeavesUnconfirmedProofAlone(t *testing.T) {
 	m := newManager(t)
 	cf := cftest.New("token", "example.com")
 	srv := httptest.NewServer(cf)
@@ -243,12 +242,14 @@ func TestACrashMidOrderLeavesNothingBehind(t *testing.T) {
 	if _, err := api.AppendTXT(t.Context(), zone, "_acme-challenge.app.example.com", "left-by-a-crash"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.note(t.Context(), noted{Provider: "cloudflare", ZoneID: zone.ID, Zone: zone.Name, Name: "_acme-challenge.app.example.com", Value: "left-by-a-crash"}, ""); err != nil {
+	if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+		return noteChallenge(t.Context(), tx, noted{Provider: "cloudflare", ZoneID: zone.ID, Zone: zone.Name, Name: "_acme-challenge.app.example.com", Value: "left-by-a-crash"})
+	}); err != nil {
 		t.Fatal(err)
 	}
 	m.cleanupNoted(t.Context())
-	if left := cf.Records("example.com"); len(left) != 0 {
-		t.Errorf("a crash's record is still there: %v", left)
+	if left := cf.Records("example.com"); len(left) != 1 {
+		t.Errorf("unconfirmed proof was removed: %v", left)
 	}
 	var list []noted
 	_ = m.DB.View(t.Context(), func(tx *store.Tx) error {
