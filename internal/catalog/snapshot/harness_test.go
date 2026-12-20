@@ -561,3 +561,99 @@ func TestAContainerThatStartsIntoUnhealthyFails(t *testing.T) {
 		t.Errorf("the harness never said %q:\n%s", want, out)
 	}
 }
+
+func TestTheHarnessFollowsAChangeThatReplacesAContainer(t *testing.T) {
+	for _, tc := range []struct {
+		name, probe, outcome, want string
+	}{
+		{"created", "ps", "applied", "catalog-e2e: ok"},
+		{"missing from inspect", "inspect", "applied", "catalog-e2e: ok"},
+		{"failed", "inspect", "failed", "the change failed at step 1 (app): Create failed (the daemon refused the replacement)"},
+		{"timed out", "ps", "expired", "Docker on this runner was still creating owner.production.app-1 after 600 s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, map[string][]string{"owner": {madeUp("owner", "1.0.0")}}, map[string]string{"owner": `
+check_owner() {
+  local started status=CHANGE_STATE_APPLYING progress=STEP_STATE_RUNNING rollback="" message="Creating app" detail=""
+  started=$(date -u +%FT%T.%NZ)
+  case "$FAKE_REPLACE_OUTCOME" in
+  expired) started=$(date -u -d '11 minutes ago' +%FT%TZ) ;;
+  failed)
+    status=CHANGE_STATE_FAILED progress=STEP_STATE_FAILED rollback=chg_back
+    message="Create failed" detail="the daemon refused the replacement"
+    ;;
+  esac
+  jq -n --arg env "$environment" --arg started "$started" --arg state "$status" --arg step "$progress" \
+    --arg rollback "$rollback" --arg message "$message" --arg detail "$detail" \
+    '{change: {id: "chg_owner", summary: "Settle owner", applyTime: $started, state: $state,
+      rolledBackBy: (if $rollback == "" then null else $rollback end),
+      steps: [{resource: {kind: "service", name: "app", scope: $env}, state: $step, message: $message,
+        detail: (if $detail == "" then null else $detail end)}]}}' >"$FAKE_STATE/owner-change"
+  touch "$FAKE_STATE/replacing"
+  # As in Vaultwarden's check, a missing inspect result could look like an
+  # unset variable if only the command substitution's output is checked.
+  [[ -z "$(env_of "$(container app)" ADMIN_TOKEN)" ]] || fail "ADMIN_TOKEN is still set"
+  echo continued >"$FAKE_STATE/after-owner-probe"
+}
+`})
+			w.env = append(w.env, "FAKE_REPLACE_PROBE="+tc.probe, "FAKE_REPLACE_OUTCOME="+tc.outcome)
+			out, err := w.run("--no-floor", "owner")
+			if (err == nil) != (tc.outcome == "applied") {
+				t.Fatalf("run: %v\n%s", err, out)
+			}
+			stepState := "STEP_STATE_RUNNING"
+			if tc.outcome == "failed" {
+				stepState = "STEP_STATE_FAILED"
+			}
+			for _, want := range []string{tc.want, "change chg_owner CHANGE_STATE_", "apply took ", "step 1 " + stepState + " service app"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("run did not say %q:\n%s", want, out)
+				}
+			}
+			if strings.Contains(out, "chg_other") {
+				t.Errorf("run followed a change in another environment:\n%s", out)
+			}
+			if tc.outcome == "applied" {
+				if polls := w.read("state/owner-polls"); polls != "2\n" {
+					t.Errorf("read change %q times, want two", polls)
+				}
+			} else if at := strings.Index(out, "--- what runs for it"); at < 0 || strings.Index(out, "--- change chg_owner") > at {
+				t.Errorf("change progress did not precede Docker diagnostics:\n%s", out)
+			}
+			if tc.outcome != "applied" && w.read("state/after-owner-probe") != "" {
+				t.Error("check continued after its container wait failed")
+			}
+		})
+	}
+}
+
+func TestTheHarnessRetriesOnceAfterDockerAnswers(t *testing.T) {
+	for _, failures := range []string{"once", "twice"} {
+		t.Run(failures, func(t *testing.T) {
+			w := newWorld(t, map[string][]string{"wordpress": {madeUp("wordpress", "1.0.0")}},
+				map[string]string{"wordpress": "check_wordpress() { :; }\n"})
+			w.env = append(w.env, "FAKE_DOCKER_FAILURE="+failures)
+			out, err := w.run("--no-floor", "wordpress")
+			if (err == nil) != (failures == "once") {
+				t.Fatalf("run: %v\n%s", err, out)
+			}
+			if !strings.Contains(out, "retrying once because Docker stopped answering on /var/run/docker.sock and docker info now answers") {
+				t.Errorf("run did not explain the retry:\n%s", out)
+			}
+			if got := w.read("state/apply-attempts"); got != "chg_1\nchg_3\n" {
+				t.Errorf("install applies: %q, want one fresh plan after chg_1", got)
+			}
+			if failures == "twice" {
+				at := strings.LastIndex(out, "catalog-e2e: ")
+				if at < 0 {
+					t.Fatalf("run did not print a final error:\n%s", out)
+				}
+				for _, want := range []string{"it sent nothing back in time", "Retry also failed", "the retry could not start app"} {
+					if !strings.Contains(out[at:], want) {
+						t.Errorf("final error did not include %q:\n%s", want, out)
+					}
+				}
+			}
+		})
+	}
+}

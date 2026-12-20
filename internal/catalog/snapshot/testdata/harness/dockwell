@@ -135,6 +135,22 @@ case "$1 ${2:-}" in
   planned "$c" "$5" ;;
 "changes apply")
   ch=$(<"$S/changes/$3") p=$(jq -r '.project // ""' <<<"$ch")
+  if [[ "$p" == wordpress && "$(jq -r .kind <<<"$ch")" == install && -n "${FAKE_DOCKER_FAILURE:-}" ]]; then
+    echo "$3" >>"$S/apply-attempts"
+    if [[ "$3" == chg_1 || "$FAKE_DOCKER_FAILURE" == twice ]]; then
+      if [[ "$3" == chg_1 ]]; then
+        why="Docker can't start app: Docker isn't answering on /var/run/docker.sock: it sent nothing back in time."
+      else
+        why="the retry could not start app"
+      fi
+      jq -c --arg why "$why" '
+        . + {failed: true, steps: [{state: "STEP_STATE_FAILED", resource: {kind: "service", name: "app"}, message: "Start failed", detail: $why}], rolledBackBy: "chg_back"}' <<<"$ch" >"$S/changes/$3"
+      echo '{"applied":true}' >"$S/changes/chg_back"
+      echo "$why" >&2
+      exit 1
+    fi
+    [[ "$(wc -l <"$S/docker-info")" -gt 1 ]] || { echo "retried before Docker answered" >&2; exit 1; }
+  fi
   case "$(jq -r .kind <<<"$ch")" in
   install) jq -c '{project, values, off, version: .entry.version, entry}' <<<"$ch" >"$S/installs/$p.json" && run_entry "$p" ;;
   upgrade) jq -c --argjson e "$(jq -c .entry <<<"$ch")" '.entry = $e | .version = $e.version' "$S/installs/$p.json" >"$S/up" && mv "$S/up" "$S/installs/$p.json" && run_entry "$p" ;;
@@ -150,7 +166,21 @@ case "$1 ${2:-}" in
   jq -c '.applied = true' <<<"$ch" >"$S/changes/$3" ;;
 "changes get")
   echo "$3" >>"$S/read-back"
-  jq -c --arg c "$3" '{change: {id: $c, state: (if .applied then "CHANGE_STATE_APPLIED" elif .failed then "CHANGE_STATE_FAILED" else "CHANGE_STATE_PLANNED" end), plan: {fingerprint: "f", destructive: false, hostAccess: false, resources: []}}}' "$S/changes/$3" ;;
+  if [[ "$3" == chg_owner ]]; then
+    if [[ "${FAKE_REPLACE_OUTCOME:-}" == applied ]]; then
+      polls=$(cat "$S/owner-polls" 2>/dev/null || echo 0)
+      echo "$((polls + 1))" >"$S/owner-polls"
+      if ((polls >= 1)); then
+        rm -f "$S/replacing"
+        jq -c '.change.state = "CHANGE_STATE_APPLIED" | .change.steps[0].state = "STEP_STATE_DONE"' "$S/owner-change"
+        exit
+      fi
+    fi
+    cat "$S/owner-change"
+    exit
+  fi
+  jq -c --arg c "$3" '{change: {id: $c, state: (if .applied then "CHANGE_STATE_APPLIED" elif .failed then "CHANGE_STATE_FAILED" else "CHANGE_STATE_PLANNED" end),
+    plan: {fingerprint: "f", destructive: false, hostAccess: false, resources: []}, steps, rolledBackBy}}' "$S/changes/$3" ;;
 "changes propose")
   refuse_busy
   c=$(new_change) p=""
@@ -158,6 +188,10 @@ case "$1 ${2:-}" in
   jq -nc --arg p "$p" '{kind: "remove", project: $p}' >"$S/changes/$c"
   jq -nc --arg c "$c" '{change: {id: $c}}' ;;
 "changes list")
+  if [[ -f "$S/replacing" ]]; then
+    jq -c '{changes: [(.change | .id = "chg_other" | .steps[0].resource.scope = "other-production"), .change]}' "$S/owner-change"
+    exit
+  fi
   if busy; then
     echo $(($(<"$S/busy") - 1)) >"$S/busy"
     echo '{"changes":[{"id":"chg_own","summary":"Settle its owner","state":"CHANGE_STATE_APPLYING"}]}'

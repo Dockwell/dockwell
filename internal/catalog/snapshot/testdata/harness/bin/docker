@@ -12,18 +12,26 @@ S=$FAKE_STATE/containers
 mkdir -p "$S"
 get() { sed -n "s/^$2=//p" "$S/$1"; }
 case "$1" in
+info)
+  echo info >>"$FAKE_STATE/docker-info"
+  (( $(wc -l <"$FAKE_STATE/docker-info") > 1 )) ;;
 ps)
   shift
-  filters=()
+  filters=() all=false
   while (($#)); do
     case "$1" in
     --filter) filters+=("$2") && shift 2 ;;
+    --all) all=true && shift ;;
     *) shift ;;
     esac
   done
   for f in "$S"/*; do
     [[ -f "$f" ]] || continue
     n=$(basename "$f") ok=1
+    if [[ "$all" == false && "$n" == owner-production-app-1 &&
+          -f "$FAKE_STATE/replacing" && "${FAKE_REPLACE_PROBE:-}" == ps ]]; then
+      continue
+    fi
     for filter in "${filters[@]}"; do
       case "$filter" in
       label=com.docker.compose.project=*) [[ "$(get "$n" project)" == "${filter#label=com.docker.compose.project=}" ]] || ok=0 ;;
@@ -36,6 +44,16 @@ ps)
   true ;;
 inspect)
   fmt=$3 n=$4
+  [[ -f "$S/$n" ]] || { echo "Error: No such object: $n" >&2; exit 1; }
+  if [[ "$fmt" == *Config.Env* && "$n" == owner-production-app-1 && -f "$FAKE_STATE/replacing" ]]; then
+    echo "Error: No such object: $n" >&2
+    exit 1
+  fi
+  prefix='{{if .State.Running}}running {{end}}'
+  if [[ "$fmt" == "$prefix"* ]]; then
+    fmt=${fmt#"$prefix"}
+    if ! grep -qxE 'flag=(exits|refused)' "$S/$n"; then printf 'running '; fi
+  fi
   case "$fmt" in
   '{{.Config.Image}}') get "$n" image ;;
   *State.Health*)
