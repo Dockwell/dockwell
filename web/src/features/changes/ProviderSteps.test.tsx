@@ -202,3 +202,34 @@ describe("steps at Cloudflare", () => {
     expect(cfSection).toHaveTextContent("Write the DNS record for app.example.com at Cloudflare");
   });
 });
+
+describe("steps at DigitalOcean (ADR 0146)", () => {
+  it("heads DigitalOcean's steps as DigitalOcean's, and says a resolution resolves rather than deletes", () => {
+    const resolution = create(PlanSchema, {
+      servers: [
+        {
+          serverId: "srv_control",
+          serverName: "control",
+          steps: [
+            {
+              action: PlanAction.DELETE,
+              resourceId: "csv_lost",
+              resource: { kind: "cloud.server", name: "web-4" },
+              provider: {
+                provider: "digitalocean",
+                providerKind: "digitalocean",
+                action: ProviderAction.RESOLVE_CREATE,
+                name: "web-4",
+                to: "Close the create and keep the servers with its tag at DigitalOcean",
+              },
+            },
+          ],
+        },
+      ],
+    });
+    renderWithApi(<CloudflareSteps plan={resolution} />, {});
+    const section = screen.getByRole("region", { name: "At DigitalOcean" });
+    expect(section).toHaveTextContent("Resolve web-4's lost create at DigitalOcean");
+    expect(section).not.toHaveTextContent(/Delete web-4|Hetzner|Cloudflare/);
+  });
+});

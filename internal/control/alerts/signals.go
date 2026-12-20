@@ -1316,9 +1316,10 @@ func (s *signals) loadPreviewEnvs(ctx context.Context) map[string]bool {
 }
 
 // cloudNeedsReview finds each server create whose answer was lost and each
-// server left behind by a cleanup that couldn't finish (ADR 0146). Each holds
-// since a time the store keeps: the create's attempt, or its ticket's end,
-// so a restart neither resets nor skips the rule's hour.
+// server left behind by a cleanup that couldn't finish, and each deletion a
+// resolution named that DigitalOcean hasn't confirmed (ADR 0146). Each holds
+// since a time the store keeps, the create's attempt or when the delete
+// failed, so a restart neither resets nor skips the rule's hour.
 func (s *signals) cloudNeedsReview(ctx context.Context) ([]finding, error) {
 	var assets []store.CloudAsset
 	if err := s.e.DB.View(ctx, func(tx *store.Tx) (err error) {
@@ -1344,9 +1345,21 @@ func (s *signals) cloudNeedsReview(ctx context.Context) ([]finding, error) {
 			})
 		case "cleanup":
 			out = append(out, finding{
-				thing: "cloud:" + a.ResourceID, verdict: holds, since: a.ExpiresAt,
+				thing: "cloud:" + a.ResourceID, verdict: holds, since: a.FailedAt,
 				title:     a.Name + " is still at " + at,
 				detail:    "Review its deletion on the Servers page. It's billed until it's deleted.",
+				subjectID: a.ResourceID, subjectName: a.Name, path: "/servers",
+			})
+		case "deleting":
+			// Held from when a delete failed; until one does, the resolution is
+			// still running.
+			if a.FailedAt.IsZero() {
+				continue
+			}
+			out = append(out, finding{
+				thing: "cloud:" + a.ResourceID, verdict: holds, since: a.FailedAt,
+				title:     at + " didn't confirm deleting " + a.Name + "'s servers",
+				detail:    "They may still be billed. Let the token delete servers, or delete them at " + at + ".",
 				subjectID: a.ResourceID, subjectName: a.Name, path: "/servers",
 			})
 		}

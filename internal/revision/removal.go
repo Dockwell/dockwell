@@ -63,6 +63,9 @@ type RemoveServer struct {
 	// it re-issues and revokes, which the control plane knows.
 	Notes       []Note
 	CloudDelete *Edit
+	// CloudAt is the provider CloudDelete deletes it at, as the product names
+	// it, such as "DigitalOcean"; empty is Hetzner.
+	CloudAt string
 	// RotateSetOnce gives a new password to the users of links whose app keeps the
 	// password it installed with too, for a compromised server (ADR 0134).
 	RotateSetOnce bool
@@ -388,7 +391,7 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 		if r.CloudDelete != nil {
 			note = Note{
 				Reason:  "cloud_disks_go",
-				Message: fmt.Sprintf("Deleting the server at Hetzner also deletes %s from %s's disks.", human.List(stays), name),
+				Message: fmt.Sprintf("Deleting the server at %s also deletes %s from %s's disks.", cmp.Or(r.CloudAt, "Hetzner"), human.List(stays), name),
 			}
 		}
 		notes = append(notes, note)

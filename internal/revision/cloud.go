@@ -39,6 +39,9 @@ type CloudEdit struct {
 type CloudResolve struct {
 	Receipt string
 	Delete  []string `json:",omitempty"`
+	// Seen are the candidates the admin was shown, so only one that turns up
+	// later reopens the review.
+	Seen []string `json:",omitempty"`
 }
 
 // CloudProvider plans and executes control-plane cloud operations.
@@ -120,6 +123,8 @@ func cloudWords(state StepState, step *resource.ProviderStep) string {
 		doing, done = "Waiting for the server to join", "The server joined Dockwell"
 	case resource.ProviderDeleteServer:
 		doing, done = "Deleting the server at "+at, "Deleted the server at "+at
+	case resource.ProviderResolveCreate:
+		doing, done = "Resolving the lost create at "+at, "Resolved the lost create at "+at
 	case resource.ProviderCreateEntry:
 		doing, done = "Creating the fleet entry at Hetzner", "Created the fleet entry at Hetzner"
 	case resource.ProviderDeleteEntry:
@@ -201,4 +206,32 @@ func (p *Plan) CloudChange() bool {
 		}
 	}
 	return false
+}
+
+// cloudProviderOf is the provider a cloud item runs at: its server's spec says,
+// or its receipt when it has none; fleet entries are Hetzner's. Other items
+// have none.
+func cloudProviderOf(ctx context.Context, tx *store.Tx, it *item) (string, error) {
+	if !cloudKind(it.ref.Kind) {
+		return "", nil
+	}
+	if it.ref.Kind != cloud.ServerKind {
+		return cloud.Hetzner, nil
+	}
+	for _, m := range []proto.Message{it.spec, it.current} {
+		if s, ok := m.(*spec.CloudServerSpec); ok && s != nil && s.GetProvider() != "" {
+			return s.GetProvider(), nil
+		}
+	}
+	a, err := tx.CloudAsset(ctx, it.id)
+	if errors.Is(err, store.ErrNotFound) {
+		return cloud.Hetzner, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if a.Provider == "" {
+		return cloud.Hetzner, nil
+	}
+	return a.Provider, nil
 }

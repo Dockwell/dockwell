@@ -112,9 +112,47 @@ async function fits(page: Page, what: Locator, where: string) {
   if (sheet || wide) throw new Error(`${where} is wider than the window: ${sheet || wide}`);
 }
 
+/**
+ * Connects DigitalOcean for real, through the stand-in sign-in.ts serves,
+ * with the passkey this page holds: the scopes copied as listed, the plan
+ * applied, and the connection disconnected again, so later flows find it as
+ * it was.
+ */
+async function connectAndDisconnect(page: Page, origin: string, step: (what: string) => void) {
+  const token = "e2e-digitalocean-token";
+  await page.goto(`${origin}/settings/integrations`);
+  const card = page.getByRole("article", { name: "DigitalOcean Droplets" });
+  await card.getByText("Not connected").waitFor();
+  await card.getByRole("button", { name: "Connect", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Connect DigitalOcean" });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+  await sheet.getByRole("button", { name: "Copy scopes" }).click();
+  await sheet.getByRole("button", { name: "Scopes copied" }).waitFor();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  if (copied !== SCOPES.join("\n")) throw new Error(`Copy scopes copied ${JSON.stringify(copied)}`);
+  await sheet.getByLabel("API token").fill(token);
+  await sheet.getByRole("button", { name: "Review connection" }).click();
+  const plan = page.locator(".plan-sheet");
+  await plan.getByText(/The token reaches the DigitalOcean account E2E/).waitFor({ timeout: 30_000 });
+  if ((await plan.innerText()).includes(token)) throw new Error("the DigitalOcean plan shows its token");
+  await plan.getByRole("button", { name: /Apply plan/ }).click();
+  await plan.getByRole("button", { name: "Done" }).waitFor({ timeout: 30_000 });
+  await plan.getByRole("button", { name: "Done" }).click();
+  await card.getByText("Connected", { exact: true }).waitFor({ timeout: 15_000 });
+  step("DigitalOcean: the scopes copied as listed, and the connection planned, applied with the passkey and connected");
+  await card.getByRole("button", { name: "Disconnect" }).click();
+  await plan.getByText(/keep running at DigitalOcean, and keep billing/).waitFor({ timeout: 30_000 });
+  await plan.getByRole("button", { name: /Delete digitalocean|Apply plan/ }).click();
+  await plan.getByRole("button", { name: "Done" }).waitFor({ timeout: 30_000 });
+  await plan.getByRole("button", { name: "Done" }).click();
+  await card.getByText("Not connected").waitFor({ timeout: 15_000 });
+  step("DigitalOcean: disconnected again, saying the servers it made keep billing");
+}
+
 export const flow: Flow = {
   order: 82.6,
-  async run(_, { context, origin, step, shoot }) {
+  async run(signedIn, { context, origin, step, shoot }) {
+    await connectAndDisconnect(signedIn, origin, step);
     for (const [width, height] of [
       [1440, 900],
       [800, 900],

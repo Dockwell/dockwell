@@ -1724,6 +1724,9 @@ message CloudServer {
   // them, such as "USD 0.036"; empty where the provider gives none (ADR 0146).
   string hourly = 810;
   string monthly = 811;
+  // It was removed from the fleet and kept at the provider, which bills it
+  // until someone deletes it there.
+  bool kept = 812;
 }
 
 // ListCloudAccountsRequest asks for every provider's summary.
@@ -1746,6 +1749,9 @@ message CloudProviderSummary {
   // Creates whose answer was lost and servers left behind, which need an
   // admin's review.
   int32 needs_review = 4;
+  // Servers removed from the fleet but kept at the provider, which it bills
+  // until someone deletes them there.
+  int32 kept = 5;
 }
 
 // ListCloudCatalogRequest names the connected provider to read.
@@ -1821,6 +1827,10 @@ message UnresolvedCloudCreate {
   repeated CloudCandidate candidates = 5;
   // Addresses that tried to join with the create's ticket, shown only.
   repeated string join_attempts = 6;
+  // Servers a reviewed resolution deletes, by their IDs, until the provider
+  // confirms each gone; and why the last try didn't, in words.
+  repeated string deleting = 7;
+  string failure = 8;
 }
 
 // CloudCandidate is a server at the provider that carries a create's marker.

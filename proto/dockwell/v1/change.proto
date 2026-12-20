@@ -2843,6 +2843,9 @@ enum ProviderAction {
   PROVIDER_ACTION_CREATE_ENTRY = 613;
   PROVIDER_ACTION_DELETE_ENTRY = 614;
   PROVIDER_ACTION_DETACH_ENTRY_TARGET = 615;
+  // Resolve a server create whose answer was lost: delete the servers an admin
+  // named, if any, and close the create with its ticket (ADR 0146).
+  PROVIDER_ACTION_RESOLVE_CREATE = 810;
 }
 
 // VolumeMove is how a step that makes a volume takes its data from another on its
@@ -4270,6 +4273,9 @@ message PlanResolveCloudCreateRequest {
   string receipt = 2;
   // Candidates to delete. Empty closes the create and leaves every candidate.
   repeated string delete_ids = 3;
+  // Every candidate the admin was shown, so one that turns up later reopens
+  // the review.
+  repeated string seen_ids = 4;
 }
 
 // PlanResolveCloudCreateResponse carries the resolution plan for review.

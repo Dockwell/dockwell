@@ -5,6 +5,12 @@ ALTER TABLE cloud_assets ADD COLUMN provider TEXT NOT NULL DEFAULT 'hetzner';
 ALTER TABLE cloud_assets ADD COLUMN provider_key TEXT NOT NULL DEFAULT '';
 ALTER TABLE cloud_assets ADD COLUMN provider_claim TEXT NOT NULL DEFAULT '';
 ALTER TABLE cloud_assets ADD COLUMN attempted_at BIGINT NOT NULL DEFAULT 0;
+-- When a delete at the provider last failed, the account a receipt was made
+-- under, and the servers a reviewed resolution deletes until the provider
+-- confirms each gone.
+ALTER TABLE cloud_assets ADD COLUMN failed_at BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE cloud_assets ADD COLUMN account TEXT NOT NULL DEFAULT '';
+ALTER TABLE cloud_assets ADD COLUMN pending_delete TEXT NOT NULL DEFAULT '';
 -- Every Hetzner server with a known ID shows and works by it, duplicates included.
 UPDATE cloud_assets SET provider_key = provider_id || ''
   WHERE kind = 'cloud.server' AND provider_id > 0;

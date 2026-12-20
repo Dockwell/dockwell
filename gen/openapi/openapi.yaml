@@ -20250,6 +20250,12 @@ components:
                         Creates whose answer was lost and servers left behind, which need an
                          admin's review.
                     format: int32
+                kept:
+                    type: integer
+                    description: |-
+                        Servers removed from the fleet but kept at the provider, which it bills
+                         until someone deletes them there.
+                    format: int32
             description: |-
                 CloudProviderSummary is what anyone who sees the fleet may know of a
                  provider: whether it's connected and how many servers there are Dockwell's.
@@ -20275,6 +20281,11 @@ components:
                          them, such as "USD 0.036"; empty where the provider gives none (ADR 0146).
                 monthly:
                     type: string
+                kept:
+                    type: boolean
+                    description: |-
+                        It was removed from the fleet and kept at the provider, which bills it
+                         until someone deletes it there.
             description: CloudServer identifies a server created through a cloud provider.
         CloudTrafficEntry:
             type: object
@@ -28171,6 +28182,7 @@ components:
                         - PROVIDER_ACTION_CREATE_ENTRY
                         - PROVIDER_ACTION_DELETE_ENTRY
                         - PROVIDER_ACTION_DETACH_ENTRY_TARGET
+                        - PROVIDER_ACTION_RESOLVE_CREATE
                     type: string
                     description: What was done.
                     format: enum
@@ -39129,6 +39141,13 @@ components:
                         type: string
                     description: Candidates to delete. Empty closes the create and
                         leaves every candidate.
+                seenIds:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Every candidate the admin was shown, so one that turns up later reopens
+                         the review.
             description: |-
                 PlanResolveCloudCreateRequest names a create whose answer was lost and the
                  servers to delete, by their IDs at the provider.
@@ -41023,6 +41042,7 @@ components:
                         - PROVIDER_ACTION_CREATE_ENTRY
                         - PROVIDER_ACTION_DELETE_ENTRY
                         - PROVIDER_ACTION_DETACH_ENTRY_TARGET
+                        - PROVIDER_ACTION_RESOLVE_CREATE
                     type: string
                     description: What it does.
                     format: enum
@@ -50988,6 +51008,15 @@ components:
                         type: string
                     description: Addresses that tried to join with the create's ticket,
                         shown only.
+                deleting:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Servers a reviewed resolution deletes, by their IDs, until the provider
+                         confirms each gone; and why the last try didn't, in words.
+                failure:
+                    type: string
             description: |-
                 UnresolvedCloudCreate is a create whose answer never came back, so Dockwell
                  can't tell which server, if any, it made. An admin resolves it with

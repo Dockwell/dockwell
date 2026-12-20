@@ -16302,6 +16302,9 @@ msgstr "At Cloudflare"
 msgid "At DNS provider"
 msgstr "At DNS provider"
 
+msgid "At DigitalOcean"
+msgstr "At DigitalOcean"
+
 msgid "At Hetzner"
 msgstr "At Hetzner"
 
@@ -16439,6 +16442,12 @@ msgstr "Replace the DNS record for {name} at {providerName}, keeping what was th
 
 msgid "Replaced the DNS record for {name} at {providerName}, keeping what was there"
 msgstr "Replaced the DNS record for {name} at {providerName}, keeping what was there"
+
+msgid "Resolve {name}'s lost create at {providerName}"
+msgstr "Resolve {name}'s lost create at {providerName}"
+
+msgid "Resolved {name}'s lost create at {providerName}"
+msgstr "Resolved {name}'s lost create at {providerName}"
 
 msgid "Set {name} to {to} at Cloudflare"
 msgstr "Set {name} to {to} at Cloudflare"
@@ -30537,8 +30546,17 @@ msgstr "Billed by {title} while it exists: {hourly} an hour."
 msgid "Billed by {title} while it exists: {monthly} a month."
 msgstr "Billed by {title} while it exists: {monthly} a month."
 
+msgid "Delete at {title}"
+msgstr "Delete at {title}"
+
+msgid "Deleting {list} at {title}."
+msgstr "Deleting {list} at {title}."
+
 msgid "ID {id}"
 msgstr "ID {id}"
+
+msgid "Kept outside the fleet"
+msgstr "Kept outside the fleet"
 
 msgid "Needs an admin's review"
 msgstr "Needs an admin's review"
@@ -30561,11 +30579,20 @@ msgstr "Tried to join from {attempts}"
 msgid "{count} at {title}"
 msgstr "{count} at {title}"
 
+msgid "{kept} at {title}, billed there"
+msgstr "{kept} at {title}, billed there"
+
+msgid "{name} is kept at {title}"
+msgstr "{name} is kept at {title}"
+
 msgid "{name} is still at {title}"
 msgstr "{name} is still at {title}"
 
 msgid "{title} didn't say whether it created {name}"
 msgstr "{title} didn't say whether it created {name}"
+
+msgid "{title} hasn't confirmed deleting {name}'s servers"
+msgstr "{title} hasn't confirmed deleting {name}'s servers"
 
 msgid "All protocols"
 msgstr "All protocols"

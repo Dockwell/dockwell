@@ -90,6 +90,65 @@ describe("cloud servers that need review (ADR 0146)", () => {
   });
 });
 
+describe("billed servers stay in view until DigitalOcean confirms them gone (ADR 0146)", () => {
+  const keptOnly = {
+    providers: [{ provider: "digitalocean", connected: true, servers: 1, kept: 1, needsReview: 0 }],
+  };
+  const keptReview = {
+    servers: [
+      {
+        provider: "digitalocean",
+        name: "web-3",
+        providerId: "503",
+        serverId: "srv_gone",
+        kept: true,
+        hourly: "USD 0.02679",
+      },
+    ],
+    unresolved: [
+      {
+        provider: "digitalocean",
+        receipt: "csv_deleting",
+        name: "web-7",
+        deleting: ["504"],
+        failure: "DigitalOcean didn't confirm deleting 504, so it may still be billed.",
+      },
+    ],
+  };
+  const watch = () => {
+    const w = feed<WatchServersResponse>();
+    w.push(changed(aServer({ id: "srv_1", name: "hz-1" })), snapshotComplete);
+    return w.stream;
+  };
+
+  it("shows an admin a server kept at DigitalOcean with what it costs, and a deletion it hasn't confirmed, when nothing needs review", async () => {
+    renderAt("/servers", {
+      servers: {
+        watchServers: watch(),
+        listCloudAccounts: () => keptOnly,
+        listCloudReview: () => keptReview,
+        listHetznerOptions: () => ({ connected: false }),
+      },
+    });
+    await screen.findByText("web-3 is kept at DigitalOcean");
+    expect(screen.getByText("Billed by DigitalOcean while it exists: USD 0.02679 an hour.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete at DigitalOcean" })).toBeInTheDocument();
+    expect(screen.getByText("DigitalOcean hasn't confirmed deleting web-7's servers")).toBeInTheDocument();
+    expect(
+      screen.getByText("DigitalOcean didn't confirm deleting 504, so it may still be billed."),
+    ).toBeInTheDocument();
+  });
+
+  it("tells someone below an admin how many servers are kept and billed there", async () => {
+    renderAt("/servers", {
+      auth: { getAuthState: () => authState({ user: create(UserSchema, { ...mira, role: Role.VIEWER }) }) },
+      servers: { watchServers: watch(), listCloudAccounts: () => keptOnly },
+    });
+    await screen.findByText("Kept outside the fleet");
+    expect(screen.getByText("1 at DigitalOcean, billed there")).toBeInTheDocument();
+  });
+});
+
 describe("DigitalOcean on Integrations (ADR 0146)", () => {
   it("asks for a custom-scoped token, lists the 11 scopes to copy, and links to make one", async () => {
     const user = userEvent.setup();

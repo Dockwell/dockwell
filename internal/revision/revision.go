@@ -4932,7 +4932,7 @@ func (e *Engine) planItems(ctx context.Context, changeID string, items []item, r
 		}
 	}
 	if r := plan.CloudResolve; r != nil {
-		fmt.Fprintf(fp, "cloud resolve %s|%s\n", r.Receipt, strings.Join(r.Delete, ","))
+		fmt.Fprintf(fp, "cloud resolve %s|%s|%s\n", r.Receipt, strings.Join(r.Delete, ","), strings.Join(r.Seen, ","))
 	}
 	plan.Fingerprint = hex.EncodeToString(keyed.Sum(nil)[:16])
 	plan.plain = hex.EncodeToString(plain.Sum(nil)[:16])
@@ -9769,18 +9769,26 @@ func (e *Engine) holdsToo(ctx context.Context, tx *store.Tx, items []item, move 
 		claimed[server] = true
 		held = append(held, item{id: "access " + server, ref: resource.Ref{Kind: "server.access", Scope: server, Name: "this server's firewall"}})
 	}
-	heldProject := false
+	heldProject := map[string]bool{}
 	for i := range items {
 		it := &items[i]
-		if cloudKind(it.ref.Kind) && !heldProject {
-			project, err := tx.GetResource(ctx, "cloud.project", it.ref.Scope, "hetzner")
+		// A cloud change holds the connection of the provider it runs at, so the
+		// token can't be replaced or disconnected under it (ADR 0146).
+		if provider, err := cloudProviderOf(ctx, tx, it); err != nil {
+			return nil, err
+		} else if provider != "" && !heldProject[provider] {
+			project, err := tx.GetResource(ctx, "cloud.project", it.ref.Scope, provider)
 			if err != nil && !errors.Is(err, store.ErrNotFound) {
 				return nil, err
 			}
 			if project.ID != "" {
-				held = append(held, item{id: project.ID, ref: resource.Ref{Kind: "cloud.project", Scope: it.ref.Scope, Name: "the Hetzner Cloud project"}})
+				name := "the Hetzner Cloud project"
+				if provider == "digitalocean" {
+					name = "the DigitalOcean connection"
+				}
+				held = append(held, item{id: project.ID, ref: resource.Ref{Kind: "cloud.project", Scope: it.ref.Scope, Name: name}})
 			}
-			heldProject = true
+			heldProject[provider] = true
 		}
 		if it.ref.Kind == pgreplica.Kind {
 			replica, _ := it.spec.(*resourcev1.PostgresReplica)

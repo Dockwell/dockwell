@@ -16297,6 +16297,9 @@ msgstr "在 Cloudflare"
 msgid "At DNS provider"
 msgstr "在 DNS 服务商"
 
+msgid "At DigitalOcean"
+msgstr "在 DigitalOcean"
+
 msgid "At Hetzner"
 msgstr "在 Hetzner"
 
@@ -16434,6 +16437,12 @@ msgstr "替换 {providerName} 上 {name} 的 DNS 记录，同时保留原有记�
 
 msgid "Replaced the DNS record for {name} at {providerName}, keeping what was there"
 msgstr "已替换 {providerName} 上 {name} 的 DNS 记录，同时保留原有记录"
+
+msgid "Resolve {name}'s lost create at {providerName}"
+msgstr "在 {providerName} 处理 {name} 未确认的创建"
+
+msgid "Resolved {name}'s lost create at {providerName}"
+msgstr "已在 {providerName} 处理 {name} 未确认的创建"
 
 msgid "Set {name} to {to} at Cloudflare"
 msgstr "在 Cloudflare 将 {name} 设为 {to}"
@@ -30532,8 +30541,17 @@ msgstr "存在期间由 {title} 计费：每小时 {hourly}。"
 msgid "Billed by {title} while it exists: {monthly} a month."
 msgstr "存在期间由 {title} 计费：每月 {monthly}。"
 
+msgid "Delete at {title}"
+msgstr "在 {title} 删除"
+
+msgid "Deleting {list} at {title}."
+msgstr "正在 {title} 删除 {list}。"
+
 msgid "ID {id}"
 msgstr "ID {id}"
+
+msgid "Kept outside the fleet"
+msgstr "保留在机群之外"
 
 msgid "Needs an admin's review"
 msgstr "需要管理员审核"
@@ -30556,11 +30574,20 @@ msgstr "曾尝试从 {attempts} 加入"
 msgid "{count} at {title}"
 msgstr "{title} 上 {count} 项"
 
+msgid "{kept} at {title}, billed there"
+msgstr "{title} 上 {kept} 台，在那里计费"
+
+msgid "{name} is kept at {title}"
+msgstr "{name} 保留在 {title}"
+
 msgid "{name} is still at {title}"
 msgstr "{name} 仍在 {title}"
 
 msgid "{title} didn't say whether it created {name}"
 msgstr "{title} 未告知是否创建了 {name}"
+
+msgid "{title} hasn't confirmed deleting {name}'s servers"
+msgstr "{title} 尚未确认删除 {name} 的服务器"
 
 msgid "All protocols"
 msgstr "全部协议"

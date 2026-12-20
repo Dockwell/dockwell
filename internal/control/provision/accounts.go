@@ -32,6 +32,8 @@ import (
 const (
 	stateUnsure = "unsure"
 	stateClosed = "closed"
+	// stateDeleting is a resolution whose deletions DigitalOcean hasn't confirmed.
+	stateDeleting = "deleting"
 )
 
 func (m *Manager) log() *slog.Logger {
@@ -142,6 +144,9 @@ func (m *Manager) PlanCloudProject(ctx context.Context, req *api.PlanCloudProjec
 		if req.GetApiToken() != "" {
 			return nil, fault.New(revision.ErrInvalid, "leave the token blank when disconnecting %s", title)
 		}
+		if err := m.refuseWhileOpen(ctx, provider); err != nil {
+			return nil, err
+		}
 		summary = "Disconnect DigitalOcean"
 		notes = append(notes, revision.Note{Ref: ref, Message: "Dockwell stops using the token. Servers it made keep running at " + title + ", and keep billing. Connect the same account again to manage them."})
 	} else {
@@ -175,8 +180,10 @@ func unprovenDelete(provider string) string {
 }
 
 // checkAccount checks a token with reads: its scopes, that it reaches the
-// connected account, and that it still sees every server Dockwell recorded
-// there (ADR 0146).
+// account every open receipt was made under, and that it still sees every
+// server Dockwell recorded there (ADR 0146). The receipts keep the account
+// they were made under, so a disconnect and a reconnect can't move them to
+// another one.
 func (m *Manager) checkAccount(ctx context.Context, provider, token string) (Check, error) {
 	p := m.serversFor(provider, token)
 	check, err := p.Check(ctx)
@@ -200,7 +207,13 @@ func (m *Manager) checkAccount(ctx context.Context, provider, token string) (Che
 	}
 	for i := range assets {
 		a := &assets[i]
-		if a.ProviderKey == "" || a.State == stateClosed {
+		if a.State == stateClosed {
+			continue
+		}
+		if a.Account != "" && a.Account != check.Account.Binding {
+			return Check{}, fault.New(revision.ErrInvalid, "the new token reaches another %s account than the one %s was made in. Use a token of that account", Title(provider), a.Name)
+		}
+		if a.ProviderKey == "" {
 			continue
 		}
 		if _, err := p.Server(ctx, a.ProviderKey); errors.Is(err, ErrMissing) {
@@ -213,10 +226,25 @@ func (m *Manager) checkAccount(ctx context.Context, provider, token string) (Che
 }
 
 // checkProjectCommitAt checks a provider's token again as its connection
-// commits, so a plan can't commit a token that no longer reaches the account.
+// commits, so a plan can't commit a token that no longer reaches the account,
+// or a disconnect while a receipt is open (ADR 0146).
 func (m *Manager) checkProjectCommitAt(ctx context.Context, provider string, s *spec.CloudProject) (func(*store.Tx) error, error) {
 	if s == nil {
-		return nil, nil
+		if err := m.refuseWhileOpen(ctx, provider); err != nil {
+			return nil, fault.New(revision.ErrStale, "%w", err)
+		}
+		return func(tx *store.Tx) error {
+			all, err := tx.CloudAssets(ctx, string(cloud.ServerKind))
+			if err != nil {
+				return err
+			}
+			for i := range all {
+				if a := &all[i]; providerOf(*a) == provider && open(*a) {
+					return fault.New(revision.ErrStale, "%s at %s is still open. Review it on the Servers page, then disconnect", a.Name, Title(provider))
+				}
+			}
+			return nil
+		}, nil
 	}
 	check, err := m.checkAccount(ctx, provider, s.GetApiToken())
 	if err != nil {
@@ -228,14 +256,52 @@ func (m *Manager) checkProjectCommitAt(ctx context.Context, provider string, s *
 	return nil, nil
 }
 
+// open reports a receipt whose server may exist and be billed with nobody
+// else watching it: a create under way or whose answer was lost, a cleanup
+// that failed, or deletions DigitalOcean hasn't confirmed. It stays in the
+// admin's view, and keeps its provider connected, until it's resolved
+// (ADR 0146).
+func open(a store.CloudAsset) bool {
+	switch a.State {
+	case stateCreating, stateUnsure, stateCleanup, stateDeleting:
+		return true
+	}
+	return false
+}
+
+// refuseWhileOpen refuses disconnecting a provider while a receipt there is
+// open: the token is what lets Dockwell find and delete what it may have made.
+func (m *Manager) refuseWhileOpen(ctx context.Context, provider string) error {
+	assets, err := m.assetsAt(ctx, provider)
+	if err != nil {
+		return err
+	}
+	for i := range assets {
+		if a := &assets[i]; open(*a) {
+			return fault.New(revision.ErrInvalid, "%s at %s is still open, and may be billed. Review it on the Servers page, then disconnect", a.Name, Title(provider))
+		}
+	}
+	return nil
+}
+
 // Accounts is what anyone who sees the fleet may know of each provider
 // (ADR 0146): connected or not, and counts.
 func (m *Manager) Accounts(ctx context.Context) (*api.ListCloudAccountsResponse, error) {
 	out := &api.ListCloudAccountsResponse{}
 	var all []store.CloudAsset
+	kept := map[string]bool{}
 	if err := m.DB.View(ctx, func(tx *store.Tx) (err error) {
-		all, err = tx.CloudAssets(ctx, string(cloud.ServerKind))
-		return err
+		if all, err = tx.CloudAssets(ctx, string(cloud.ServerKind)); err != nil {
+			return err
+		}
+		for i := range all {
+			if ok, err := keptAt(ctx, tx, all[i]); err != nil {
+				return err
+			} else if ok {
+				kept[all[i].ResourceID] = true
+			}
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}
@@ -250,19 +316,38 @@ func (m *Manager) Accounts(ctx context.Context) (*api.ListCloudAccountsResponse,
 			if providerOf(*a) != provider {
 				continue
 			}
-			switch a.State {
-			case stateReady:
+			switch {
+			case kept[a.ResourceID]:
 				summary.Servers++
-			case stateCleanup:
+				summary.Kept++
+			case a.State == stateReady:
+				summary.Servers++
+			case a.State == stateCleanup:
 				summary.Servers++
 				summary.NeedsReview++
-			case stateUnsure:
+			case a.State == stateUnsure || a.State == stateDeleting:
 				summary.NeedsReview++
 			}
 		}
 		out.Providers = append(out.Providers, summary)
 	}
 	return out, nil
+}
+
+// keptAt reports a server removed from the fleet but kept at its provider,
+// which bills it until someone deletes it there.
+func keptAt(ctx context.Context, tx *store.Tx, a store.CloudAsset) (bool, error) {
+	if a.State != stateReady || a.ServerID == "" {
+		return false, nil
+	}
+	server, err := tx.GetServer(ctx, a.ServerID)
+	if errors.Is(err, store.ErrNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return server.RevokedAt != nil, nil
 }
 
 // CatalogAt reads a connected provider's live catalog and its token's checks.
@@ -329,8 +414,9 @@ func costOf(cost string) (monthly, hourly string) {
 }
 
 // Review is what an admin reviews at one provider (ADR 0146): the account, the
-// servers Dockwell made there with their recorded cost, and each create whose
-// answer was lost with the servers that carry its marker.
+// servers Dockwell made there with their recorded cost, those kept outside the
+// fleet, and each create whose answer was lost, with the servers that carry
+// its marker and those a resolution still deletes.
 func (m *Manager) Review(ctx context.Context, provider string) (*api.ListCloudReviewResponse, error) {
 	if !known(provider) {
 		return nil, fault.New(revision.ErrInvalid, "choose Hetzner or DigitalOcean")
@@ -364,23 +450,30 @@ func (m *Manager) Review(ctx context.Context, provider string) (*api.ListCloudRe
 		case stateReady, stateCleanup:
 			server := cloudServer(*a)
 			server.Monthly, server.Hourly = costOf(m.recordedCost(ctx, a.ResourceID))
+			if err := m.DB.View(ctx, func(tx *store.Tx) (err error) {
+				server.Kept, err = keptAt(ctx, tx, *a)
+				return err
+			}); err != nil {
+				return nil, err
+			}
 			out.Servers = append(out.Servers, server)
-		case stateUnsure:
+		case stateUnsure, stateDeleting:
 			out.Unresolved = append(out.Unresolved, m.unresolved(ctx, p, *a))
 		}
 	}
 	return out, nil
 }
 
-// recordedCost is the cost a server's plan recorded, or nothing.
+// recordedCost is the cost the server's plan recorded, read from the revision
+// that created it, so it outlives the server's removal.
 func (m *Manager) recordedCost(ctx context.Context, resourceID string) string {
 	var cost string
 	_ = m.DB.View(ctx, func(tx *store.Tx) error {
-		row, err := tx.GetResourceByID(ctx, resourceID)
-		if err != nil || len(row.Spec) == 0 {
+		first, err := tx.GetRevision(ctx, resourceID, 1)
+		if err != nil || len(first.Spec) == 0 {
 			return err
 		}
-		raw, err := m.Secrets.Decode(ctx, tx, store.InRevision(row.ID, row.Kind, row.Revision), row.Spec)
+		raw, err := m.Secrets.Decode(ctx, tx, store.InRevision(first.ID, first.Kind, first.Revision), first.Spec)
 		if s, ok := raw.(*spec.CloudServerSpec); ok && err == nil {
 			cost = s.GetCost()
 		}
@@ -392,9 +485,14 @@ func (m *Manager) recordedCost(ctx context.Context, resourceID string) string {
 // unresolved describes a lost create, with the servers that carry its marker
 // now, or as the last search found them when the provider can't be read.
 func (m *Manager) unresolved(ctx context.Context, p Servers, a store.CloudAsset) *api.UnresolvedCloudCreate {
-	out := &api.UnresolvedCloudCreate{Provider: providerOf(a), Receipt: a.ResourceID, Name: a.Name}
+	out := &api.UnresolvedCloudCreate{Provider: providerOf(a), Receipt: a.ResourceID, Name: a.Name, Deleting: ids(a.PendingDelete)}
 	if !a.AttemptedAt.IsZero() {
 		out.AttemptedAt = timestamppb.New(a.AttemptedAt)
+	}
+	if len(out.Deleting) > 0 && !a.FailedAt.IsZero() {
+		at := Title(providerOf(a))
+		out.Failure = fmt.Sprintf("%s didn't confirm deleting %s, so it may still be billed. Let the token delete servers, or delete it at %s; Dockwell tries again every hour and closes this once %s says it's gone.",
+			at, strings.Join(out.Deleting, ", "), at, at)
 	}
 	var found []Server
 	var err error
@@ -457,4 +555,58 @@ func providerSteps(provider string, edit revision.CloudEdit) func(resource.Actio
 			Provider: &resource.ProviderStep{Provider: provider, ProviderKind: provider, Action: providerAction, Name: edit.Ref.Name, To: to},
 		}}
 	}
+}
+
+// ids splits a receipt's comma-separated server IDs.
+func ids(list string) []string {
+	var out []string
+	for _, id := range strings.Split(list, ",") {
+		if id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// ProviderAt is the provider a fleet server was created at, as the product
+// names it, or empty for one that joined by ticket.
+func (m *Manager) ProviderAt(ctx context.Context, serverID string) string {
+	a, ok := m.receiptOf(ctx, serverID)
+	if !ok {
+		return ""
+	}
+	return Title(providerOf(a))
+}
+
+// KeptNotes say, for a server removed from the fleet but kept at a provider
+// other than Hetzner, that the provider bills it until someone deletes it
+// there, and where to do that (ADR 0146).
+func (m *Manager) KeptNotes(ctx context.Context, serverID string) []revision.Note {
+	a, ok := m.receiptOf(ctx, serverID)
+	if !ok || providerOf(a) == Hetzner {
+		return nil
+	}
+	at := Title(providerOf(a))
+	line := fmt.Sprintf("%s stays at %s and is billed there until you delete it. It stays on the Servers page, with Delete at %s.", a.Name, at, at)
+	if monthly, hourly := costOf(m.recordedCost(ctx, a.ResourceID)); hourly != "" {
+		line = fmt.Sprintf("%s stays at %s and is billed there, %s an hour, until you delete it. It stays on the Servers page, with Delete at %s.", a.Name, at, hourly, at)
+	} else if monthly != "" {
+		line = fmt.Sprintf("%s stays at %s and is billed there, %s a month, until you delete it. It stays on the Servers page, with Delete at %s.", a.Name, at, monthly, at)
+	}
+	return []revision.Note{{Reason: "cloud_server_kept", Names: []string{a.Name}, Message: line}}
+}
+
+func (m *Manager) receiptOf(ctx context.Context, serverID string) (store.CloudAsset, bool) {
+	var found store.CloudAsset
+	ok := false
+	_ = m.DB.View(ctx, func(tx *store.Tx) error {
+		all, err := tx.CloudAssets(ctx, string(cloud.ServerKind))
+		for i := range all {
+			if all[i].ServerID == serverID && serverID != "" && all[i].State == stateReady {
+				found, ok = all[i], true
+			}
+		}
+		return err
+	})
+	return found, ok
 }

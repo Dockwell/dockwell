@@ -52,6 +52,13 @@ type fakeDO struct {
 	tokenID string
 	created map[string]any
 	err     error
+	// hold, when set, holds a create's answer until it's closed; searchHold
+	// holds a tag search's the same way.
+	hold, searchHold chan struct{}
+	// createStatus and deleteStatus answer creates and deletes with that status
+	// instead; limitOnce answers the first create with a 429 and Retry-After.
+	createStatus, deleteStatus int
+	limitOnce                  bool
 }
 
 type fakeDroplet struct {
@@ -131,6 +138,11 @@ func (f *fakeDO) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && path == "/droplets":
 		rows := []any{}
 		tag, name := q.Get("tag_name"), q.Get("name")
+		if hold := f.searchHold; hold != nil && strings.HasPrefix(tag, "dockwell-owner:") {
+			f.mu.Unlock()
+			<-hold
+			f.mu.Lock()
+		}
 		if tag != "" && f.hide > 0 {
 			f.hide--
 			out(http.StatusOK, map[string]any{"droplets": rows, "links": map[string]any{}})
@@ -146,6 +158,21 @@ func (f *fakeDO) serve(w http.ResponseWriter, r *http.Request) {
 		out(http.StatusOK, map[string]any{"droplets": rows, "links": map[string]any{}})
 	case r.Method == http.MethodPost && path == "/droplets":
 		f.posts++
+		if f.limitOnce {
+			f.limitOnce = false
+			w.Header().Set("retry-after", "1")
+			out(http.StatusTooManyRequests, map[string]string{"id": "too_many_requests"})
+			return
+		}
+		if f.createStatus != 0 {
+			out(f.createStatus, map[string]string{"id": "status"})
+			return
+		}
+		if hold := f.hold; hold != nil {
+			f.mu.Unlock()
+			<-hold
+			f.mu.Lock()
+		}
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["name"] == nil || body["size"] == nil || body["image"] == nil {
 			f.err = errors.New("a create lacked name, size or image")
@@ -176,7 +203,8 @@ func (f *fakeDO) serve(w http.ResponseWriter, r *http.Request) {
 		d := &fakeDroplet{
 			id: f.next, name: body["name"].(string), status: "new", tags: tags, created: time.Now().UTC().Truncate(time.Second),
 			v4: fmt.Sprintf("198.51.100.%d", 20+f.next%100), v6: fmt.Sprintf("2001:db8:%d::1", f.next), backups: []int64{11, 12}, snapshots: 1,
-			join: f.failure != "no-join",
+			// A lost answer's server never gets addresses, so its agent can't join.
+			join: f.failure != "no-join" && f.failure != "lost",
 		}
 		f.droplets[d.id] = d
 		if f.failure == "lost" {
@@ -223,6 +251,13 @@ func (f *fakeDO) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			out(http.StatusOK, map[string]any{"droplet": f.droplet(d)})
 		case r.Method == http.MethodDelete && sub == "":
+			if f.deleteStatus != 0 {
+				if f.deleteStatus >= 300 && f.deleteStatus < 400 {
+					w.Header().Set("Location", "/v2/droplets/"+idText)
+				}
+				w.WriteHeader(f.deleteStatus)
+				return
+			}
 			if f.failure == "delete-refused" || f.failure == "boot" {
 				out(http.StatusForbidden, map[string]string{"id": "forbidden", "message": "You do not have access for the attempted action."})
 				return
@@ -301,7 +336,7 @@ func doFixture(t *testing.T, backend store.Backend, failure string) (*Manager, *
 			t.Errorf("a client for %s", provider)
 		}
 		d := newDigitalOcean(token, srv.URL+"/v2", &doBudget{})
-		d.client, d.interval = *srv.Client(), time.Millisecond
+		d.client.Transport, d.interval = srv.Client().Transport, time.Millisecond
 		return d
 	}
 	m.Engine.CheckCloudResolve(m.CheckResolve)
@@ -646,7 +681,7 @@ func TestAResolutionDeletesWhatItNamesAndRevokesTheTicketAsItCommits(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		if notes := notesOf(resolve); !strings.Contains(notes, "Delete DigitalOcean server 501") || !strings.Contains(notes, "1 servers with web-4's tag stay at DigitalOcean, and are still billed.") {
+		if notes := notesOf(resolve); !strings.Contains(notes, "Delete DigitalOcean server 501") || !strings.Contains(notes, "1 servers with web-4's tag stay at DigitalOcean, kept as you leave them, and are still billed until you delete them there.") {
 			t.Errorf("resolution notes = %s", notes)
 		}
 		if !resolve.CloudChange() {

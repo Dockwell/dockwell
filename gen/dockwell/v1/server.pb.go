@@ -7199,8 +7199,11 @@ type CloudServer struct {
 	CleanupNeeded bool                   `protobuf:"varint,6,opt,name=cleanup_needed,json=cleanupNeeded,proto3" json:"cleanup_needed,omitempty"`
 	// The hourly and monthly prices recorded at its plan, as the provider gave
 	// them, such as "USD 0.036"; empty where the provider gives none (ADR 0146).
-	Hourly        string `protobuf:"bytes,810,opt,name=hourly,proto3" json:"hourly,omitempty"`
-	Monthly       string `protobuf:"bytes,811,opt,name=monthly,proto3" json:"monthly,omitempty"`
+	Hourly  string `protobuf:"bytes,810,opt,name=hourly,proto3" json:"hourly,omitempty"`
+	Monthly string `protobuf:"bytes,811,opt,name=monthly,proto3" json:"monthly,omitempty"`
+	// It was removed from the fleet and kept at the provider, which bills it
+	// until someone deletes it there.
+	Kept          bool `protobuf:"varint,812,opt,name=kept,proto3" json:"kept,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7289,6 +7292,13 @@ func (x *CloudServer) GetMonthly() string {
 		return x.Monthly
 	}
 	return ""
+}
+
+func (x *CloudServer) GetKept() bool {
+	if x != nil {
+		return x.Kept
+	}
+	return false
 }
 
 // ListCloudAccountsRequest asks for every provider's summary.
@@ -7385,7 +7395,10 @@ type CloudProviderSummary struct {
 	Servers int32 `protobuf:"varint,3,opt,name=servers,proto3" json:"servers,omitempty"`
 	// Creates whose answer was lost and servers left behind, which need an
 	// admin's review.
-	NeedsReview   int32 `protobuf:"varint,4,opt,name=needs_review,json=needsReview,proto3" json:"needs_review,omitempty"`
+	NeedsReview int32 `protobuf:"varint,4,opt,name=needs_review,json=needsReview,proto3" json:"needs_review,omitempty"`
+	// Servers removed from the fleet but kept at the provider, which it bills
+	// until someone deletes them there.
+	Kept          int32 `protobuf:"varint,5,opt,name=kept,proto3" json:"kept,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7444,6 +7457,13 @@ func (x *CloudProviderSummary) GetServers() int32 {
 func (x *CloudProviderSummary) GetNeedsReview() int32 {
 	if x != nil {
 		return x.NeedsReview
+	}
+	return 0
+}
+
+func (x *CloudProviderSummary) GetKept() int32 {
+	if x != nil {
+		return x.Kept
 	}
 	return 0
 }
@@ -7842,7 +7862,11 @@ type UnresolvedCloudCreate struct {
 	// until an admin says so.
 	Candidates []*CloudCandidate `protobuf:"bytes,5,rep,name=candidates,proto3" json:"candidates,omitempty"`
 	// Addresses that tried to join with the create's ticket, shown only.
-	JoinAttempts  []string `protobuf:"bytes,6,rep,name=join_attempts,json=joinAttempts,proto3" json:"join_attempts,omitempty"`
+	JoinAttempts []string `protobuf:"bytes,6,rep,name=join_attempts,json=joinAttempts,proto3" json:"join_attempts,omitempty"`
+	// Servers a reviewed resolution deletes, by their IDs, until the provider
+	// confirms each gone; and why the last try didn't, in words.
+	Deleting      []string `protobuf:"bytes,7,rep,name=deleting,proto3" json:"deleting,omitempty"`
+	Failure       string   `protobuf:"bytes,8,opt,name=failure,proto3" json:"failure,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7917,6 +7941,20 @@ func (x *UnresolvedCloudCreate) GetJoinAttempts() []string {
 		return x.JoinAttempts
 	}
 	return nil
+}
+
+func (x *UnresolvedCloudCreate) GetDeleting() []string {
+	if x != nil {
+		return x.Deleting
+	}
+	return nil
+}
+
+func (x *UnresolvedCloudCreate) GetFailure() string {
+	if x != nil {
+		return x.Failure
+	}
+	return ""
 }
 
 // CloudCandidate is a server at the provider that carries a create's marker.
@@ -8846,7 +8884,7 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\blocation\x18\x01 \x01(\tR\blocation\x12\x18\n" +
 	"\amonthly\x18\x02 \x01(\tR\amonthly\x12\x16\n" +
 	"\x06hourly\x18\x03 \x01(\tR\x06hourly\x12\x1a\n" +
-	"\bcurrency\x18\x04 \x01(\tR\bcurrency\"\xf2\x01\n" +
+	"\bcurrency\x18\x04 \x01(\tR\bcurrency\"\x87\x02\n" +
 	"\vCloudServer\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
@@ -8856,15 +8894,17 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"providerId\x12%\n" +
 	"\x0ecleanup_needed\x18\x06 \x01(\bR\rcleanupNeeded\x12\x17\n" +
 	"\x06hourly\x18\xaa\x06 \x01(\tR\x06hourly\x12\x19\n" +
-	"\amonthly\x18\xab\x06 \x01(\tR\amonthly\"\x1a\n" +
+	"\amonthly\x18\xab\x06 \x01(\tR\amonthly\x12\x13\n" +
+	"\x04kept\x18\xac\x06 \x01(\bR\x04kept\"\x1a\n" +
 	"\x18ListCloudAccountsRequest\"\\\n" +
 	"\x19ListCloudAccountsResponse\x12?\n" +
-	"\tproviders\x18\x01 \x03(\v2!.dockwell.v1.CloudProviderSummaryR\tproviders\"\x8d\x01\n" +
+	"\tproviders\x18\x01 \x03(\v2!.dockwell.v1.CloudProviderSummaryR\tproviders\"\xa1\x01\n" +
 	"\x14CloudProviderSummary\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x1c\n" +
 	"\tconnected\x18\x02 \x01(\bR\tconnected\x12\x18\n" +
 	"\aservers\x18\x03 \x01(\x05R\aservers\x12!\n" +
-	"\fneeds_review\x18\x04 \x01(\x05R\vneedsReview\"5\n" +
+	"\fneeds_review\x18\x04 \x01(\x05R\vneedsReview\x12\x12\n" +
+	"\x04kept\x18\x05 \x01(\x05R\x04kept\"5\n" +
 	"\x17ListCloudCatalogRequest\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\"\xcc\x02\n" +
 	"\x18ListCloudCatalogResponse\x12\x1a\n" +
@@ -8898,7 +8938,7 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\abinding\x18\x03 \x01(\tR\abinding\x129\n" +
 	"\n" +
 	"checked_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcheckedAt\x12 \n" +
-	"\vfingerprint\x18\x05 \x01(\tR\vfingerprint\"\x82\x02\n" +
+	"\vfingerprint\x18\x05 \x01(\tR\vfingerprint\"\xb8\x02\n" +
 	"\x15UnresolvedCloudCreate\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x18\n" +
 	"\areceipt\x18\x02 \x01(\tR\areceipt\x12\x12\n" +
@@ -8907,7 +8947,9 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\n" +
 	"candidates\x18\x05 \x03(\v2\x1b.dockwell.v1.CloudCandidateR\n" +
 	"candidates\x12#\n" +
-	"\rjoin_attempts\x18\x06 \x03(\tR\fjoinAttempts\"\x97\x01\n" +
+	"\rjoin_attempts\x18\x06 \x03(\tR\fjoinAttempts\x12\x1a\n" +
+	"\bdeleting\x18\a \x03(\tR\bdeleting\x12\x18\n" +
+	"\afailure\x18\b \x01(\tR\afailure\"\x97\x01\n" +
 	"\x0eCloudCandidate\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x129\n" +
 	"\n" +

@@ -11,32 +11,56 @@ import { useChangeSheet } from "../changes/ChangeSheet";
 import { providerTitle, useCloudAccounts, useCloudReview } from "./ProvisionServer";
 
 /**
- * What needs review at a provider other than Hetzner (ADR 0146): for an admin,
- * each create whose answer was lost, with Review, and each server left behind,
- * with Review deletion and what it costs; for anyone else, a count.
+ * What may be billed at a provider other than Hetzner (ADR 0146), each until
+ * the provider confirms it gone: for an admin, each create whose answer was
+ * lost, with Review; each deletion a resolution named that isn't confirmed,
+ * with why; each server left behind, with Review deletion; and each server
+ * kept outside the fleet, with what it costs and Delete at the provider. Anyone
+ * else sees counts.
  */
 export function CloudReviewRows({ provider, inFleet }: { provider: string; inFleet: (serverId: string) => boolean }) {
   const { t } = useLingui();
   const accounts = useCloudAccounts();
   const summary = accounts.data?.providers.find((p) => p.provider === provider);
   const admin = useMay()(ServerService.method.listCloudReview, { install: true }).allowed;
-  const review = useCloudReview(provider, admin && !!summary && (summary.connected || summary.needsReview > 0));
+  const review = useCloudReview(
+    provider,
+    admin && !!summary && (summary.connected || summary.needsReview > 0 || summary.servers > 0),
+  );
   const title = providerTitle(provider);
   const [resolving, setResolving] = useState<UnresolvedCloudCreate | undefined>();
-  if (!summary || summary.needsReview === 0) return null;
+  if (!summary) return null;
   const refresh = () => {
     void accounts.refetch();
     void review.refetch();
   };
   if (!admin) {
     const count = summary.needsReview;
-    return <Callout tone="warning" title={t`Needs an admin's review`}>{t`${count} at ${title}`}</Callout>;
+    const kept = summary.kept;
+    return (
+      <>
+        {count > 0 && <Callout tone="warning" title={t`Needs an admin's review`}>{t`${count} at ${title}`}</Callout>}
+        {kept > 0 && (
+          <Callout tone="info" title={t`Kept outside the fleet`}>{t`${kept} at ${title}, billed there`}</Callout>
+        )}
+      </>
+    );
   }
-  const left = (review.data?.servers ?? []).filter((s) => s.cleanupNeeded || (s.serverId && !inFleet(s.serverId)));
+  const servers = review.data?.servers ?? [];
+  const left = servers.filter((s) => s.cleanupNeeded || (!s.kept && s.serverId && !inFleet(s.serverId)));
+  const kept = servers.filter((s) => s.kept && !s.cleanupNeeded);
   return (
     <>
       {(review.data?.unresolved ?? []).map((u) => {
         const name = u.name;
+        if (u.deleting.length > 0) {
+          const list = u.deleting.join(", ");
+          return (
+            <Callout key={u.receipt} tone="warning" title={t`${title} hasn't confirmed deleting ${name}'s servers`}>
+              {u.failure || t`Deleting ${list} at ${title}.`}
+            </Callout>
+          );
+        }
         return (
           <Callout
             key={u.receipt}
@@ -55,6 +79,9 @@ export function CloudReviewRows({ provider, inFleet }: { provider: string; inFle
       {left.map((s) => (
         <LeftBehind key={s.name} server={s} title={title} refresh={refresh} />
       ))}
+      {kept.map((s) => (
+        <LeftBehind key={s.name} server={s} title={title} refresh={refresh} kept />
+      ))}
       {resolving && (
         <ResolveSheet
           create={resolving}
@@ -68,15 +95,25 @@ export function CloudReviewRows({ provider, inFleet }: { provider: string; inFle
   );
 }
 
-function LeftBehind({ server, title, refresh }: { server: CloudServer; title: string; refresh: () => void }) {
+function LeftBehind({
+  server,
+  title,
+  refresh,
+  kept = false,
+}: {
+  server: CloudServer;
+  title: string;
+  refresh: () => void;
+  kept?: boolean;
+}) {
   const { t } = useLingui();
   const changes = createClient(ChangeService, useTransport());
   const sheet = useChangeSheet();
   const { name, hourly, monthly } = server;
   return (
     <Callout
-      tone="warning"
-      title={t`${name} is still at ${title}`}
+      tone={kept ? "info" : "warning"}
+      title={kept ? t`${name} is kept at ${title}` : t`${name} is still at ${title}`}
       actions={
         <Button
           size="sm"
@@ -85,7 +122,7 @@ function LeftBehind({ server, title, refresh }: { server: CloudServer; title: st
             sheet.open({ kind: "plan", make: () => changes.planDeleteCloudServer({ name }), onClose: refresh })
           }
         >
-          <Trans>Review deletion</Trans>
+          {kept ? t`Delete at ${title}` : t`Review deletion`}
         </Button>
       }
     >
@@ -121,7 +158,13 @@ function ResolveSheet({
     close();
     sheet.open({
       kind: "plan",
-      make: () => changes.planResolveCloudCreate({ provider, receipt: create.receipt, deleteIds: chosen }),
+      make: () =>
+        changes.planResolveCloudCreate({
+          provider,
+          receipt: create.receipt,
+          deleteIds: chosen,
+          seenIds: create.candidates.map((c) => c.id),
+        }),
       onClose: refresh,
     });
   };

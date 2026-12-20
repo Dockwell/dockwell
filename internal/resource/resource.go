@@ -3199,6 +3199,10 @@ const (
 	ProviderDetachEntryTarget
 )
 
+// ProviderResolveCreate resolves a server create whose answer was lost
+// (ADR 0146): it deletes the servers an admin named, if any, and closes it.
+const ProviderResolveCreate ProviderAction = 810
+
 // ProviderStep is one thing the control plane writes, or removes, at Cloudflare for
 // a route. What a plan shows is in its first fields; the rest is what applying it
 // needs, which a plan worked out again, as a resumed change's is, finds again.

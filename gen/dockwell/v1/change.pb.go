@@ -1408,6 +1408,9 @@ const (
 	ProviderAction_PROVIDER_ACTION_CREATE_ENTRY           ProviderAction = 613
 	ProviderAction_PROVIDER_ACTION_DELETE_ENTRY           ProviderAction = 614
 	ProviderAction_PROVIDER_ACTION_DETACH_ENTRY_TARGET    ProviderAction = 615
+	// Resolve a server create whose answer was lost: delete the servers an admin
+	// named, if any, and close the create with its ticket (ADR 0146).
+	ProviderAction_PROVIDER_ACTION_RESOLVE_CREATE ProviderAction = 810
 )
 
 // Enum value maps for ProviderAction.
@@ -1436,6 +1439,7 @@ var (
 		613: "PROVIDER_ACTION_CREATE_ENTRY",
 		614: "PROVIDER_ACTION_DELETE_ENTRY",
 		615: "PROVIDER_ACTION_DETACH_ENTRY_TARGET",
+		810: "PROVIDER_ACTION_RESOLVE_CREATE",
 	}
 	ProviderAction_value = map[string]int32{
 		"PROVIDER_ACTION_UNSPECIFIED":            0,
@@ -1461,6 +1465,7 @@ var (
 		"PROVIDER_ACTION_CREATE_ENTRY":           613,
 		"PROVIDER_ACTION_DELETE_ENTRY":           614,
 		"PROVIDER_ACTION_DETACH_ENTRY_TARGET":    615,
+		"PROVIDER_ACTION_RESOLVE_CREATE":         810,
 	}
 )
 
@@ -17588,7 +17593,10 @@ type PlanResolveCloudCreateRequest struct {
 	// The create, as ListCloudReview names it.
 	Receipt string `protobuf:"bytes,2,opt,name=receipt,proto3" json:"receipt,omitempty"`
 	// Candidates to delete. Empty closes the create and leaves every candidate.
-	DeleteIds     []string `protobuf:"bytes,3,rep,name=delete_ids,json=deleteIds,proto3" json:"delete_ids,omitempty"`
+	DeleteIds []string `protobuf:"bytes,3,rep,name=delete_ids,json=deleteIds,proto3" json:"delete_ids,omitempty"`
+	// Every candidate the admin was shown, so one that turns up later reopens
+	// the review.
+	SeenIds       []string `protobuf:"bytes,4,rep,name=seen_ids,json=seenIds,proto3" json:"seen_ids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -17640,6 +17648,13 @@ func (x *PlanResolveCloudCreateRequest) GetReceipt() string {
 func (x *PlanResolveCloudCreateRequest) GetDeleteIds() []string {
 	if x != nil {
 		return x.DeleteIds
+	}
+	return nil
+}
+
+func (x *PlanResolveCloudCreateRequest) GetSeenIds() []string {
+	if x != nil {
+		return x.SeenIds
 	}
 	return nil
 }
@@ -20986,12 +21001,13 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"disconnect\x18\x03 \x01(\bR\n" +
 	"disconnect\"G\n" +
 	"\x18PlanCloudProjectResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"t\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x8f\x01\n" +
 	"\x1dPlanResolveCloudCreateRequest\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x18\n" +
 	"\areceipt\x18\x02 \x01(\tR\areceipt\x12\x1d\n" +
 	"\n" +
-	"delete_ids\x18\x03 \x03(\tR\tdeleteIds\"M\n" +
+	"delete_ids\x18\x03 \x03(\tR\tdeleteIds\x12\x19\n" +
+	"\bseen_ids\x18\x04 \x03(\tR\aseenIds\"M\n" +
 	"\x1ePlanResolveCloudCreateResponse\x12+\n" +
 	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"J\n" +
 	"\x1bPlanProvisionServerResponse\x12+\n" +
@@ -21375,7 +21391,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	" HOST_ACCESS_KIND_DNS_DROP_DELETE\x10\x9a\x05\x12(\n" +
 	"#HOST_ACCESS_KIND_DNS_REMOVAL_DELETE\x10\x9b\x05\x12#\n" +
 	"\x1eHOST_ACCESS_KIND_DNS_TAKE_BACK\x10\x9c\x05\x12!\n" +
-	"\x1cHOST_ACCESS_KIND_DNS_UNPROXY\x10\x9d\x05*\xbd\x06\n" +
+	"\x1cHOST_ACCESS_KIND_DNS_UNPROXY\x10\x9d\x05*\xe2\x06\n" +
 	"\x0eProviderAction\x12\x1f\n" +
 	"\x1bPROVIDER_ACTION_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dPROVIDER_ACTION_CREATE_RECORD\x10\x01\x12!\n" +
@@ -21400,7 +21416,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1dPROVIDER_ACTION_DELETE_SERVER\x10\xe4\x04\x12!\n" +
 	"\x1cPROVIDER_ACTION_CREATE_ENTRY\x10\xe5\x04\x12!\n" +
 	"\x1cPROVIDER_ACTION_DELETE_ENTRY\x10\xe6\x04\x12(\n" +
-	"#PROVIDER_ACTION_DETACH_ENTRY_TARGET\x10\xe7\x04*\x99\x01\n" +
+	"#PROVIDER_ACTION_DETACH_ENTRY_TARGET\x10\xe7\x04\x12#\n" +
+	"\x1ePROVIDER_ACTION_RESOLVE_CREATE\x10\xaa\x06*\x99\x01\n" +
 	"\x10VolumeMoveMethod\x12\"\n" +
 	"\x1eVOLUME_MOVE_METHOD_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bVOLUME_MOVE_METHOD_IN_PLACE\x10\x01\x12#\n" +

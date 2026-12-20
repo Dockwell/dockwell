@@ -23,11 +23,14 @@ func TestACloudServerNeedingReviewHoldsFromTheStoresTime(t *testing.T) {
 		db, _ := storetest.Open(t, backend)
 		ctx := t.Context()
 		attempted := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
-		expired := attempted.Add(12 * time.Minute)
+		// Made a week ago; its delete failed today. The hour counts from the failure.
+		expired := attempted.Add(-7 * 24 * time.Hour)
+		failed := attempted.Add(30 * time.Minute)
 		if err := db.Update(ctx, func(tx *store.Tx) error {
 			for _, a := range []store.CloudAsset{
 				{ResourceID: "csv_lost", ChangeID: "chg_1", Marker: "dw-1", Kind: "cloud.server", Name: "web-4", Location: "fra1", Provider: "digitalocean", AttemptedAt: attempted, State: "unsure"},
-				{ResourceID: "csv_left", ChangeID: "chg_2", Marker: "dw-2", Kind: "cloud.server", Name: "web-5", Location: "fra1", Provider: "digitalocean", ProviderKey: "502", ProviderClaim: "502", ExpiresAt: expired, State: "cleanup"},
+				{ResourceID: "csv_left", ChangeID: "chg_2", Marker: "dw-2", Kind: "cloud.server", Name: "web-5", Location: "fra1", Provider: "digitalocean", ProviderKey: "502", ProviderClaim: "502", ExpiresAt: expired, FailedAt: failed, State: "cleanup"},
+				{ResourceID: "csv_deleting", ChangeID: "chg_4", Marker: "dw-4", Kind: "cloud.server", Name: "web-7", Location: "fra1", Provider: "digitalocean", AttemptedAt: attempted, PendingDelete: "504", FailedAt: failed, State: "deleting"},
 				{ResourceID: "csv_ok", ChangeID: "chg_3", Marker: "dw-3", Kind: "cloud.server", Name: "web-6", Location: "fra1", Provider: "digitalocean", ProviderKey: "503", ProviderClaim: "503", State: "ready"},
 			} {
 				if err := tx.PutCloudAsset(ctx, a); err != nil {
@@ -40,7 +43,7 @@ func TestACloudServerNeedingReviewHoldsFromTheStoresTime(t *testing.T) {
 		}
 		for restart := range 2 {
 			got, err := (&signals{e: &Evaluator{DB: db}}).cloudNeedsReview(ctx)
-			if err != nil || len(got) != 2 {
+			if err != nil || len(got) != 3 {
 				t.Fatalf("findings after %d restarts: %+v, %v", restart, got, err)
 			}
 			byThing := map[string]finding{}
@@ -50,8 +53,11 @@ func TestACloudServerNeedingReviewHoldsFromTheStoresTime(t *testing.T) {
 			if f := byThing["cloud:csv_lost"]; f.verdict != holds || !f.since.Equal(attempted) || f.title != "DigitalOcean didn't say whether it created web-4" || f.path != "/servers" {
 				t.Errorf("the lost create: %+v", f)
 			}
-			if f := byThing["cloud:csv_left"]; f.verdict != holds || !f.since.Equal(expired) || f.title != "web-5 is still at DigitalOcean" {
+			if f := byThing["cloud:csv_left"]; f.verdict != holds || !f.since.Equal(failed) || f.title != "web-5 is still at DigitalOcean" {
 				t.Errorf("the server left behind: %+v", f)
+			}
+			if f := byThing["cloud:csv_deleting"]; f.verdict != holds || !f.since.Equal(failed) || f.title != "DigitalOcean didn't confirm deleting web-7's servers" {
+				t.Errorf("an unconfirmed deletion: %+v", f)
 			}
 		}
 	})

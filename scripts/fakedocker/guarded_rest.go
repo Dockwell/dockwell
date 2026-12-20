@@ -46,7 +46,7 @@ func serveDeSEC(addr string) *desectest.API {
 // (DOCKWELL_TEST_DIGITALOCEAN), with do.example.org.
 func serveDigitalOcean(addr string) *dotest.API {
 	api := dotest.New(doToken, "do.example.org")
-	srv := &http.Server{Handler: api, ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Handler: droplets{dns: api}, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(listen(addr, "FAKEDOCKER_DIGITALOCEAN")) }()
 	return api
 }

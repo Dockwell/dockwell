@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -154,11 +155,20 @@ func retryAfter(h http.Header, backoff time.Duration) time.Duration {
 type doCall struct {
 	method, path string
 	input        any
-	// once is a create, never sent twice: a 429 refuses it, as nothing was made.
+	// once is a create. Only the answers DigitalOcean documents for it as
+	// refusals (401, 403, 404, 422 and 429) made nothing; any other failure
+	// leaves it unknown whether it did. A 429 waits its Retry-After and tries
+	// again, as nothing was made.
 	once bool
 	// keys is the SSH key list, on its own window.
 	keys bool
+	// want is the one success status the call takes, such as a delete's 204.
+	want int
 }
+
+// createRefusals are the answers DigitalOcean's create documents as refusals,
+// which made nothing (droplets_create.yml, read 2026-12-20).
+var createRefusals = []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusUnprocessableEntity}
 
 // errDOAccess is a read DigitalOcean refused for the token's scopes.
 var errDOAccess = errors.New("the DigitalOcean token lacks a scope this needs")
@@ -194,15 +204,15 @@ func (d *digitalOcean) call(ctx context.Context, c doCall, output any) error {
 		}
 		d.budget.observe(res.Header)
 		if res.StatusCode != http.StatusTooManyRequests {
-			return doResponse(res, output)
+			return doResponse(res, output, c)
 		}
 		_ = res.Body.Close()
-		if c.once {
-			return refused{"DigitalOcean's request limit refused the create, so it made nothing. Try again in a minute"}
-		}
 		wait := retryAfter(res.Header, backoff)
 		d.budget.hold(time.Now().Add(wait))
 		if tries == doRetries {
+			if c.once {
+				return refused{"DigitalOcean's request limit refused the create each time, so it made nothing. Try again in a minute"}
+			}
 			return errors.New("the DigitalOcean token is still at its request limit. Try again in a minute")
 		}
 		if err := pause(ctx, wait); err != nil {
@@ -211,9 +221,16 @@ func (d *digitalOcean) call(ctx context.Context, c doCall, output any) error {
 	}
 }
 
-func doResponse(res *http.Response, output any) error {
+func doResponse(res *http.Response, output any, c doCall) error {
 	defer res.Body.Close()
+	if c.once && res.StatusCode >= 400 && !slices.Contains(createRefusals, res.StatusCode) {
+		// Not an answer DigitalOcean documents as a refusal: the create may
+		// have been made.
+		return fmt.Errorf("DigitalOcean answered the create with HTTP %d, which doesn't say whether it made the server", res.StatusCode)
+	}
 	switch {
+	case c.once && res.StatusCode == http.StatusNotFound:
+		return refused{"DigitalOcean answered the create with HTTP 404, so it made nothing. Check the region, size and image"}
 	case res.StatusCode == http.StatusNotFound:
 		return missing{DigitalOcean}
 	case res.StatusCode == http.StatusUnauthorized:
@@ -230,6 +247,12 @@ func doResponse(res *http.Response, output any) error {
 			code = " (" + wire.ID + ")"
 		}
 		return refused{fmt.Sprintf("DigitalOcean refused the request with HTTP %d%s. Check the choices and try again", res.StatusCode, code)}
+	case res.StatusCode < 200 || res.StatusCode >= 300:
+		// Redirects aren't followed: an answer DigitalOcean doesn't document
+		// isn't a success.
+		return fmt.Errorf("DigitalOcean answered HTTP %d, which Dockwell doesn't take as done. Try again", res.StatusCode)
+	case c.want != 0 && res.StatusCode != c.want:
+		return fmt.Errorf("DigitalOcean answered HTTP %d, not %d, so Dockwell can't tell it's done. Try again", res.StatusCode, c.want)
 	}
 	if output != nil && res.StatusCode != http.StatusNoContent {
 		if err := json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(output); err != nil {
@@ -560,7 +583,7 @@ func (d *digitalOcean) DeleteServer(ctx context.Context, id string) (string, err
 	if err != nil {
 		return "", err
 	}
-	return "", d.call(ctx, doCall{method: http.MethodDelete, path: "/droplets/" + id}, nil)
+	return "", d.call(ctx, doCall{method: http.MethodDelete, path: "/droplets/" + id, want: http.StatusNoContent}, nil)
 }
 
 func (d *digitalOcean) Wait(ctx context.Context, action string) error {

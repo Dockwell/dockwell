@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -51,13 +52,34 @@ func dollars(p Price) (hourly, monthly string) {
 	return hourly, monthly
 }
 
+// capHours is the hours a month DigitalOcean bills a capped Droplet at most
+// (Droplet pricing, verified 2026-12-10).
+const capHours = 672
+
+// capped reports a price whose monthly is its hourly over the cap's hours, as a
+// capped size's is; others say what they cost an hour, and what the provider
+// lists a month, and promise no cap.
+func capped(p Price) bool {
+	hourly, hok := new(big.Rat).SetString(p.Hourly)
+	monthly, mok := new(big.Rat).SetString(p.Monthly)
+	if !hok || !mok || monthly.Sign() <= 0 {
+		return false
+	}
+	full := new(big.Rat).Mul(hourly, big.NewRat(capHours, 1))
+	// Within a cent of the cap, as the hourly price is rounded.
+	gap := new(big.Rat).Sub(full, monthly)
+	return gap.Abs(gap).Cmp(big.NewRat(1, 100)) <= 0
+}
+
 // costLine is the plan's one line of what a server costs, and from when.
 func costLine(provider, name string, p Price) string {
 	hourly, monthly := dollars(p)
 	at := Title(provider)
 	switch {
-	case hourly != "" && monthly != "":
+	case hourly != "" && monthly != "" && capped(p):
 		return fmt.Sprintf("%s bills %s from when it's created: %s an hour, at most %s a month, until it's deleted. Stopping it doesn't stop billing.", at, name, hourly, monthly)
+	case hourly != "" && monthly != "":
+		return fmt.Sprintf("%s bills %s from when it's created: %s an hour, and lists %s a month, until it's deleted. Stopping it doesn't stop billing.", at, name, hourly, monthly)
 	case monthly != "":
 		return fmt.Sprintf("%s lists this plan at %s a month. It's billed from when %s is created until it's deleted, stopped or not.", at, monthly, name)
 	default:
@@ -167,7 +189,7 @@ func (m *Manager) planCloudAt(ctx context.Context, provider, change string, edit
 	makeStep := providerSteps(provider, edit)
 	at := Title(provider)
 	if edit.Resolve != nil {
-		return m.planResolveSteps(ctx, provider, edit, makeStep)
+		return m.planResolveSteps(ctx, provider, edit)
 	}
 	if edit.Before == nil && edit.After == nil {
 		a, err := m.asset(ctx, edit.ID)
@@ -220,9 +242,23 @@ func (m *Manager) planCloudAt(ctx context.Context, provider, change string, edit
 func (m *Manager) applyCloudAt(ctx context.Context, provider string, change store.Change, edit revision.CloudEdit, step resource.ProviderStep) error {
 	project, p, err := m.connectedAt(ctx, provider)
 	if err != nil {
+		// A create already sent keeps its receipt open for review, whatever
+		// stops the run (ADR 0146).
+		if a, aerr := m.asset(ctx, edit.ID); aerr == nil && a.State == stateCreating && a.ProviderKey == "" && !a.AttemptedAt.IsZero() {
+			return errors.Join(err, m.unsure(ctx, &a))
+		}
 		return err
 	}
 	switch step.Action {
+	case resource.ProviderResolveCreate:
+		a, err := m.asset(ctx, edit.ID)
+		if err != nil {
+			return err
+		}
+		if edit.Resolve == nil {
+			return errors.New("the reviewed resolution is missing")
+		}
+		return m.applyResolve(ctx, p, change, a)
 	case resource.ProviderCreateServer, resource.ProviderWaitForServer:
 		s, ok := edit.After.(*spec.CloudServerSpec)
 		if !ok {
@@ -236,9 +272,6 @@ func (m *Manager) applyCloudAt(ctx context.Context, provider string, change stor
 		}
 		if err != nil {
 			return err
-		}
-		if edit.Resolve != nil {
-			return m.applyResolve(ctx, p, change, a, *edit.Resolve)
 		}
 		if a.ServerID != "" && a.ServerID != edit.RemovedServer {
 			if err := m.checkOutsideFleet(ctx, a.ServerID); err != nil {
@@ -257,7 +290,7 @@ func (m *Manager) applyCloudAt(ctx context.Context, provider string, change stor
 			if errors.Is(deletion, context.Canceled) {
 				return deletion
 			}
-			a.State = stateCleanup
+			a.State, a.FailedAt = stateCleanup, time.Now().UTC().Truncate(time.Millisecond)
 			keep, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer done()
 			return errors.Join(fmt.Errorf("%s is still at %s and may still be billed. Review its deletion on the Servers page: %w", a.Name, Title(provider), revision.ErrCloudCleanup), deletion, m.record(keep, a))
@@ -280,6 +313,11 @@ func (m *Manager) runAt(ctx context.Context, p Servers, provider string, connect
 		}
 		a = m.newAsset(change, edit, s.GetLocation())
 		a.Provider = provider
+		// The receipt keeps the account it's made in, which a new token must reach
+		// while the receipt is open.
+		if _, project, err := m.projectAt(ctx, provider, true); err == nil {
+			a.Account = project.GetAccountId()
+		}
 		if err := m.record(ctx, a); err != nil {
 			return err
 		}
@@ -294,7 +332,7 @@ func (m *Manager) runAt(ctx context.Context, p Servers, provider string, connect
 		return nil
 	case stateCleanup:
 		return cleanupError(a)
-	case stateUnsure, stateClosed:
+	case stateUnsure, stateClosed, stateDeleting:
 		return unsureError(a)
 	}
 	if step == resource.ProviderCreateServer {
@@ -519,7 +557,10 @@ func (m *Manager) removalNotes(ctx context.Context, a store.CloudAsset, disk rev
 
 // PlanResolve plans resolving a create whose answer was lost: deleting the
 // candidates an admin names, by their IDs, or none, and closing the create
-// with its ticket as the plan commits (ADR 0146).
+// with its ticket as the plan commits (ADR 0146). Each server it deletes stays
+// in review until DigitalOcean confirms it gone; one it leaves is kept with its
+// billing said; and one that turns up later, within a day of the create,
+// reopens the review.
 func (m *Manager) PlanResolve(ctx context.Context, req *api.PlanResolveCloudCreateRequest, by revision.By) (*revision.Plan, error) {
 	provider := req.GetProvider()
 	if provider != DigitalOcean {
@@ -552,12 +593,12 @@ func (m *Manager) PlanResolve(ctx context.Context, req *api.PlanResolveCloudCrea
 	if err != nil {
 		return nil, fault.New(revision.ErrInvalid, "%w", err)
 	}
-	ids := slices.Clone(req.GetDeleteIds())
-	slices.Sort(ids)
-	ids = slices.Compact(ids)
+	deletes := slices.Clone(req.GetDeleteIds())
+	slices.Sort(deletes)
+	deletes = slices.Compact(deletes)
 	ref := resource.Ref{Kind: cloud.ServerKind, Scope: row.Scope, Name: row.Name}
 	var notes []revision.Note
-	for _, deleteID := range ids {
+	for _, deleteID := range deletes {
 		i := slices.IndexFunc(found, func(s Server) bool { return s.ID == deleteID })
 		if i < 0 {
 			return nil, fault.New(revision.ErrInvalid, "%s server %s doesn't carry %s's tag. Choose from the servers the review lists", at, deleteID, a.Name)
@@ -565,16 +606,26 @@ func (m *Manager) PlanResolve(ctx context.Context, req *api.PlanResolveCloudCrea
 		if err := m.unclaimed(ctx, provider, deleteID, a.ResourceID); err != nil {
 			return nil, err
 		}
-		notes = append(notes, revision.Note{Ref: ref, Message: fmt.Sprintf("Delete %s server %s%s. A tag can be copied, so check it's the server you mean.", at, deleteID, where(found[i]))})
+		notes = append(notes, revision.Note{Ref: ref, Message: fmt.Sprintf("Delete %s server %s%s. A tag can be copied, so check it's the server you mean. It stays on the Servers page until %s confirms it's gone.", at, deleteID, where(found[i]), at)})
 	}
-	if left := len(found) - len(ids); left > 0 {
-		notes = append(notes, revision.Note{Ref: ref, Message: fmt.Sprintf("%d servers with %s's tag stay at %s, and are still billed.", left, a.Name, at)})
+	seen := make([]string, 0, len(found))
+	for i := range found {
+		seen = append(seen, found[i].ID)
+	}
+	// What the review showed the admin counts as seen too.
+	seen = union(seen, req.GetSeenIds())
+	until := a.AttemptedAt.Add(searchFor).UTC().Format("2006-01-02 15:04 MST")
+	switch left := len(found) - len(deletes); {
+	case left > 0:
+		notes = append(notes, revision.Note{Ref: ref, Message: fmt.Sprintf("%d servers with %s's tag stay at %s, kept as you leave them, and are still billed until you delete them there.", left, a.Name, at)})
+	case len(found) == 0:
+		notes = append(notes, revision.Note{Ref: ref, Message: fmt.Sprintf("No server with %s's tag has turned up, but one may still appear at %s and be billed. Dockwell keeps looking until %s and reopens this if one does.", a.Name, at, until)})
 	}
 	notes = append(notes, revision.Note{Ref: ref, Message: fmt.Sprintf("Close %s's create and revoke its join ticket as the plan applies.", a.Name)})
 	return m.Engine.Propose(ctx, revision.Proposal{
 		Summary: "Resolve " + a.Name + "'s create at DigitalOcean", Actor: by.Actor, Via: by.Via,
 		Edits: []revision.Edit{{Ref: ref, Base: row.Revision}}, Notes: notes,
-		CloudResolve: &revision.CloudResolve{Receipt: a.ResourceID, Delete: ids},
+		CloudResolve: &revision.CloudResolve{Receipt: a.ResourceID, Delete: deletes, Seen: seen},
 		IfNothing:    fault.New(revision.ErrInvalid, "this change would leave %s's create as it is", a.Name),
 	})
 }
@@ -613,15 +664,16 @@ func unclaimedIn(ctx context.Context, tx *store.Tx, provider, serverID, receipt 
 }
 
 // planResolveSteps checks again, live, that a lost create is as it was
-// reviewed, and gives the one step that resolves it.
-func (m *Manager) planResolveSteps(ctx context.Context, provider string, edit revision.CloudEdit, makeStep func(resource.Action, resource.ProviderAction, string) resource.Step) ([]resource.Step, error) {
+// reviewed, and gives the one step that resolves it: it destroys only when it
+// deletes a server.
+func (m *Manager) planResolveSteps(ctx context.Context, provider string, edit revision.CloudEdit) ([]resource.Step, error) {
 	at := Title(provider)
 	a, err := m.asset(ctx, edit.ID)
 	if err != nil {
 		return nil, err
 	}
 	switch {
-	case a.State == stateClosed:
+	case a.State == stateClosed || a.State == stateDeleting:
 		// Resolved as it committed; the step deletes what it named.
 	case a.State != stateUnsure || a.ProviderKey != "":
 		return nil, fault.New(revision.ErrStale, "%s's create changed since review. Review a new plan", a.Name)
@@ -640,16 +692,20 @@ func (m *Manager) planResolveSteps(ctx context.Context, provider string, edit re
 			}
 		}
 	}
-	to := "Close the create and leave the servers with its tag at " + at
+	to := "Close the create and keep the servers with its tag at " + at
 	if len(edit.Resolve.Delete) > 0 {
 		to = "Delete " + at + " servers " + strings.Join(edit.Resolve.Delete, ", ") + ", then close the create"
 	}
-	return []resource.Step{makeStep(resource.ActionDelete, resource.ProviderDeleteServer, to)}, nil
+	return []resource.Step{{Ref: edit.Ref, Decision: resource.Decision{
+		Action: resource.ActionDelete, Destroys: len(edit.Resolve.Delete) > 0,
+		Provider: &resource.ProviderStep{Provider: provider, ProviderKind: provider, Action: resource.ProviderResolveCreate, Name: edit.Ref.Name, To: to},
+	}}}, nil
 }
 
 // CheckResolve gives what runs inside a resolution's commit: it refuses a
-// receipt that changed since review, revokes its ticket and closes it, all in
-// that one transaction (ADR 0146).
+// receipt that changed since review, revokes its ticket, and records the
+// servers it deletes, all in that one transaction (ADR 0146). The receipt
+// stays open, in review, until DigitalOcean confirms each of them gone.
 func (m *Manager) CheckResolve(ctx context.Context, r revision.CloudResolve) (func(*store.Tx) error, error) {
 	return func(tx *store.Tx) error {
 		a, err := tx.CloudAsset(ctx, r.Receipt)
@@ -684,48 +740,109 @@ func (m *Manager) CheckResolve(ctx context.Context, r revision.CloudResolve) (fu
 				return err
 			}
 		}
+		// What the admin saw, so only a server that turns up later reopens it.
+		a.Configured = strings.Join(union(ids(a.Configured), r.Seen, r.Delete), ",")
+		a.PendingDelete, a.FailedAt = strings.Join(r.Delete, ","), time.Time{}
 		a.State = stateClosed
+		if len(r.Delete) > 0 {
+			a.State = stateDeleting
+		}
 		return tx.PutCloudAsset(ctx, a)
 	}, nil
 }
 
-// applyResolve deletes the candidates a resolution named, each read again and
-// still carrying the marker, and keeps the closed receipt.
-func (m *Manager) applyResolve(ctx context.Context, p Servers, change store.Change, a store.CloudAsset, r revision.CloudResolve) error {
-	at := Title(providerOf(a))
+func union(lists ...[]string) []string {
+	var out []string
+	for _, list := range lists {
+		for _, id := range list {
+			if id != "" && !slices.Contains(out, id) {
+				out = append(out, id)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// applyResolve deletes the servers a resolution named, as deletePending does,
+// and says what's left when DigitalOcean doesn't confirm one gone.
+func (m *Manager) applyResolve(ctx context.Context, p Servers, change store.Change, a store.CloudAsset) error {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	for _, deleteID := range r.Delete {
-		if err := m.unclaimed(ctx, providerOf(a), deleteID, a.ResourceID); err != nil {
-			return err
-		}
-		found, err := p.Server(ctx, deleteID)
-		if errors.Is(err, ErrMissing) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if !found.Marked(a.Marker) {
-			return fmt.Errorf("%s server %s no longer has %s's tag, so Dockwell won't delete it. Delete it at %s if it's yours to remove", at, deleteID, a.Name, at)
-		}
-		action, err := p.DeleteServer(ctx, deleteID)
-		if errors.Is(err, ErrMissing) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if err := p.Wait(ctx, action); err != nil {
-			return err
-		}
+	deleted := a.PendingDelete
+	if err := m.deletePending(ctx, p, a); err != nil {
+		return err
 	}
 	return m.DB.Update(ctx, func(tx *store.Tx) error {
 		return tx.RecordEvent(ctx, store.Event{
 			ID: id.New(id.Event), At: time.Now(), Actor: actor(change), Surface: change.AppliedVia,
-			Action: "cloud_server.resolve", Subject: a.Name, Detail: strings.Join(r.Delete, ","),
+			Action: "cloud_server.resolve", Subject: a.Name, Detail: deleted,
 		})
 	})
+}
+
+// deletePending deletes each server a resolution named, each read again and
+// still carrying the marker, and claimed by no other receipt. One DigitalOcean
+// says is gone, by a 204 or a 404, leaves the list; the receipt closes once
+// none is left. One that isn't keeps the receipt in review, with the time it
+// failed, and the error says the fact, what it costs and what to do.
+func (m *Manager) deletePending(ctx context.Context, p Servers, a store.CloudAsset) error {
+	at := Title(providerOf(a))
+	left := ids(a.PendingDelete)
+	var failure error
+	for _, deleteID := range ids(a.PendingDelete) {
+		err := m.unclaimed(ctx, providerOf(a), deleteID, a.ResourceID)
+		if err == nil {
+			err = m.deleteMarked(ctx, p, a, deleteID)
+		}
+		if err == nil {
+			left = slices.DeleteFunc(left, func(id string) bool { return id == deleteID })
+			continue
+		}
+		failure = errors.Join(failure, err)
+	}
+	next := a
+	next.PendingDelete = strings.Join(left, ",")
+	if len(left) == 0 {
+		next.State, next.FailedAt = stateClosed, time.Time{}
+	} else if failure != nil {
+		next.FailedAt = time.Now().UTC().Truncate(time.Millisecond)
+	}
+	if err := m.DB.Update(context.WithoutCancel(ctx), func(tx *store.Tx) error {
+		_, err := tx.PutCloudAssetIf(ctx, next, stateDeleting)
+		return err
+	}); err != nil {
+		return errors.Join(failure, err)
+	}
+	if failure != nil {
+		return fmt.Errorf("%s didn't confirm deleting %s server %s, so it may still be billed. Let the token delete servers, or delete it at %s; Dockwell tries again every hour and keeps it on the Servers page until it's gone: %w",
+			at, at, strings.Join(left, ", "), at, errors.Join(revision.ErrCloudCleanup, failure))
+	}
+	return nil
+}
+
+// deleteMarked deletes one server by its ID once it's read again and still
+// carries the receipt's marker; gone already counts as deleted.
+func (m *Manager) deleteMarked(ctx context.Context, p Servers, a store.CloudAsset, serverID string) error {
+	at := Title(providerOf(a))
+	found, err := p.Server(ctx, serverID)
+	if errors.Is(err, ErrMissing) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !found.Marked(a.Marker) {
+		return fmt.Errorf("%s server %s no longer has %s's tag, so Dockwell won't delete it. Delete it at %s if it's yours to remove", at, serverID, a.Name, at)
+	}
+	action, err := p.DeleteServer(ctx, serverID)
+	if errors.Is(err, ErrMissing) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return p.Wait(ctx, action)
 }
 
 // Watch reconciles lost creates as the control plane starts, then looks for
@@ -740,8 +857,13 @@ func (m *Manager) Watch(ctx context.Context) {
 	}
 }
 
-// reconcile marks a create sent but never answered, which no run is waiting
-// on, as unsure, and records which servers carry each unsure create's marker.
+// reconcile keeps each open receipt honest (ADR 0146). A create sent but never
+// answered, which no run is waiting on, goes unsure; an unsure create's
+// servers are recorded as the search finds them; a closed one that a new
+// tagged server turns up for, within a day of the create, reopens; and the
+// deletions a resolution named are tried again until DigitalOcean confirms
+// them. Each write is made only while the receipt is still as it was read, so
+// a search that ran across a resolution can't put back an older state.
 func (m *Manager) reconcile(ctx context.Context, now time.Time) {
 	for _, provider := range Providers {
 		if provider == Hetzner {
@@ -753,38 +875,71 @@ func (m *Manager) reconcile(ctx context.Context, now time.Time) {
 			return
 		}
 		var p Servers
-		for i := range assets {
-			a := &assets[i]
-			if a.State == stateCreating && a.ProviderKey == "" && !a.AttemptedAt.IsZero() && now.Sub(a.AttemptedAt) > operationTimeout {
-				a.State = stateUnsure
-				if err := m.record(ctx, *a); err != nil {
-					m.log().WarnContext(ctx, "couldn't record a lost create", slog.String("server", a.Name), slog.Any("error", err))
-					continue
-				}
-			}
-			if a.State != stateUnsure || now.Sub(a.AttemptedAt) > searchFor {
-				continue
-			}
+		connect := func() bool {
 			if p == nil {
-				if _, p, err = m.connectedAt(ctx, provider); err != nil {
-					break
+				_, p, err = m.connectedAt(ctx, provider)
+			}
+			return p != nil
+		}
+		for i := range assets {
+			a := assets[i]
+			if a.State == stateCreating && a.ProviderKey == "" && !a.AttemptedAt.IsZero() && now.Sub(a.AttemptedAt) > operationTimeout {
+				next := a
+				next.State = stateUnsure
+				if m.putIf(ctx, next, stateCreating) {
+					a = next
 				}
+			}
+			switch {
+			case a.State == stateDeleting:
+				if connect() {
+					if err := m.deletePending(ctx, p, a); err != nil {
+						m.log().WarnContext(ctx, "couldn't delete a lost create's server", slog.String("server", a.Name), slog.Any("error", err))
+					}
+				}
+				continue
+			case a.State != stateUnsure && a.State != stateClosed, now.Sub(a.AttemptedAt) > searchFor, !connect():
+				continue
 			}
 			found, err := p.FindServers(ctx, a.Marker)
 			if err != nil {
 				m.log().WarnContext(ctx, "couldn't look for a lost create's servers", slog.String("server", a.Name), slog.Any("error", err))
 				continue
 			}
-			ids := make([]string, 0, len(found))
-			for i := range found {
-				ids = append(ids, found[i].ID)
+			seen := make([]string, 0, len(found))
+			for j := range found {
+				seen = append(seen, found[j].ID)
 			}
-			if joined := strings.Join(ids, ","); joined != a.Configured {
-				a.Configured = joined
-				if err := m.record(ctx, *a); err != nil {
-					m.log().WarnContext(ctx, "couldn't record a lost create's servers", slog.String("server", a.Name), slog.Any("error", err))
+			slices.Sort(seen)
+			next := a
+			switch a.State {
+			case stateUnsure:
+				next.Configured = strings.Join(seen, ",")
+			case stateClosed:
+				known := ids(a.Configured)
+				if !slices.ContainsFunc(seen, func(id string) bool { return !slices.Contains(known, id) }) {
+					continue
 				}
+				// A server tagged after the create was closed may be billed: back to review.
+				next.State, next.Configured = stateUnsure, strings.Join(union(known, seen), ",")
+				m.log().WarnContext(ctx, "a server turned up for a closed create; it's back in review", slog.String("server", a.Name))
+			}
+			if next != a {
+				m.putIf(ctx, next, a.State)
 			}
 		}
 	}
+}
+
+// putIf records a receipt only while it's still in the state it was read in.
+func (m *Manager) putIf(ctx context.Context, a store.CloudAsset, state string) bool {
+	var done bool
+	err := m.DB.Update(ctx, func(tx *store.Tx) (err error) {
+		done, err = tx.PutCloudAssetIf(ctx, a, state)
+		return err
+	})
+	if err != nil {
+		m.log().WarnContext(ctx, "couldn't record a cloud receipt", slog.String("server", a.Name), slog.Any("error", err))
+	}
+	return done && err == nil
 }
