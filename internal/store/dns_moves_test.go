@@ -275,3 +275,29 @@ func TestDNSMoveBatchesRoundTrip(t *testing.T) {
 		}
 	})
 }
+
+func TestReleasedDNSIdentityRoundTrip(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		ctx := t.Context()
+		record := store.ReleasedDNSRecord{Provider: "cloudflare", ZoneID: "zone", Name: "app.example.com", Type: "A", Address: "192.0.2.10", ServerID: "srv_one"}
+		for _, id := range []string{"", "rec-import", "rec-own"} {
+			record.RecordID, record.TakenOn = id, id == "rec-import"
+			if id != "" {
+				record.Comment = "dockwell inst_test rte_app"
+			}
+			if err := db.Update(ctx, func(tx *store.Tx) error { return tx.PutReleasedDNSRecord(ctx, "rte_app", record) }); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.View(ctx, func(tx *store.Tx) error {
+				rows, err := tx.ReleasedDNSRecordsOf(ctx, "rte_app")
+				if err == nil && (len(rows) != 1 || rows[0] != record) {
+					t.Errorf("released records = %+v, want only %+v", rows, record)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}

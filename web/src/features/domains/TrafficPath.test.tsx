@@ -207,6 +207,24 @@ describe("a fleet domain's traffic path", () => {
     expect(within(dns).getByText("2001:db8::1")).toBeInTheDocument();
   });
 
+  it("distinguishes a record left with its owner from an unhealthy server", async () => {
+    const path = {
+      ...kept,
+      entry: {
+        ...kept.entry,
+        records: kept.entry.records.map((r) => ({ ...r, externallyEdited: r.serverId === "srv_1" })),
+      },
+    };
+    renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+      domains: { getTrafficPath: () => ({ path }) },
+    });
+    const dns = await screen.findByRole("listitem", { name: "DNS" });
+    expect(
+      within(dns).getByText("Changed outside Dockwell. Review taking over this record to manage it again."),
+    ).toBeVisible();
+    expect(within(dns).getByText("Out while web-3 is unhealthy")).toBeVisible();
+  });
+
   it("shows its records, its ingress servers, its route and its replicas", async () => {
     renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
       domains: { getTrafficPath: () => ({ path: kept }) },
@@ -1507,7 +1525,9 @@ describe("a fleet domain's traffic path", () => {
             providerKind: "cloudflare",
             zone: "example.com",
             ttl: 60,
-            records: [{ type: "A", address: "192.0.2.1", serverId: "srv_1", serverName: "web-1" }],
+            records: [
+              { type: "A", address: "192.0.2.1", serverId: "srv_1", serverName: "web-1", externallyEdited: true },
+            ],
           },
           dnsMove: {
             phase: req.checkDnsMove ? DnsMovePhase.VERIFIED : DnsMovePhase.DUAL_PUBLISHED,
@@ -1550,6 +1570,9 @@ describe("a fleet domain's traffic path", () => {
       );
       const dns = await screen.findByRole("listitem", { name: "DNS" });
       expect(within(dns).getByText("Moving to Hetzner · waiting for delegation")).toBeVisible();
+      expect(
+        within(dns).getByText("Changed outside Dockwell. Review taking over this record to manage it again."),
+      ).toBeVisible();
       expect(within(dns).getByText("Current · Cloudflare, zone example.com")).toBeVisible();
       expect(within(dns).getByText("New · Hetzner, zone example.com")).toBeVisible();
       expect(within(dns).getByText("helium.ns.hetzner.de")).toBeVisible();

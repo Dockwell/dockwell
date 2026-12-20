@@ -26018,6 +26018,9 @@ msgstr "Cancel is unavailable until public DNS for {zone} confirms {fromLabel} i
 msgid "Cancelling move to {toLabel}"
 msgstr "Cancelling move to {toLabel}"
 
+msgid "Changed outside Dockwell. Review taking over this record to manage it again."
+msgstr "Changed outside Dockwell. Review taking over this record to manage it again."
+
 msgid "Choose Hetzner entry"
 msgstr "Choose Hetzner entry"
 

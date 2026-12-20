@@ -306,13 +306,30 @@ func verifyEntryRecords(provider string, live []dnsproviders.Record, direct []st
 				continue
 			}
 			if !slices.ContainsFunc(direct, func(d store.CloudflareRecord) bool {
-				return d.ID == r.ID && d.Type == r.Type && d.Content == r.Content && d.Comment == r.Comment && !r.Proxied
+				return d.State != store.CloudflareWithdrawn && ownsLive(receiptRecord(d), r)
 			}) {
 				return fmt.Errorf("an address in the %s zone is outside this fleet entry plan. Review the domain's DNS records", provider)
 			}
 		}
 	}
 	return nil
+}
+
+// Save each family before creating the next. If IPv6 fails, a retry can
+// prove who created the IPv4 record.
+func (p *Publisher) saveEntryRecord(ctx context.Context, t *target, intent store.DNSWriteIntent, want, got dnsproviders.Record) error {
+	want.ID = got.ID
+	return p.DB.Update(ctx, func(tx *store.Tx) error {
+		if err := tx.DeleteDNSWriteIntent(ctx, intent); err != nil {
+			return err
+		}
+		return saveLive(ctx, tx, want, store.CloudflareRecord{
+			ID: got.ID, Provider: t.provider, ProviderKind: t.providerKind, ZoneID: t.zone.ID, Zone: t.zone.Name,
+			Name: got.Name, Type: got.Type, Content: got.Content, Proxied: got.Proxied, TTL: got.TTL,
+			Comment: got.Comment, RouteID: intent.RouteID, ChangeID: intent.ChangeID, State: store.CloudflarePublished,
+			CreatedAt: p.now(), Fleet: true,
+		})
+	})
 }
 
 // EntryDNS changes only the provider entry's records and the direct records
@@ -331,7 +348,9 @@ func (p *Publisher) EntryDNS(ctx context.Context, a store.CloudAsset, enable boo
 		if err := verifyEntryRecords(t.displayName, there, direct, comment, nil); err != nil {
 			return err
 		}
-		var saved []dnsproviders.Record
+		changeID := cmp.Or(a.ChangeID, direct[0].ChangeID)
+		routeID := direct[0].RouteID
+		var desired []dnsproviders.Record
 		for _, raw := range []string{a.IPv4, a.IPv6} {
 			ip, err := netip.ParseAddr(raw)
 			if err != nil {
@@ -341,38 +360,57 @@ func (p *Publisher) EntryDNS(ctx context.Context, a store.CloudAsset, enable boo
 			if ip.Is6() {
 				typ = "AAAA"
 			}
-			idx := slices.IndexFunc(there, func(r dnsproviders.Record) bool {
-				return r.Type == typ && sameCanonicalValue(typ, r.Content, raw) && r.Comment == comment && !r.Proxied
-			})
-			var got dnsproviders.Record
-			if idx >= 0 {
-				got = there[idx]
-			} else {
-				got, err = t.dns.CreateRecord(ctx, t.zone, dnsproviders.Record{
-					Name: a.Name, Content: raw, Type: typ, TTL: FleetTTL, Comment: comment,
+			desired = append(desired, dnsproviders.Record{Name: a.Name, Content: raw, Type: typ, TTL: FleetTTL, Comment: comment})
+		}
+		// A marker alone cannot identify a previous attempt. Validate all
+		// marked addresses before creating either family or withdrawing any.
+		for _, x := range there {
+			if x.Comment != comment || !addressLike(x.Type) {
+				continue
+			}
+			row, err := p.recordedLive(ctx, t, routeID, x)
+			if errors.Is(err, dnsproviders.ErrOwnershipChanged) && row.ID == "" {
+				i := slices.IndexFunc(desired, func(w dnsproviders.Record) bool {
+					return x.Type == w.Type && sameCanonicalValue(x.Type, x.Content, w.Content)
 				})
+				if i < 0 {
+					return dnsproviders.ErrOwnershipChanged
+				}
+				want := desired[i]
+				intent, err := t.writeIntent(routeID, changeID, "entry", "", want)
 				if err != nil {
 					return err
 				}
-			}
-			saved = append(saved, got)
-		}
-		if len(saved) > 0 && len(direct) > 0 {
-			routeID, changeID := direct[0].RouteID, direct[0].ChangeID
-			now := p.now()
-			if err := p.DB.Update(ctx, func(tx *store.Tx) error {
-				for _, got := range saved {
-					if err := tx.PutCloudflareRecord(ctx, store.CloudflareRecord{
-						ID: got.ID, Provider: t.provider, ProviderKind: t.providerKind, ZoneID: t.zone.ID, Zone: t.zone.Name,
-						Name: got.Name, Type: got.Type, Content: got.Content, Proxied: got.Proxied, TTL: got.TTL,
-						Comment: got.Comment, RouteID: routeID, ChangeID: changeID, State: store.CloudflarePublished,
-						CreatedAt: now, Fleet: true, ServerID: "",
-					}); err != nil {
-						return err
-					}
+				if err := p.recoverCreate(ctx, t, intent, want, x, there); err != nil {
+					return err
 				}
-				return nil
-			}); err != nil {
+				if err := p.saveEntryRecord(ctx, t, intent, want, x); err != nil {
+					return err
+				}
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if !isCloudEntryRecord(row) {
+				return dnsproviders.ErrOwnershipChanged
+			}
+		}
+		for _, want := range desired {
+			if slices.ContainsFunc(there, func(r dnsproviders.Record) bool {
+				return r.Type == want.Type && sameCanonicalValue(want.Type, r.Content, want.Content) && r.Comment == comment && !r.Proxied
+			}) {
+				continue
+			}
+			intent, err := t.writeIntent(routeID, changeID, "entry", "", want)
+			if err != nil {
+				return err
+			}
+			got, err := p.createWithIntent(ctx, t, intent, want)
+			if err != nil {
+				return err
+			}
+			if err := p.saveEntryRecord(ctx, t, intent, want, got); err != nil {
 				return err
 			}
 		}
@@ -409,7 +447,7 @@ func (p *Publisher) EntryDNS(ctx context.Context, a store.CloudAsset, enable boo
 			}
 			continue
 		}
-		if err := p.restoreEntryDNS(ctx, sc.target, sc.direct, there, a, EntryFallback{}, func(r store.CloudflareRecord) bool { return healthy(r.ServerID) }); err != nil {
+		if err := p.restoreEntryDNS(ctx, sc.target, sc.direct, a, EntryFallback{}, func(r store.CloudflareRecord) bool { return healthy(r.ServerID) }); err != nil {
 			return err
 		}
 	}
@@ -452,15 +490,7 @@ func (p *Publisher) FallbackEntryDNS(ctx context.Context, a store.CloudAsset, op
 	var errs []error
 	for i := range scopes {
 		sc := &scopes[i]
-		there, err := sc.target.dns.RecordsAt(ctx, sc.target.zone, a.Name)
-		if err != nil {
-			if options.Emergency {
-				errs = append(errs, err)
-				continue
-			}
-			return false, err
-		}
-		if err := p.restoreEntryDNS(ctx, sc.target, sc.direct, there, a, options, eligible); err != nil {
+		if err := p.restoreEntryDNS(ctx, sc.target, sc.direct, a, options, eligible); err != nil {
 			if options.Emergency {
 				errs = append(errs, err)
 				continue
@@ -489,7 +519,7 @@ func (p *Publisher) deleteEntryReceipts(ctx context.Context, t *target, domain s
 	})
 }
 
-func (p *Publisher) restoreEntryDNS(ctx context.Context, t *target, direct []store.CloudflareRecord, there []dnsproviders.Record, a store.CloudAsset, options EntryFallback, eligible func(store.CloudflareRecord) bool) error {
+func (p *Publisher) restoreEntryDNS(ctx context.Context, t *target, direct []store.CloudflareRecord, a store.CloudAsset, options EntryFallback, eligible func(store.CloudflareRecord) bool) error {
 	restored := false
 	for i := range direct {
 		r := &direct[i]
@@ -520,12 +550,21 @@ func (p *Publisher) restoreEntryDNS(ctx context.Context, t *target, direct []sto
 			}
 		}
 	}
-	comment := entryRecordComment(a)
-	for _, r := range there {
-		if (r.Type == "A" || r.Type == "AAAA") && strings.EqualFold(r.Name, a.Name) && r.Comment == comment {
-			if err := t.dns.Delete(ctx, t.zone, r.ID); err != nil && !notFound(err) {
-				return err
-			}
+	var rows []store.CloudflareRecord
+	if err := p.DB.View(ctx, func(tx *store.Tx) error {
+		var err error
+		rows, err = tx.CloudflareRecordsOf(ctx, direct[0].RouteID)
+		return err
+	}); err != nil {
+		return err
+	}
+	for i := range rows {
+		r := &rows[i]
+		if !isCloudEntryRecord(*r) || !sameRecordScope(*r, t) || !strings.EqualFold(r.Name, a.Name) || r.Comment != entryRecordComment(a) || r.State == store.CloudflareWithdrawn {
+			continue
+		}
+		if err := t.deleteOwned(ctx, receiptRecord(*r), removeOwned); err != nil && !notFound(err) && !errors.Is(err, dnsproviders.ErrOwnershipChanged) {
+			return err
 		}
 	}
 	return p.deleteEntryReceipts(ctx, t, a.Name)

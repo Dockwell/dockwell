@@ -311,6 +311,7 @@ func rememberReleasedAddress(ctx context.Context, tx *store.Tx, row store.Cloudf
 	return tx.PutReleasedDNSRecord(ctx, row.RouteID, store.ReleasedDNSRecord{
 		Provider: row.Provider, ZoneID: row.ZoneID, Name: row.Name, Type: row.Type, Address: row.Content,
 		ServerID: row.ServerID, Proxied: row.Proxied, OriginalTTL: row.MoveImportTTL,
+		RecordID: row.ID, Comment: row.Comment, TakenOn: row.TakenOnAt != nil,
 	})
 }
 
@@ -326,7 +327,8 @@ func (p *Publisher) releasedAddresses(ctx context.Context, routeID string) ([]st
 
 func addressDepartureSteps(r revision.PublishRoute, records []store.ReleasedDNSRecord) []resource.Step {
 	var out []resource.Step
-	for _, record := range records {
+	for i := range records {
+		record := &records[i]
 		departing := record.ServerID != "" && slices.Contains(r.PreviousServers, record.ServerID) && !slices.Contains(r.Servers, record.ServerID)
 		if !departing && record.ServerID == "" && r.Before.GetFleet() == nil && len(r.PreviousServers) == 1 && !slices.Contains(r.Servers, r.PreviousServers[0]) {
 			departing = true

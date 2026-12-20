@@ -1527,7 +1527,7 @@ func (h *Handler) trafficEntryFromRecords(plan *trafficDomainPlan, servers map[s
 		if !isEntryRow && ((row.Type == "A" && ownsV4) || (row.Type == "AAAA" && ownsV6)) {
 			continue
 		}
-		rec := &dockwellv1.TrafficRecord{Type: row.Type, Address: row.Content, Withdrawn: row.State == store.CloudflareWithdrawn}
+		rec := &dockwellv1.TrafficRecord{Type: row.Type, Address: row.Content, Withdrawn: row.State == store.CloudflareWithdrawn, ExternallyEdited: row.State == store.CloudflareChanged}
 		if rec.Withdrawn && row.CheckedAt != nil {
 			rec.WithdrawnAt = timestamppb.New(*row.CheckedAt)
 		}
@@ -1621,7 +1621,7 @@ func (h *Handler) trafficEntryForProvider(
 		if !isEntryRow && ((row.Type == "A" && ownsV4) || (row.Type == "AAAA" && ownsV6)) {
 			continue
 		}
-		rec := &dockwellv1.TrafficRecord{Type: row.Type, Address: row.Content, Withdrawn: row.State == store.CloudflareWithdrawn}
+		rec := &dockwellv1.TrafficRecord{Type: row.Type, Address: row.Content, Withdrawn: row.State == store.CloudflareWithdrawn, ExternallyEdited: row.State == store.CloudflareChanged}
 		if rec.Withdrawn && row.CheckedAt != nil {
 			rec.WithdrawnAt = timestamppb.New(*row.CheckedAt)
 		}

@@ -64,14 +64,12 @@ type APIError struct {
 type ownershipChangedError struct{}
 
 func (ownershipChangedError) Error() string {
-	return "record ownership comment changed at the DNS provider"
+	return "the DNS record changed. Dockwell left it alone. Review the record at the DNS provider"
 }
 
 func (ownershipChangedError) OwnershipChanged() bool { return true }
 
-// ErrOwnershipChanged is returned when a live record at the provider has the
-// expected address/value under a different ownership comment, so Dockwell
-// refuses to delete it (ADR 0136).
+// ErrOwnershipChanged means the live identity differs from the receipt.
 var ErrOwnershipChanged error = ownershipChangedError{}
 
 func (e *APIError) Error() string {

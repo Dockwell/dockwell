@@ -995,7 +995,7 @@ func TestASingleServerDomainMovesServerMidMove(t *testing.T) {
 // C2: a pre-existing destination record carrying this route's own comment but
 // no receipt (for example after Cancel and release new records) must still plan
 // a step on Start so leaving Cloudflare's proxy keeps its passkey and review
-// line, writes a receipt, and lets a later Cancel delete the record.
+// line. Cancel must give the imported record back to its owner.
 func TestASingleServerStartWithCommentedRecordWithoutReceipt(t *testing.T) {
 	t.Parallel()
 	ms := newDNSMoveStand(t)
@@ -1052,7 +1052,7 @@ func TestASingleServerStartWithCommentedRecordWithoutReceipt(t *testing.T) {
 	if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
 		rows, err := tx.CloudflareRecordsOf(t.Context(), routeID)
 		for _, w := range rows {
-			if w.Provider == "hetzner" {
+			if w.Provider == "hetzner" && w.TakenOnAt != nil {
 				hzReceipts++
 			}
 		}
@@ -1061,11 +1061,11 @@ func TestASingleServerStartWithCommentedRecordWithoutReceipt(t *testing.T) {
 		t.Fatalf("read receipts: %v", err)
 	}
 	if hzReceipts != 1 {
-		t.Fatalf("Hetzner receipts after Start = %d, want 1", hzReceipts)
+		t.Fatalf("Hetzner import receipts after Start = %d, want 1", hzReceipts)
 	}
 	ms.moveAction(t, domain, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL, "")
-	if recs := ms.hzARecords(domain); len(recs) != 0 {
-		t.Fatalf("Hetzner records after Cancel = %+v, want none", recs)
+	if recs := ms.hzARecords(domain); len(recs) != 1 || recs[0].Value != first || recs[0].Comment != ms.f.server.publisher.Comment(routeID) {
+		t.Fatalf("Hetzner records after Cancel = %+v, want the original import", recs)
 	}
 }
 

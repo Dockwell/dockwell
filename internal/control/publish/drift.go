@@ -378,6 +378,11 @@ func (p *Publisher) drift(ctx context.Context, provider string) (completed map[s
 			continue
 		}
 		kind := recordKindOf(records[i])
+		// A manual recreation can reproduce the exact Hetzner ID of a
+		// withdrawn address. Only a review can return it to the keeper.
+		if kind == dnsprovider.Hetzner && records[i].Fleet && records[i].State == store.CloudflareChanged {
+			continue
+		}
 		k := zoneKey{kind: kind, provider: records[i].Provider, zoneID: records[i].ZoneID}
 		if provider == "" && kind == dnsprovider.Cloudflare && records[i].ZoneID != "" {
 			k.provider = ""
@@ -663,18 +668,26 @@ func (p *Publisher) driftZone(ctx context.Context, held []store.CloudflareRecord
 	for i := range there {
 		byID[there[i].ID] = there[i]
 	}
-	// A record taken on keeps the comment it was made with, and a Hetzner Cloud
-	// entry record uses its own fleet-entry comment, so read them by ID when the
-	// commented zone listing did not include them.
-	for i := range held {
-		if held[i].TakenOnAt == nil && !isCloudEntryRecord(held[i]) {
-			continue
-		}
-		if _, ok := byID[held[i].ID]; ok {
-			continue
-		}
-		if r, err := t.dns.RecordByID(ctx, t.zone, held[i].ID); err == nil {
-			byID[r.ID] = r
+	// Cloudflare filters the zone listing by comment prefix (ADR 0104).
+	// Check missing names once each, including imports, entry records and
+	// records whose owner changed the comment or recreated the address.
+	if t.providerKind == dnsprovider.Cloudflare {
+		liveAll = there
+		checked := map[string]bool{}
+		for i := range held {
+			r := &held[i]
+			if _, ok := byID[r.ID]; ok || checked[r.Name] {
+				continue
+			}
+			records, err := t.dns.RecordsAt(ctx, t.zone, r.Name)
+			if err != nil {
+				return err
+			}
+			checked[r.Name] = true
+			liveAll = append(liveAll, records...)
+			for _, x := range records {
+				byID[x.ID] = x
+			}
 		}
 	}
 	return p.markRecords(ctx, held, byID, liveAll, false, t.providerKind)
@@ -682,10 +695,8 @@ func (p *Publisher) driftZone(ctx context.Context, held []store.CloudflareRecord
 
 // markRecords marks each of a zone's records with what the provider holds by its
 // ID, or, for unreadable, as Dockwell can't read them, putting each one newly not
-// published on Activity. Cloudflare matches main's behavior without comparing
-// comments (C5); Hetzner distinguishes a live value whose comment changed
-// (changed, not gone) from a missing record (C4) and reconciles in-progress
-// withdrawals (CloudflareWithdrawing) to withdrawn or published (E4).
+// published on Activity. Distinguish a changed identity from a missing
+// address and reconcile in-progress Hetzner withdrawals (E4).
 func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareRecord, byID map[string]dnsproviders.Record, liveAll []dnsproviders.Record, unreadable bool, providerKind string) error {
 	now := p.now()
 	type driftKind int
@@ -712,11 +723,7 @@ func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareReco
 			}
 		}
 	}()
-	hetzner := providerKind == dnsprovider.Hetzner
 	hasLiveValue := func(r *store.CloudflareRecord) bool {
-		if !hetzner {
-			return false
-		}
 		for i := range liveAll {
 			x := &liveAll[i]
 			if strings.EqualFold(x.Name, r.Name) && strings.EqualFold(x.Type, r.Type) && sameCanonicalValue(r.Type, x.Content, r.Content) {
@@ -741,7 +748,7 @@ func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareReco
 					state = store.CloudflareUnreadable
 				}
 			case !ok && hasLiveValue(r):
-				// Value is still live at Hetzner under an edited comment (C4).
+				// The address is live under another identity.
 				state = store.CloudflareChanged
 			case !ok:
 				if withdrawing {
@@ -751,7 +758,7 @@ func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareReco
 				} else {
 					state = store.CloudflareGone
 				}
-			case got.Type != r.Type || got.Content != r.Content || got.Proxied != r.Proxied || (hetzner && got.Comment != r.Comment):
+			case !ownsLive(receiptRecord(*r), got):
 				state = store.CloudflareChanged
 			}
 			if state == r.State {
@@ -766,7 +773,7 @@ func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareReco
 				})
 			case state != store.CloudflarePublished && (r.State == store.CloudflarePublished || withdrawing):
 				evKind := driftGone
-				if hetzner && state == store.CloudflareChanged {
+				if state == store.CloudflareChanged {
 					evKind = driftLetGo
 				}
 				events = append(events, driftEvent{

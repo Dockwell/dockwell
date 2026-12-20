@@ -68,6 +68,7 @@ const alertColumns = `id, rule_id, rule_name, thing, condition, severity, server
 const (
 	CloudEntryTargetsAlert     = "system/cloud-entry-targets"
 	CloudEntryUnavailableAlert = "system/cloud-entry-unavailable"
+	CompromisedDNSAlert        = "system/compromised-dns"
 )
 
 // OpenAlertFor finds the open alert of a rule for one subject.

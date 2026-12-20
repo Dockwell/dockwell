@@ -492,8 +492,7 @@ func (r *Records) Look(ctx context.Context) error {
 				}
 				t = &Trouble{Domain: rt.Domain, Provider: provider, Since: now}
 				r.troubles[tk] = t
-				r.logger().WarnContext(ctx, "the DNS provider refused a change to a fleet domain's records, so they stay as they are; other domains go on. Check the provider under Integrations",
-					slog.String("domain", rt.Domain), slog.String("error", w.err.Error()))
+				r.warnKeeperFailure(ctx, rt.Domain, provider, w.err)
 			}
 			t.Problem = w.err.Error()
 		} else {
@@ -525,8 +524,7 @@ func (r *Records) Look(ctx context.Context) error {
 					if t == nil || t.Problem == "" {
 						t = &Trouble{Domain: rt.Domain, Provider: sc.provider, Since: now}
 						r.troubles[tk] = t
-						r.logger().WarnContext(ctx, "the DNS provider refused a change to a fleet domain's records, so they stay as they are; other domains go on. Check the provider under Integrations",
-							slog.String("domain", rt.Domain), slog.String("provider", sc.provider), slog.String("error", err.Error()))
+						r.warnKeeperFailure(ctx, rt.Domain, sc.provider, err)
 					}
 					t.Problem = err.Error()
 				} else {
@@ -676,7 +674,7 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 				return r.standingOf(h.server, rt.Domain, family)
 			}
 			for _, h := range list {
-				if h.moved == "" || excluded[h.server] {
+				if h.moved == "" || excluded[h.server] || h.row.State == store.CloudflareChanged {
 					continue
 				}
 				if dnsprovider.IsGuarded(h.row.ProviderKind) {
@@ -710,6 +708,11 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 					continue
 				}
 				if err := r.Recorder.PutBack(ctx, h.row.ID); err != nil {
+					if isOwnershipChanged(err) {
+						h.row.State = store.CloudflareChanged
+						r.warnKeeperFailure(ctx, h.row.Name, k.provider, err)
+						continue
+					}
 					result = errors.Join(result, err)
 					continue groupLoop
 				}
@@ -725,18 +728,11 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 				h.row.State = store.CloudflarePublished
 				r.logger().InfoContext(ctx, "a server serves a fleet route's domain, so its record is in DNS", slog.String("server", h.server), slog.String("name", h.row.Name), slog.String("provider", k.provider))
 			}
-			hetznerGroup := len(list) > 0 && isHetznerRow(list[0].row)
 			live := 0
 			for _, h := range list {
 				healthy, known := standing(h)
-				// Hetzner counts only rows known to be published so drift-marked
-				// gone/changed/unreadable rows never count as a live sibling (H4).
-				// Cloudflare keeps main's exact rule (D4).
-				survives := h.row.State != store.CloudflareWithdrawn
-				if hetznerGroup || dnsprovider.IsGuarded(h.row.ProviderKind) {
-					survives = h.row.State == store.CloudflarePublished
-				}
-				if survives && (healthy || !known) {
+				// Only a published receipt can count as a live sibling.
+				if h.row.State == store.CloudflarePublished && (healthy || !known) {
 					live++
 				}
 			}
@@ -745,9 +741,8 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 				if !known || healthy || h.row.State == store.CloudflareWithdrawn {
 					continue
 				}
-				// On Hetzner, never retry a row whose live record was already marked
-				// changed by an operator or drift (C4). Cloudflare keeps main's rule (D4).
-				if hetznerGroup && h.row.State == store.CloudflareChanged {
+				// Never retry an address the owner edited.
+				if h.row.State == store.CloudflareChanged {
 					continue
 				}
 				if live == 0 && !excluded[h.server] {
@@ -800,23 +795,19 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 	return jobs
 }
 
-// isHetznerRow reports whether a fleet receipt belongs to Hetzner DNS from the
-// receipt itself (never by looking up a connection name, F2/F4), so Hetzner-only
-// RRSet safety rules stay on Hetzner while Cloudflare keeps main's exact keeper
-// behavior (D4).
-func isHetznerRow(row *store.CloudflareRecord) bool {
-	if row == nil {
-		return false
-	}
-	if row.ProviderKind != "" {
-		return row.ProviderKind == "hetzner"
-	}
-	return strings.HasPrefix(row.ID, "hz:")
-}
-
 func isLastLiveRecord(err error) bool {
 	var target interface{ LastLiveRecord() bool }
 	return errors.As(err, &target) && target.LastLiveRecord()
+}
+
+func (r *Records) warnKeeperFailure(ctx context.Context, domain, provider string, err error) {
+	if isOwnershipChanged(err) {
+		r.logger().WarnContext(ctx, "a fleet DNS record changed outside Dockwell. Dockwell left it alone. Review taking it over in Traffic path",
+			slog.String("domain", domain), slog.String("provider", provider), slog.String("error", err.Error()))
+		return
+	}
+	r.logger().WarnContext(ctx, "the DNS provider refused a change to a fleet domain's records, so they stay as they are. Other domains go on. Check the provider under Integrations",
+		slog.String("domain", domain), slog.String("provider", provider), slog.String("error", err.Error()))
 }
 
 func isOwnershipChanged(err error) bool {

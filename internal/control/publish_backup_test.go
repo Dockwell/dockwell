@@ -196,17 +196,17 @@ func TestARecordLetGoKeepsWhatItReplaced(t *testing.T) {
 		if !inRow {
 			t.Fatal("the record made by hand should be kept in a row")
 		}
-		// Undone, the route takes its own record back, and the backup goes with it.
-		undo, err := s.person.UndoChange(t.Context(), connect.NewRequest(&dockwellv1.UndoChangeRequest{Id: done.GetId()}))
-		if err != nil {
-			t.Fatal(err)
+		// Undo has no authority over the edited record. The backup
+		// stays available until the owner reviews a new takeover.
+		_, err := s.person.UndoChange(t.Context(), connect.NewRequest(&dockwellv1.UndoChangeRequest{Id: done.GetId()}))
+		if err == nil || !strings.Contains(err.Error(), "An admin can replace it") {
+			t.Fatalf("undo without fresh consent: %v", err)
 		}
-		back := s.applyAndWait(t, undo.Msg.GetChange())
-		if inRow, there := s.backupHeld(t, routeID, byHandCNAME.Content); !inRow && !there {
-			t.Fatalf("undo lost the record made by hand (it ended %v: %s)", back.GetState(), back.GetError())
+		if inRow, _ := s.backupHeld(t, routeID, byHandCNAME.Content); !inRow {
+			t.Fatal("undo lost the record made by hand")
 		}
-		if back.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
-			t.Fatalf("undo ended %v: %s", back.GetState(), back.GetError())
+		if after := s.cf.Records("example.com"); len(after) != 1 || after[0] != got[0] {
+			t.Fatalf("undo changed the operator's record: %+v", after)
 		}
 	})
 }

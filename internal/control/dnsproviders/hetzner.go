@@ -1088,6 +1088,15 @@ func parseHetznerRecordID(id string) (hetznerRecordKey, bool) {
 	}, true
 }
 
+// SameHetznerAddressID compares the stable part of an address ID during
+// emergency withdrawal. A comment edit changes only the final digest.
+func SameHetznerAddressID(oldID, liveID string) bool {
+	old, ok := parseHetznerRecordID(oldID)
+	live, valid := parseHetznerRecordID(liveID)
+	old.commentDigest = live.commentDigest
+	return ok && valid && (old.rrType == "A" || old.rrType == "AAAA") && old == live
+}
+
 // effectiveHetznerTTL translates Dockwell's TTL to Hetzner's rules: 0 or 1
 // (Cloudflare's "auto") omits TTL so Hetzner uses the zone default; explicit
 // TTLs below Hetzner's 60 s minimum are clamped to 60 s.

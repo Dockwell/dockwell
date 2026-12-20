@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -476,6 +477,7 @@ func (p *Publisher) Check(ctx context.Context, a CheckAsk) (out *dockwellv1.Clou
 	if err != nil {
 		return nil, err
 	}
+	written := liveReceipts(ours, t)
 	for i := range there {
 		x := there[i]
 		if a.Admin {
@@ -484,11 +486,11 @@ func (p *Publisher) Check(ctx context.Context, a CheckAsk) (out *dockwellv1.Clou
 		if !addressLike(x.Type) {
 			continue
 		}
-		mine := false
-		for j := range ours {
-			if ours[j].ID == x.ID && (t.guarded == nil || ours[j].State == store.CloudflarePublished && ours[j].TTL == x.TTL) {
-				mine = true
-			}
+		mine := written(x) != nil
+		if t.guarded != nil {
+			mine = slices.ContainsFunc(ours, func(row store.CloudflareRecord) bool {
+				return row.ID == x.ID && row.State == store.CloudflarePublished && row.TTL == x.TTL
+			})
 		}
 		switch {
 		case mine:

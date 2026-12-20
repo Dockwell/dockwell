@@ -3225,7 +3225,13 @@ type ProviderStep struct {
 	// back where it was.
 	ZoneID, Account, Tunnel string          `json:",omitempty"`
 	Record                  *ProviderRecord `json:",omitempty"`
-	Rule                    *ProviderRule   `json:",omitempty"`
+	// Reviewed is the live identity at plan time. Record describes the desired
+	// write, which can differ in value, type, proxy state, comment and TTL.
+	Reviewed *ProviderRecord `json:",omitempty"`
+	// Takeover records explicit consent to replace an unmanaged record.
+	// Losing a receipt after review never provides that consent.
+	Takeover bool          `json:",omitempty"`
+	Rule     *ProviderRule `json:",omitempty"`
 	// Pending names the store's row that kept a record made by hand before a
 	// replace deleted it, for a step that puts it back from there. It's never sent
 	// to Cloudflare.
