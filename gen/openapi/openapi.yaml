@@ -48323,6 +48323,11 @@ components:
             properties:
                 address:
                     type: string
+                    description: |-
+                        Empty, with private set, for a private address shown to someone other than an
+                         install admin.
+                private:
+                    type: boolean
                 serverId:
                     type: string
                     description: The server it's assigned to, or empty for none of
@@ -48402,6 +48407,7 @@ components:
                         - TRACE_PROBLEM_REPLICA_RELAY
                         - TRACE_PROBLEM_ROUTE_HOST_PORT
                         - TRACE_PROBLEM_DNS_NOT_INGRESS
+                        - TRACE_PROBLEM_DNS_PROXY_DRIFT
                     type: string
                     description: Why the trace stopped here, if it did.
                     format: enum
@@ -48440,6 +48446,11 @@ components:
                     type: string
                     description: 'How it stands overall: its worst step.'
                     format: enum
+                reached:
+                    type: boolean
+                    description: |-
+                        The DNS answer reaches it. Where DNS was read, only the servers it reaches
+                         are judged.
             description: TraceIngress is one ingress server and its own steps.
         TraceReplica:
             type: object
@@ -48525,6 +48536,7 @@ components:
                         - TRACE_PROBLEM_REPLICA_RELAY
                         - TRACE_PROBLEM_ROUTE_HOST_PORT
                         - TRACE_PROBLEM_DNS_NOT_INGRESS
+                        - TRACE_PROBLEM_DNS_PROXY_DRIFT
                     type: string
                     format: enum
                 servers:
@@ -48551,7 +48563,11 @@ components:
                     format: uint32
                 address:
                     type: string
-                    description: The address it names, for the panel's words.
+                    description: |-
+                        The address it names, for the panel's words; empty, with private_address
+                         set, for a private one shown to someone other than an install admin.
+                privateAddress:
+                    type: boolean
             description: TraceResult is the trace's one line.
         TraceRoute:
             type: object
@@ -48630,6 +48646,7 @@ components:
                         - TRACE_PROBLEM_REPLICA_RELAY
                         - TRACE_PROBLEM_ROUTE_HOST_PORT
                         - TRACE_PROBLEM_DNS_NOT_INGRESS
+                        - TRACE_PROBLEM_DNS_PROXY_DRIFT
                     type: string
                     format: enum
                 addresses:

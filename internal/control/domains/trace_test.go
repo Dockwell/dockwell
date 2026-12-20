@@ -76,6 +76,12 @@ func (s *traceStand) advance(d time.Duration) {
 	s.mu.Unlock()
 }
 
+// answeringAgents are agents that answer HTTP-01 challenges, as a domain whose
+// records you keep asks of its servers (ADR 0143).
+type answeringAgents struct{}
+
+func (answeringAgents) Agent(string) (resource.Agent, bool) { return answeringAgent{}, true }
+
 type traceAgents struct{ s *traceStand }
 
 func (a traceAgents) Connected() []string { return []string{"srv_1", "srv_2", "srv_3"} }
@@ -109,7 +115,7 @@ func newTraceStand(t *testing.T, b store.Backend) *traceStand {
 		t.Fatal(err)
 	}
 	kinds := resource.NewRegistry(&dnsprovider.Type{}, &service.Driver{}, &route.Driver{}, certificate.Type{})
-	e := revision.New(db, kinds, agents{}, secretstest.Keeper(db, kinds), logger)
+	e := revision.New(db, kinds, answeringAgents{}, secretstest.Keeper(db, kinds), logger)
 	apply := func(edits ...revision.Edit) {
 		t.Helper()
 		p, err := e.Propose(t.Context(), revision.Proposal{Summary: "stand", Actor: "usr_test", Edits: edits})
@@ -863,6 +869,142 @@ func TestTraceCapsOnlyTheCallerThatStartsWork(t *testing.T) {
 		mu.Unlock()
 		if tr := call(); tr.GetLimitedUntil() == nil || s.reads.Load() != 1 || !tr.GetDnsStored() {
 			t.Fatalf("at 10 s: limited %v, %d reads", tr.GetLimitedUntil(), s.reads.Load())
+		}
+	})
+}
+
+// For records you keep, the trace asks for, and expects, what ADR 0143's Traffic
+// path does: before the first certificate a failed look excludes nobody, and a
+// leaving server isn't asked back into DNS (#1282).
+func TestTraceOwnerRecordsAgreeWithTrafficPath(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		s := newTraceStand(t, b)
+		dev := s.as(store.RoleDeveloper, s.projA)
+		owned := func(leaving ...*resourcev1.RouteFleetLeaving) {
+			s.apply(revision.Edit{
+				Ref: resource.Ref{Kind: route.Kind, Scope: s.envA, Name: "r-own"}, Servers: []string{"srv_1", "srv_2", "srv_3"},
+				Spec: &resourcev1.Route{Domain: "own.example.org", Service: "web", Port: 80, Fleet: &resourcev1.RouteFleet{OwnerDns: true, Leaving: leaving}},
+			})
+		}
+		owned()
+		if err := s.db.Update(t.Context(), func(tx *store.Tx) error {
+			return revision.ConfirmKeys(t.Context(), tx, map[string][]string{"srv_1": {"fleet.own.example.org"}, "srv_2": {"fleet.own.example.org"}, "srv_3": {"fleet.own.example.org"}})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// Three looks failed, and there's no certificate yet: all three stay eligible.
+		s.serving = map[string]bool{"srv_1": false, "srv_2": false, "srv_3": false}
+		s.answers["own.example.org"] = map[string]uint32{"192.0.2.1": 60, "192.0.2.2": 60}
+		tr := s.trace(dev, t, "own.example.org")
+		if len(tr.GetOwnerRecords()) != 3 {
+			t.Fatalf("records to set before the first certificate: %v", tr.GetOwnerRecords())
+		}
+		if r := tr.GetResult(); r.GetProblem() != dockwellv1.TraceProblem_TRACE_PROBLEM_DNS_MISSING_SERVER || r.GetServerName() != "web-3" {
+			t.Fatalf("an eligible server missing from DNS: %v", r)
+		}
+		// web-3 leaves, healthy: it isn't asked back into DNS.
+		s.serving = map[string]bool{"srv_1": true, "srv_2": true, "srv_3": true}
+		owned(&resourcev1.RouteFleetLeaving{ServerId: "srv_3", SinceUnix: s.now().Unix()})
+		tr = s.trace(dev, t, "own.example.org")
+		if dns := stepOf(tr.GetSteps(), dockwellv1.TraceStepKind_TRACE_STEP_KIND_DNS); dns.GetState() != dockwellv1.TraceState_TRACE_STATE_OK {
+			t.Fatalf("a leaving server was asked back: %v", dns)
+		}
+		if len(tr.GetOwnerRecords()) != 2 || slices.ContainsFunc(tr.GetOwnerRecords(), func(l string) bool { return strings.HasSuffix(l, "192.0.2.3") }) {
+			t.Fatalf("records to set with web-3 leaving: %v", tr.GetOwnerRecords())
+		}
+	})
+}
+
+// With Dockwell's records proxied, an answer that isn't Cloudflare's is drift; and
+// a server the answer doesn't reach fails nobody's request (#1282).
+func TestTraceChecksTheProxysAnswers(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		s := newTraceStand(t, b)
+		dev := s.as(store.RoleDeveloper, s.projA)
+		if err := s.db.Update(t.Context(), func(tx *store.Tx) error {
+			res, err := tx.GetResource(t.Context(), string(route.Kind), s.envA, "r-shop")
+			if err != nil {
+				return err
+			}
+			return tx.PutCloudflareRecord(t.Context(), store.CloudflareRecord{
+				ID: "rec_web1", Provider: "cf", ProviderKind: "cloudflare", ZoneID: "z", Zone: "example.com", Name: "shop.example.com",
+				Type: "A", Content: "192.0.2.1", Proxied: true, TTL: 1, RouteID: res.ID, State: store.CloudflarePublished,
+				CreatedAt: s.now(), Fleet: true, ServerID: "srv_1",
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		s.answers["shop.example.com"] = map[string]uint32{"192.0.2.9": 300}
+		if r := s.trace(dev, t, "shop.example.com").GetResult(); r.GetProblem() != dockwellv1.TraceProblem_TRACE_PROBLEM_DNS_PROXY_DRIFT || r.GetAddress() != "192.0.2.9" {
+			t.Fatalf("an answer that isn't Cloudflare's: %v", r)
+		}
+		s.answers["shop.example.com"] = map[string]uint32{"104.16.0.1": 300}
+		s.servers[1].Connection = dockwellv1.Connection_CONNECTION_UNREACHABLE
+		tr := s.trace(dev, t, "shop.example.com")
+		if r := tr.GetResult(); r.GetState() != dockwellv1.TraceState_TRACE_STATE_OK || r.GetOf() != 1 {
+			t.Fatalf("web-2, outside the proxy's records, failed the trace: %v", r)
+		}
+	})
+}
+
+// Each family the answer reaches is judged on its own: a failing IPv6 the answer
+// doesn't give doesn't blame the IPv4 it does; and an ingress that can't reach
+// other servers' replicas, not looked at yet, is unknown, not passing (#1282).
+func TestTraceJudgesIngressByTheFamiliesReached(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		s := newTraceStand(t, b)
+		dev := s.as(store.RoleDeveloper, s.projA)
+		s.servers[1].Network.Ipv6 = &dockwellv1.PublicAddress{Address: "2001:db8::2"}
+		s.h.Fleet.ServingFamily = func(server, _ string, f fleetingress.Family) (bool, bool) {
+			if server == "srv_2" && f == fleetingress.IPv6 {
+				return false, true
+			}
+			return true, true
+		}
+		tr := s.trace(dev, t, "shop.example.com")
+		for _, ti := range tr.GetIngress() {
+			if step := stepOf(ti.GetSteps(), dockwellv1.TraceStepKind_TRACE_STEP_KIND_INGRESS); step.GetState() != dockwellv1.TraceState_TRACE_STATE_OK {
+				t.Fatalf("%s blamed for a family the answer doesn't reach: %v", ti.GetServerName(), step)
+			}
+		}
+		s.h.Fleet.ServingFamily = func(server, _ string, f fleetingress.Family) (bool, bool) {
+			return server != "srv_2", server != "srv_2"
+		}
+		s.status["srv_2"] = func(context.Context) (*agentv1.FleetStatusResult, error) {
+			return &agentv1.FleetStatusResult{RemotesClosed: true, Upstreams: []*agentv1.FleetUpstreamStatus{{Environment: s.envA, Name: "r-shop", Healthy: true}}}, nil
+		}
+		tr = s.trace(dev, t, "shop.example.com")
+		for _, ti := range tr.GetIngress() {
+			if ti.GetServerId() != "srv_2" {
+				continue
+			}
+			if step := stepOf(ti.GetSteps(), dockwellv1.TraceStepKind_TRACE_STEP_KIND_INGRESS); step.GetState() != dockwellv1.TraceState_TRACE_STATE_UNKNOWN {
+				t.Fatalf("remotes closed and not looked at yet: %v", step)
+			}
+		}
+		if tr.GetResult().GetState() == dockwellv1.TraceState_TRACE_STATE_OK {
+			t.Fatalf("passed over an ingress not looked at: %v", tr.GetResult())
+		}
+	})
+}
+
+// A private address public DNS returns is shown to an install admin, and to anyone
+// else as a private address (#1282).
+func TestTraceShowsPrivateAddressesToAdminsAlone(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		s := newTraceStand(t, b)
+		s.answers["shop.example.com"] = map[string]uint32{"10.0.0.5": 60, "192.0.2.1": 60, "192.0.2.2": 60}
+		dev := s.trace(s.as(store.RoleDeveloper, s.projA), t, "shop.example.com")
+		raw, err := protojson.Marshal(dev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "10.0.0.5") || !dev.GetResult().GetPrivateAddress() ||
+			!slices.ContainsFunc(stepOf(dev.GetSteps(), dockwellv1.TraceStepKind_TRACE_STEP_KIND_DNS).GetAddresses(), (*dockwellv1.TraceAddress).GetPrivate) {
+			t.Fatalf("a developer's trace: %s", raw)
+		}
+		if admin := s.trace(s.admin(), t, "shop.example.com"); admin.GetResult().GetAddress() != "10.0.0.5" {
+			t.Fatalf("the admin's trace: %v", admin.GetResult())
 		}
 	})
 }

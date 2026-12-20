@@ -122,7 +122,13 @@ func newFleetIngress(cfg Config) *fleetIngress {
 	view := &fleetingress.View{Keeper: keeper, Records: records, Servers: hub.List}
 	// Traffic path, a trace and the Ingress tab ask each agent at most once per
 	// sampling period, however many people look (ADR 0144).
-	view.Statuses = &fleetingress.StatusCache{Fetch: view.Status}
+	view.Statuses = &fleetingress.StatusCache{Fetch: view.Status, Fleet: func() []string {
+		var ids []string
+		for _, s := range hub.List() {
+			ids = append(ids, s.GetId())
+		}
+		return ids
+	}}
 	return &fleetIngress{keeper: keeper, records: records, changes: cfg.Changes, view: view}
 }
 

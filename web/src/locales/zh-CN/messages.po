@@ -25993,6 +25993,9 @@ msgstr "证书"
 msgid "Couldn't read DNS in time"
 msgstr "未能及时读取 DNS"
 
+msgid "DNS answers {domain} with {address}, which isn't Cloudflare's."
+msgstr "DNS 为 {domain} 返回了 {address}，它不是 Cloudflare 的地址。"
+
 msgid "DNS doesn't answer for {domain}."
 msgstr "DNS 没有为 {domain} 作出应答。"
 
@@ -26016,6 +26019,9 @@ msgstr "Dockwell 还无法确定 {server} 是否为 {domain} 提供服务。"
 
 msgid "Dockwell hasn't read {domain}'s DNS yet."
 msgstr "Dockwell 还没有读取 {domain} 的 DNS。"
+
+msgid "Dockwell's records are proxied, so visitors sent there skip the proxy. Check {domain}'s records at Cloudflare."
+msgstr "Dockwell 的记录经过代理，所以被送到那里的访问者绕过了代理。请在 Cloudflare 检查 {domain} 的记录。"
 
 msgid "Expires {day}"
 msgstr "{day} 到期"
@@ -26177,6 +26183,9 @@ msgstr "被送到那里的访问者会失败。请从 {domain} 的 DNS 中删除
 msgid "Visitors sent to {server} get 502."
 msgstr "被送到 {server} 的访问者会得到 502。"
 
+msgid "a private address"
+msgstr "一个私有地址"
+
 msgid "can't tell"
 msgstr "无法得知"
 
@@ -26258,6 +26267,9 @@ msgstr "{domain} 的证书即将过期，且尚未续期。"
 
 msgid "{domain}'s certificate isn't issued yet."
 msgstr "{domain} 的证书尚未签发。"
+
+msgid "{server} didn't say in time which replicas it reaches"
+msgstr "{server} 没有及时报告它能到达哪些副本"
 
 msgid "{server} doesn't serve {domain}."
 msgstr "{server} 没有为 {domain} 提供服务。"

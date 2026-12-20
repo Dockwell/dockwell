@@ -1751,6 +1751,9 @@ const (
 	// Public DNS gives the address of one of your servers that doesn't serve the
 	// domain (address, server_name).
 	TraceProblem_TRACE_PROBLEM_DNS_NOT_INGRESS TraceProblem = 18
+	// Dockwell's records are proxied by Cloudflare, and public DNS answers with an
+	// address that isn't Cloudflare's (address).
+	TraceProblem_TRACE_PROBLEM_DNS_PROXY_DRIFT TraceProblem = 19
 )
 
 // Enum value maps for TraceProblem.
@@ -1775,6 +1778,7 @@ var (
 		16: "TRACE_PROBLEM_REPLICA_RELAY",
 		17: "TRACE_PROBLEM_ROUTE_HOST_PORT",
 		18: "TRACE_PROBLEM_DNS_NOT_INGRESS",
+		19: "TRACE_PROBLEM_DNS_PROXY_DRIFT",
 	}
 	TraceProblem_value = map[string]int32{
 		"TRACE_PROBLEM_UNSPECIFIED":             0,
@@ -1796,6 +1800,7 @@ var (
 		"TRACE_PROBLEM_REPLICA_RELAY":           16,
 		"TRACE_PROBLEM_ROUTE_HOST_PORT":         17,
 		"TRACE_PROBLEM_DNS_NOT_INGRESS":         18,
+		"TRACE_PROBLEM_DNS_PROXY_DRIFT":         19,
 	}
 )
 
@@ -10786,10 +10791,12 @@ type TraceResult struct {
 	// step fails.
 	IngressCount uint32 `protobuf:"varint,8,opt,name=ingress_count,json=ingressCount,proto3" json:"ingress_count,omitempty"`
 	ReplicaCount uint32 `protobuf:"varint,9,opt,name=replica_count,json=replicaCount,proto3" json:"replica_count,omitempty"`
-	// The address it names, for the panel's words.
-	Address       string `protobuf:"bytes,10,opt,name=address,proto3" json:"address,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The address it names, for the panel's words; empty, with private_address
+	// set, for a private one shown to someone other than an install admin.
+	Address        string `protobuf:"bytes,10,opt,name=address,proto3" json:"address,omitempty"`
+	PrivateAddress bool   `protobuf:"varint,11,opt,name=private_address,json=privateAddress,proto3" json:"private_address,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *TraceResult) Reset() {
@@ -10890,6 +10897,13 @@ func (x *TraceResult) GetAddress() string {
 		return x.Address
 	}
 	return ""
+}
+
+func (x *TraceResult) GetPrivateAddress() bool {
+	if x != nil {
+		return x.PrivateAddress
+	}
+	return false
 }
 
 // TraceStep is one step for one server, or for every server.
@@ -11028,8 +11042,11 @@ func (x *TraceStep) GetIngressProblem() IngressProblem {
 
 // TraceAddress is one address public DNS gives.
 type TraceAddress struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Address string                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Empty, with private set, for a private address shown to someone other than an
+	// install admin.
+	Address string `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
+	Private bool   `protobuf:"varint,4,opt,name=private,proto3" json:"private,omitempty"`
 	// The server it's assigned to, or empty for none of yours.
 	ServerId      string `protobuf:"bytes,2,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
 	ServerName    string `protobuf:"bytes,3,opt,name=server_name,json=serverName,proto3" json:"server_name,omitempty"`
@@ -11074,6 +11091,13 @@ func (x *TraceAddress) GetAddress() string {
 	return ""
 }
 
+func (x *TraceAddress) GetPrivate() bool {
+	if x != nil {
+		return x.Private
+	}
+	return false
+}
+
 func (x *TraceAddress) GetServerId() string {
 	if x != nil {
 		return x.ServerId
@@ -11101,7 +11125,10 @@ type TraceIngress struct {
 	// When its fleet status was read; unset when none was.
 	StatusReadAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=status_read_at,json=statusReadAt,proto3" json:"status_read_at,omitempty"`
 	// How it stands overall: its worst step.
-	State         TraceState `protobuf:"varint,7,opt,name=state,proto3,enum=dockwell.v1.TraceState" json:"state,omitempty"`
+	State TraceState `protobuf:"varint,7,opt,name=state,proto3,enum=dockwell.v1.TraceState" json:"state,omitempty"`
+	// The DNS answer reaches it. Where DNS was read, only the servers it reaches
+	// are judged.
+	Reached       bool `protobuf:"varint,8,opt,name=reached,proto3" json:"reached,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11183,6 +11210,13 @@ func (x *TraceIngress) GetState() TraceState {
 		return x.State
 	}
 	return TraceState_TRACE_STATE_UNSPECIFIED
+}
+
+func (x *TraceIngress) GetReached() bool {
+	if x != nil {
+		return x.Reached
+	}
+	return false
 }
 
 // TraceCertificate is the certificate a route takes on a server, as the plan's
@@ -12467,7 +12501,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\n" +
 	"service_id\x18\x0e \x01(\tR\tserviceId\x12%\n" +
 	"\x0eenvironment_id\x18\x0f \x01(\tR\renvironmentId\x12#\n" +
-	"\rowner_records\x18\x10 \x03(\tR\fownerRecords\"\xed\x02\n" +
+	"\rowner_records\x18\x10 \x03(\tR\fownerRecords\"\x96\x03\n" +
 	"\vTraceResult\x12-\n" +
 	"\x05state\x18\x01 \x01(\x0e2\x17.dockwell.v1.TraceStateR\x05state\x12.\n" +
 	"\x04step\x18\x02 \x01(\x0e2\x1a.dockwell.v1.TraceStepKindR\x04step\x123\n" +
@@ -12480,7 +12514,8 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\ringress_count\x18\b \x01(\rR\fingressCount\x12#\n" +
 	"\rreplica_count\x18\t \x01(\rR\freplicaCount\x12\x18\n" +
 	"\aaddress\x18\n" +
-	" \x01(\tR\aaddress\"\xe2\x04\n" +
+	" \x01(\tR\aaddress\x12'\n" +
+	"\x0fprivate_address\x18\v \x01(\bR\x0eprivateAddress\"\xe2\x04\n" +
 	"\tTraceStep\x12.\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1a.dockwell.v1.TraceStepKindR\x04kind\x12-\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x17.dockwell.v1.TraceStateR\x05state\x123\n" +
@@ -12493,12 +12528,13 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\breplicas\x18\t \x03(\v2\x19.dockwell.v1.TraceReplicaR\breplicas\x12;\n" +
 	"\tbalancing\x18\n" +
 	" \x01(\x0e2\x1d.dockwell.v1.TrafficBalancingR\tbalancing\x12D\n" +
-	"\x0fingress_problem\x18\v \x01(\x0e2\x1b.dockwell.v1.IngressProblemR\x0eingressProblem\"f\n" +
+	"\x0fingress_problem\x18\v \x01(\x0e2\x1b.dockwell.v1.IngressProblemR\x0eingressProblem\"\x80\x01\n" +
 	"\fTraceAddress\x12\x18\n" +
-	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x1b\n" +
+	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x18\n" +
+	"\aprivate\x18\x04 \x01(\bR\aprivate\x12\x1b\n" +
 	"\tserver_id\x18\x02 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\x03 \x01(\tR\n" +
-	"serverName\"\xa1\x02\n" +
+	"serverName\"\xbb\x02\n" +
 	"\fTraceIngress\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\x02 \x01(\tR\n" +
@@ -12507,7 +12543,8 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\taddresses\x18\x04 \x03(\tR\taddresses\x12,\n" +
 	"\x05steps\x18\x05 \x03(\v2\x16.dockwell.v1.TraceStepR\x05steps\x12@\n" +
 	"\x0estatus_read_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\fstatusReadAt\x12-\n" +
-	"\x05state\x18\a \x01(\x0e2\x17.dockwell.v1.TraceStateR\x05state\"\x8d\x02\n" +
+	"\x05state\x18\a \x01(\x0e2\x17.dockwell.v1.TraceStateR\x05state\x12\x18\n" +
+	"\areached\x18\b \x01(\bR\areached\"\x8d\x02\n" +
 	"\x10TraceCertificate\x12;\n" +
 	"\x06holder\x18\x01 \x01(\x0e2#.dockwell.v1.TraceCertificateHolderR\x06holder\x12\x1f\n" +
 	"\vshared_name\x18\x02 \x01(\tR\n" +
@@ -12773,7 +12810,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x17TRACE_STEP_KIND_INGRESS\x10\x02\x12\x1f\n" +
 	"\x1bTRACE_STEP_KIND_CERTIFICATE\x10\x03\x12\x19\n" +
 	"\x15TRACE_STEP_KIND_ROUTE\x10\x04\x12\x1b\n" +
-	"\x17TRACE_STEP_KIND_REPLICA\x10\x05*\xaa\x05\n" +
+	"\x17TRACE_STEP_KIND_REPLICA\x10\x05*\xcd\x05\n" +
 	"\fTraceProblem\x12\x1d\n" +
 	"\x19TRACE_PROBLEM_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bTRACE_PROBLEM_DNS_NO_ANSWER\x10\x01\x12\x1d\n" +
@@ -12794,7 +12831,8 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x1aTRACE_PROBLEM_REPLICA_NONE\x10\x0f\x12\x1f\n" +
 	"\x1bTRACE_PROBLEM_REPLICA_RELAY\x10\x10\x12!\n" +
 	"\x1dTRACE_PROBLEM_ROUTE_HOST_PORT\x10\x11\x12!\n" +
-	"\x1dTRACE_PROBLEM_DNS_NOT_INGRESS\x10\x12*}\n" +
+	"\x1dTRACE_PROBLEM_DNS_NOT_INGRESS\x10\x12\x12!\n" +
+	"\x1dTRACE_PROBLEM_DNS_PROXY_DRIFT\x10\x13*}\n" +
 	"\fTraceDnsMode\x12\x1e\n" +
 	"\x1aTRACE_DNS_MODE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13TRACE_DNS_MODE_KEPT\x10\x01\x12\x18\n" +

@@ -2485,8 +2485,10 @@ message TraceResult {
   // step fails.
   uint32 ingress_count = 8;
   uint32 replica_count = 9;
-  // The address it names, for the panel's words.
+  // The address it names, for the panel's words; empty, with private_address
+  // set, for a private one shown to someone other than an install admin.
   string address = 10;
+  bool private_address = 11;
 }
 
 // TraceState is how a step stands.
@@ -2556,6 +2558,9 @@ enum TraceProblem {
   // Public DNS gives the address of one of your servers that doesn't serve the
   // domain (address, server_name).
   TRACE_PROBLEM_DNS_NOT_INGRESS = 18;
+  // Dockwell's records are proxied by Cloudflare, and public DNS answers with an
+  // address that isn't Cloudflare's (address).
+  TRACE_PROBLEM_DNS_PROXY_DRIFT = 19;
 }
 
 // TraceDnsMode is who keeps a domain's DNS records, which says how a DNS problem
@@ -2597,7 +2602,10 @@ message TraceStep {
 
 // TraceAddress is one address public DNS gives.
 message TraceAddress {
+  // Empty, with private set, for a private address shown to someone other than an
+  // install admin.
   string address = 1;
+  bool private = 4;
   // The server it's assigned to, or empty for none of yours.
   string server_id = 2;
   string server_name = 3;
@@ -2616,6 +2624,9 @@ message TraceIngress {
   google.protobuf.Timestamp status_read_at = 6;
   // How it stands overall: its worst step.
   TraceState state = 7;
+  // The DNS answer reaches it. Where DNS was read, only the servers it reaches
+  // are judged.
+  bool reached = 8;
 }
 
 // TraceCertificate is the certificate a route takes on a server, as the plan's

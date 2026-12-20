@@ -29,6 +29,8 @@ type View struct {
 	// Serving, when set, says in Records' place whether a server serves a
 	// domain, as a test's stand-in for the record keeper's looks.
 	Serving func(server, domain string) (healthy, known bool)
+	// ServingFamily, when set, says it per address family, in Records' place.
+	ServingFamily func(server, domain string, family Family) (healthy, known bool)
 }
 
 // MeshRunning says which servers' private network runs.
@@ -99,6 +101,15 @@ func (v *View) PeekStatus(server string) (Status, bool) {
 
 // Standing says whether a server serves a domain, as its DNS records follow it.
 func (v *View) Standing(server, domain string) (healthy, known bool) {
+	if v != nil && v.ServingFamily != nil {
+		healthy = true
+		for _, f := range []Family{IPv4, IPv6} {
+			if h, k := v.ServingFamily(server, domain, f); k {
+				healthy, known = healthy && h, true
+			}
+		}
+		return healthy && known, known
+	}
 	if v != nil && v.Serving != nil {
 		return v.Serving(server, domain)
 	}
@@ -111,6 +122,9 @@ func (v *View) Standing(server, domain string) (healthy, known bool) {
 // FamilyStanding says whether a server serves a domain at its address of one
 // family, as that family's records follow it.
 func (v *View) FamilyStanding(server, domain string, family Family) (healthy, known bool) {
+	if v != nil && v.ServingFamily != nil {
+		return v.ServingFamily(server, domain, family)
+	}
 	if v != nil && v.Serving != nil {
 		return v.Serving(server, domain)
 	}

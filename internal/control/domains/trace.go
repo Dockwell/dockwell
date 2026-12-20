@@ -329,6 +329,11 @@ type tracer struct {
 	paths map[string]map[string]string
 	// dnsAddress and dnsServer are what a DNS problem names.
 	dnsAddress, dnsServer string
+	// owner are the route servers' owner-DNS rows, for records you keep.
+	owner map[string]*dockwellv1.OwnerDnsServer
+	// judged says the DNS answer was read conclusively, so only the ingress
+	// servers it reaches are judged.
+	judged bool
 }
 
 func (t *tracer) run(ctx context.Context, path string, plain bool) *dockwellv1.RequestTrace {
@@ -416,25 +421,34 @@ func (t *tracer) run(ctx context.Context, path string, plain bool) *dockwellv1.R
 	}
 
 	if out.GetDnsMode() == dockwellv1.TraceDnsMode_TRACE_DNS_MODE_OWNER {
-		out.OwnerRecords = t.ownerRecords(servers, ingress)
+		t.owner = t.ownerRows(servers, ingress)
+		out.OwnerRecords = t.ownerRecords(t.owner, ingress)
 	}
 	answered := t.dnsStep(out, dns, haveDNS, dnsPending, servers, ingress)
+	if st := out.GetSteps()[len(out.GetSteps())-1]; st.GetState() == dockwellv1.TraceState_TRACE_STATE_OK || st.GetState() == dockwellv1.TraceState_TRACE_STATE_PROBLEM {
+		t.judged = st.GetProblem() != dockwellv1.TraceProblem_TRACE_PROBLEM_DNS_NO_ANSWER
+	}
 	routeStep, answering := t.routeStep(out, path)
 	out.Steps = append(out.Steps, routeStep)
 
 	for _, s := range ingress {
 		srv := servers[s]
 		ti := &dockwellv1.TraceIngress{ServerId: s, ServerName: srv.GetName(), Region: srv.GetLabels()[fleetingress.RegionLabel]}
+		var reached []netip.Addr
 		for _, a := range publicAddrs(srv) {
 			if answered[a.String()] {
-				ti.Addresses = append(ti.Addresses, a.String())
+				reached = append(reached, a)
+				if shown := t.shown(a.String()); shown != "" {
+					ti.Addresses = append(ti.Addresses, shown)
+				}
 			}
 		}
+		ti.Reached = len(reached) > 0
 		st, hasStatus := statuses[s]
 		if hasStatus && !st.ReadAt.IsZero() {
 			ti.StatusReadAt = timestamppb.New(st.ReadAt)
 		}
-		ti.Steps = append(ti.Steps, t.ingressStep(srv, st, fleet, answering), t.certificateStep(ctx, srv, answering))
+		ti.Steps = append(ti.Steps, t.ingressStep(srv, st, fleet, reached), t.certificateStep(ctx, srv, answering))
 		if answering != nil && answering.spec.GetRedirect() == nil && answering.spec.GetHostPort() == 0 {
 			ti.Steps = append(ti.Steps, t.replicaStep(ctx, out, srv, st, fleet, answering))
 		}
@@ -442,6 +456,12 @@ func (t *tracer) run(ctx context.Context, path string, plain bool) *dockwellv1.R
 		out.Ingress = append(out.Ingress, ti)
 	}
 	slices.SortStableFunc(out.Ingress, func(a, b *dockwellv1.TraceIngress) int {
+		if a.GetReached() != b.GetReached() {
+			if a.GetReached() {
+				return -1
+			}
+			return 1
+		}
 		if c := cmp.Compare(rank(b.GetState()), rank(a.GetState())); c != 0 {
 			return c
 		}
@@ -518,34 +538,48 @@ func (t *tracer) unknown(out *dockwellv1.RequestTrace, kind dockwellv1.TraceUnkn
 	out.Unknowns = append(out.Unknowns, u)
 }
 
-// ownerRecords are the records to set for a domain whose records you keep, as
-// Traffic path's owner DNS lists them: each route server's address, but those of
-// a server waiting for its certificate's key, getting ready, leaving, or failing
-// at that address (fleetingress.ownerPath).
-func (t *tracer) ownerRecords(servers map[string]*dockwellv1.Server, ingress []string) []string {
+// ownerRows are the route servers' rows for a domain whose records you keep,
+// built as Traffic path builds them (fleetingress.OwnerServer), so what the trace
+// asks the owner to set, and expects in DNS, is what Traffic path says.
+func (t *tracer) ownerRows(servers map[string]*dockwellv1.Server, ingress []string) map[string]*dockwellv1.OwnerDnsServer {
 	leaving := map[string]bool{}
 	for i := range t.routes {
 		for _, l := range t.routes[i].spec.GetFleet().GetLeaving() {
 			leaving[l.GetServerId()] = true
 		}
 	}
+	var ready func(string, string) bool
+	if t.h.Fleet != nil && t.h.Fleet.Owner != nil {
+		ready = t.h.Fleet.Owner.Ready
+	}
+	// Failing looks count once the domain has a certificate, as Traffic path has it.
+	_, certified := t.w.holdings[certificate.FleetHolder(t.domain)]
+	out := map[string]*dockwellv1.OwnerDnsServer{}
+	for _, id := range ingress {
+		if srv := servers[id]; srv != nil {
+			out[id] = fleetingress.OwnerServer(srv, t.domain, leaving[id], t.w.keys, ready, publicAddrs(srv), t.h.Fleet.FamilyStanding, certified)
+		}
+	}
+	return out
+}
+
+// ownerRecords are the records to set, as zone-file lines.
+func (t *tracer) ownerRecords(rows map[string]*dockwellv1.OwnerDnsServer, ingress []string) []string {
 	var out []string
 	for _, id := range ingress {
-		if leaving[id] || !t.w.keys[id][certificate.FleetHolder(t.domain)] {
+		row := rows[id]
+		if row == nil {
 			continue
 		}
-		if t.h.Fleet != nil && t.h.Fleet.Owner != nil && t.h.Fleet.Owner.Ready != nil && !t.h.Fleet.Owner.Ready(t.domain, id) {
-			continue
-		}
-		for _, a := range publicAddrs(servers[id]) {
-			if healthy, known := t.h.Fleet.FamilyStanding(id, t.domain, familyOf(a)); known && !healthy {
+		for _, ip := range row.GetAddresses() {
+			if !fleetingress.OwnerRecordEligible(row, ip) {
 				continue
 			}
 			typ := "A"
-			if a.Is6() {
+			if a, err := netip.ParseAddr(ip); err == nil && a.Is6() {
 				typ = "AAAA"
 			}
-			out = append(out, t.domain+". 60 IN "+typ+" "+a.String())
+			out = append(out, t.domain+". 60 IN "+typ+" "+ip)
 		}
 	}
 	return out
@@ -634,7 +668,8 @@ func (t *tracer) dnsStep(out *dockwellv1.RequestTrace, dns fleetingress.Reading,
 	}
 	slices.Sort(addrs)
 	for _, a := range addrs {
-		ta := &dockwellv1.TraceAddress{Address: a}
+		ta := &dockwellv1.TraceAddress{Address: t.shown(a)}
+		ta.Private = ta.GetAddress() == ""
 		if s := owner[a]; s != nil {
 			ta.ServerId, ta.ServerName = s.GetId(), s.GetName()
 		}
@@ -664,8 +699,16 @@ func (t *tracer) dnsStep(out *dockwellv1.RequestTrace, dns fleetingress.Reading,
 		proxied = proxied || kept[k].Proxied
 	}
 	if proxied {
-		// Cloudflare's proxy answers with its own addresses, and sends on to the
-		// servers whose proxied records Dockwell keeps.
+		// Dockwell's records are proxied, so DNS answers with Cloudflare's own
+		// addresses; one that isn't Cloudflare's means the records drifted.
+		for _, a := range addrs {
+			if ip, err := netip.ParseAddr(a); err != nil || !isCloudflare(ip) {
+				problem(dockwellv1.TraceProblem_TRACE_PROBLEM_DNS_PROXY_DRIFT, a, owner[a].GetName())
+				return answered
+			}
+		}
+		// Cloudflare's proxy sends on to the servers whose proxied records
+		// Dockwell keeps.
 		for k := range kept {
 			r := kept[k]
 			if !r.Proxied {
@@ -708,11 +751,14 @@ func (t *tracer) dnsStep(out *dockwellv1.RequestTrace, dns fleetingress.Reading,
 			continue
 		}
 		for _, a := range own {
-			// Expected where Dockwell keeps a published record of it; where it keeps
-			// none for this server and family yet, or the owner keeps them, where
-			// the server serves the domain at that family.
-			_, expected := kept[a.String()]
-			if !expected && (mode != dockwellv1.TraceDnsMode_TRACE_DNS_MODE_KEPT || !t.hasRecord(id, a)) {
+			// Expected where Dockwell keeps a published record of it, or, where it
+			// keeps none for this server and family yet, where the server serves the
+			// domain at that family; for records you keep, where ADR 0143 says to
+			// keep one (fleetingress.OwnerRecordEligible).
+			var expected bool
+			if mode == dockwellv1.TraceDnsMode_TRACE_DNS_MODE_OWNER {
+				expected = t.owner[id] != nil && fleetingress.OwnerRecordEligible(t.owner[id], a.String())
+			} else if _, expected = kept[a.String()]; !expected && !t.hasRecord(id, a) {
 				healthy, known := t.h.Fleet.FamilyStanding(id, t.domain, familyOf(a))
 				expected = known && healthy
 			}

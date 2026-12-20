@@ -7,6 +7,8 @@ import {
   IngressProblem,
   type RequestTrace,
   RequestTraceSchema,
+  Role,
+  TraceAddressSchema,
   TraceCertificateHolder,
   TraceDnsMode,
   TraceProblem,
@@ -20,6 +22,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { anApp, ENV, places } from "../../test/apps";
+import { authState } from "../../test/auth";
 import { renderWithApi } from "../../test/render";
 import { TraceRequest, TraceSheet } from "./TraceRequest";
 
@@ -153,6 +156,7 @@ describe("tracing a request", () => {
       address: "198.51.100.7",
       serverId: "",
       serverName: "",
+      private: false,
       $typeName: "dockwell.v1.TraceAddress",
     });
     const { onOpenTraffic } = await trace(t);
@@ -364,5 +368,86 @@ describe("tracing a request", () => {
     await trace(t);
     expect(screen.getByText(/^No reading yet\. Trace again after .+\.$/)).toBeInTheDocument();
     expect(screen.getByText(/^As web-1 said at .+, over 30 s ago$/)).toBeInTheDocument();
+  });
+
+  // Add route waits for the environment to resolve, and for the caller to be able to
+  // plan there: a viewer here who develops elsewhere never gets it (#1282).
+  it.each([
+    ["a viewer of the domain's project", ENV],
+    ["an environment the panel can't resolve", "env_gone"],
+  ])("keeps Add route from %s", async (_, environmentId) => {
+    const t = aTrace({
+      serviceId: "svc_web",
+      environmentId,
+      result: { state: TraceState.PROBLEM, step: TraceStepKind.ROUTE, problem: TraceProblem.ROUTE_NONE, of: 2 },
+    });
+    const viewer = authState({
+      grants: [
+        { projectId: "prj_1", role: Role.VIEWER },
+        { projectId: "prj_elsewhere", role: Role.DEVELOPER },
+      ],
+    });
+    renderWithApi(<TraceRequest domain="shop.example.com" />, {
+      domains: { traceRequest: () => ({ trace: t }) },
+      services: { listServices: () => ({ services: [anApp("web", "nginx:1.27")] }) },
+      resources: places(),
+      auth: { getAuthState: () => viewer },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Trace" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("No route of shop.example.com answers /cart.");
+    expect(screen.queryByRole("button", { name: "Add route" })).toBeNull();
+  });
+
+  it("words a pending step by the step that's pending", async () => {
+    await trace(
+      aTrace({
+        result: {
+          state: TraceState.PENDING,
+          step: TraceStepKind.REPLICA,
+          serverId: "srv_2",
+          serverName: "web-2",
+          of: 2,
+        },
+      }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("web-2 didn't say in time which replicas it reaches");
+    expect(screen.getByRole("status")).not.toHaveTextContent("DNS");
+  });
+
+  it("says a private address public DNS gives as a private address", async () => {
+    const t = aTrace({
+      dnsMode: TraceDnsMode.KEPT,
+      result: {
+        state: TraceState.PROBLEM,
+        step: TraceStepKind.DNS,
+        problem: TraceProblem.DNS_FOREIGN,
+        privateAddress: true,
+        of: 2,
+      },
+    });
+    t.steps[0]?.addresses.push(create(TraceAddressSchema, { private: true }));
+    await trace(t);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "DNS sends shop.example.com to a private address, which isn't one of your servers.",
+    );
+    expect(screen.getByText(/a private address \(not yours\)/)).toBeInTheDocument();
+  });
+
+  it("says Cloudflare's proxy has drifted", async () => {
+    await trace(
+      aTrace({
+        dnsMode: TraceDnsMode.KEPT,
+        result: {
+          state: TraceState.PROBLEM,
+          step: TraceStepKind.DNS,
+          problem: TraceProblem.DNS_PROXY_DRIFT,
+          address: "192.0.2.9",
+          of: 2,
+        },
+      }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "DNS answers shop.example.com with 192.0.2.9, which isn't Cloudflare's.",
+    );
   });
 });

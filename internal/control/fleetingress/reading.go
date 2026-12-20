@@ -118,17 +118,15 @@ func (p *PublicReading) get(ctx context.Context, name string, admit func() bool,
 		if p.entries == nil {
 			p.entries = map[string]*readingEntry{}
 		}
+		// An entry is made only once a reading is admitted, so names refused, or
+		// asked once and never read, hold nothing.
 		e := p.entries[name]
-		if e == nil {
-			e = &readingEntry{}
-			p.entries[name] = e
-		}
-		if !fresh && e.done && e.flight == nil && p.now().Sub(e.r.At) < ReadingFresh {
+		if e != nil && !fresh && e.done && e.flight == nil && p.now().Sub(e.r.At) < ReadingFresh {
 			r := e.r
 			p.mu.Unlock()
 			return r, Got
 		}
-		if f := e.flight; f != nil {
+		if f := e.getFlight(); f != nil {
 			// A reading that began before a fresh caller did may hold what it
 			// replaced: wait it out, then start one of its own.
 			share := !fresh || !e.started.Before(begin)
@@ -150,6 +148,12 @@ func (p *PublicReading) get(ctx context.Context, name string, admit func() bool,
 			p.mu.Unlock()
 			return Reading{}, Refused
 		}
+		// Admitted: what's no longer shareable goes before the new entry comes.
+		p.trim()
+		if e = p.entries[name]; e == nil {
+			e = &readingEntry{}
+			p.entries[name] = e
+		}
 		f := make(chan struct{})
 		e.flight, e.started = f, p.now()
 		go p.read(context.WithoutCancel(ctx), name, e, f)
@@ -164,6 +168,21 @@ func (p *PublicReading) get(ctx context.Context, name string, admit func() bool,
 		p.mu.Unlock()
 		return r, Got
 	}
+}
+
+// getFlight is e's reading in flight, or nil for none or no entry.
+func (e *readingEntry) getFlight() chan struct{} {
+	if e == nil {
+		return nil
+	}
+	return e.flight
+}
+
+// Len is how many domains it holds, for tests.
+func (p *PublicReading) Len() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.entries)
 }
 
 func (p *PublicReading) read(ctx context.Context, name string, e *readingEntry, f chan struct{}) {

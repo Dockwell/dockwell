@@ -141,21 +141,13 @@ func (o *OwnerDNS) Check(ctx context.Context, r *OwnerRoute, reason CheckReason)
 		if !slices.Contains(r.Servers, id) {
 			continue
 		}
-		s := &dockwellv1.OwnerDnsServer{ServerId: id, Name: srv.GetName(), Leaving: r.Leaving[id], WaitingForKey: !keys[id][certificate.FleetHolder(r.Domain)]}
-		if reason != CertificateTry && o.Ready != nil {
-			s.GettingReady = !o.Ready(r.Domain, id)
+		var ready func(string, string) bool
+		if reason != CertificateTry {
+			ready = o.Ready
 		}
-		for _, a := range addrs[id] {
-			ip := a.Unmap().String()
-			s.Addresses = append(s.Addresses, ip)
+		s := OwnerServer(srv, r.Domain, r.Leaving[id], keys, ready, addrs[id], o.Records.FamilyStanding, renewal.ExpiresAt != nil)
+		for _, ip := range s.Addresses {
 			assigned[ip] = id
-			family := IPv4
-			if a.Is6() {
-				family = IPv6
-			}
-			if ok, known := o.Records.FamilyStanding(id, r.Domain, family); renewal.ExpiresAt != nil && known && !ok {
-				s.Failing = append(s.Failing, a.String())
-			}
 		}
 		// A disconnected hub can lose the NAT address while retaining an
 		// interface address. Only a connected, complete pair rules that out.
@@ -338,6 +330,40 @@ func minBlindTime(d *store.OwnerDNS) int64 {
 	return d.Blind
 }
 
+// OwnerServer is one route server's row for a domain whose records its owner
+// keeps (ADR 0143): leaving, waiting for its certificate's key, getting ready
+// (where ready is given), and failing at each address whose family's looks fail,
+// counted only once the domain has a certificate. Traffic path and a trace build
+// it alike, so what they ask the owner to set agrees.
+func OwnerServer(srv *dockwellv1.Server, domain string, leaving bool, keys map[string]map[string]bool, ready func(string, string) bool,
+	addrs []netip.Addr, standing func(server, domain string, family Family) (bool, bool), certified bool,
+) *dockwellv1.OwnerDnsServer {
+	id := srv.GetId()
+	s := &dockwellv1.OwnerDnsServer{ServerId: id, Name: srv.GetName(), Leaving: leaving, WaitingForKey: !keys[id][certificate.FleetHolder(domain)]}
+	if ready != nil {
+		s.GettingReady = !ready(domain, id)
+	}
+	for _, a := range addrs {
+		ip := a.Unmap().String()
+		s.Addresses = append(s.Addresses, ip)
+		family := IPv4
+		if a.Is6() {
+			family = IPv6
+		}
+		if ok, known := standing(id, domain, family); certified && known && !ok {
+			s.Failing = append(s.Failing, a.String())
+		}
+	}
+	return s
+}
+
+// OwnerRecordEligible says whether the owner should keep a record of a route
+// server's address: one with its key, not leaving or getting ready, and not
+// failing there (ADR 0143 section 6).
+func OwnerRecordEligible(s *dockwellv1.OwnerDnsServer, ip string) bool {
+	return !s.GetWaitingForKey() && !s.GetLeaving() && !s.GetGettingReady() && !slices.Contains(s.GetFailing(), ip)
+}
+
 func ownerPath(d *store.OwnerDNS, servers []*dockwellv1.OwnerDnsServer, now time.Time) *dockwellv1.TrafficOwnerDns {
 	p := &dockwellv1.TrafficOwnerDns{Servers: servers}
 	if d.Conclusive != 0 {
@@ -356,7 +382,7 @@ func ownerPath(d *store.OwnerDNS, servers []*dockwellv1.OwnerDnsServer, now time
 		}
 		for _, ip := range s.Addresses {
 			route[ip] = true
-			if s.Leaving || s.GettingReady || slices.Contains(s.Failing, ip) {
+			if !OwnerRecordEligible(s, ip) {
 				continue
 			}
 			typ := "A"
