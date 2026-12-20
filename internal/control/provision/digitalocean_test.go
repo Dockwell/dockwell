@@ -52,6 +52,10 @@ type fakeDO struct {
 	tokenID string
 	created map[string]any
 	err     error
+	// revoked is a token DigitalOcean no longer takes; bigSize offers a second,
+	// dearer size.
+	revoked string
+	bigSize bool
 	// hold, when set, holds a create's answer until it's closed; searchHold
 	// holds a tag search's the same way.
 	hold, searchHold chan struct{}
@@ -97,7 +101,7 @@ func (f *fakeDO) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("ratelimit-limit", "5000")
 	w.Header().Set("ratelimit-remaining", "4999")
 	auth := r.Header.Get("Authorization")
-	if !strings.HasPrefix(auth, "Bearer "+doToken) {
+	if !strings.HasPrefix(auth, "Bearer "+doToken) || f.revoked != "" && auth == "Bearer "+f.revoked {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"id":"unauthorized","message":"Unable to authenticate you."}`))
 		return
@@ -125,6 +129,7 @@ func (f *fakeDO) serve(w http.ResponseWriter, r *http.Request) {
 		out(http.StatusOK, map[string]any{"sizes": []any{
 			map[string]any{"slug": "s-1vcpu-1gb", "memory": 1024, "vcpus": 1, "disk": 25, "price_monthly": 6, "price_hourly": 0.00893, "regions": []string{"fra1"}, "available": true},
 			map[string]any{"slug": "s-2vcpu-2gb", "memory": 2048, "vcpus": 2, "disk": 60, "price_monthly": 18, "price_hourly": 0.02679, "regions": []string{"fra1"}, "available": true},
+			map[string]any{"slug": "s-2vcpu-4gb", "memory": 4096, "vcpus": 2, "disk": 80, "price_monthly": 36, "price_hourly": 0.05357, "regions": []string{"fra1"}, "available": f.bigSize},
 		}, "links": map[string]any{}})
 	case r.Method == http.MethodGet && path == "/images":
 		out(http.StatusOK, map[string]any{"images": []any{
@@ -459,7 +464,7 @@ func TestADropletIsCreatedJoinedAndDeletedByItsRecordedID(t *testing.T) {
 		stranger := fake.stranger("unrelated")
 		plan := planDroplet(t, m)
 		notes := notesOf(plan)
-		for _, want := range []string{"DigitalOcean bills web-4 from when it's created: $0.02679 an hour, at most $18 a month, until it's deleted. Stopping it doesn't stop billing.", "can't check that this token may delete servers"} {
+		for _, want := range []string{"DigitalOcean bills web-4 from when it's created until it's deleted: $0.02679 an hour, and it lists $18 a month, billed hourly. Stopping it doesn't stop billing.", "can't check that this token may delete servers"} {
 			if !strings.Contains(notes, want) {
 				t.Errorf("plan notes lack %q: %s", want, notes)
 			}

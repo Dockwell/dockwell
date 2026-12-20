@@ -144,9 +144,11 @@ func (b *doBudget) observe(h http.Header) {
 	}
 }
 
+// retryAfter is how long to wait after a 429: all of DigitalOcean's
+// Retry-After, however long, or the backoff when it gives none.
 func retryAfter(h http.Header, backoff time.Duration) time.Duration {
 	if seconds, err := strconv.Atoi(h.Get("retry-after")); err == nil && seconds > 0 {
-		backoff = max(backoff, time.Duration(seconds)*time.Second)
+		return max(backoff, time.Duration(seconds)*time.Second)
 	}
 	return min(backoff, doMaxWait)
 }
@@ -209,6 +211,14 @@ func (d *digitalOcean) call(ctx context.Context, c doCall, output any) error {
 		_ = res.Body.Close()
 		wait := retryAfter(res.Header, backoff)
 		d.budget.hold(time.Now().Add(wait))
+		if deadline, ok := ctx.Deadline(); ok && time.Now().Add(wait).After(deadline) {
+			if c.once {
+				// Not sent late, past the plan's own deadline: the create stays
+				// unknown for review rather than refused.
+				return fmt.Errorf("DigitalOcean asked Dockwell to wait %s before the create, past this plan's deadline, so Dockwell didn't send it again", wait.Round(time.Second))
+			}
+			return fmt.Errorf("the DigitalOcean token is at its request limit, and DigitalOcean asks Dockwell to wait %s. Try again then", wait.Round(time.Second))
+		}
 		if tries == doRetries {
 			if c.once {
 				return refused{"DigitalOcean's request limit refused the create each time, so it made nothing. Try again in a minute"}

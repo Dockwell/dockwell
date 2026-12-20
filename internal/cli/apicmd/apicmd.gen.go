@@ -5352,7 +5352,6 @@ func Methods() []*apicli.Method {
 				{Path: "provider"},
 				{Path: "receipt", Help: "The create, as dockwell servers cloud-review names it."},
 				{Path: "delete_ids", Help: "Candidates to delete. Empty closes the create and leaves every candidate."},
-				{Path: "seen_ids", Help: "Every candidate the admin was shown, so one that turns up later reopens the review."},
 			},
 			Call: apicli.Unary[v1.PlanResolveCloudCreateRequest, v1.PlanResolveCloudCreateResponse](dockwellv1connect.ChangeServicePlanResolveCloudCreateProcedure),
 		},

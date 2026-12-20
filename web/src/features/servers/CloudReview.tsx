@@ -163,7 +163,6 @@ function ResolveSheet({
           provider,
           receipt: create.receipt,
           deleteIds: chosen,
-          seenIds: create.candidates.map((c) => c.id),
         }),
       onClose: refresh,
     });

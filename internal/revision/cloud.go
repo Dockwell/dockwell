@@ -39,9 +39,11 @@ type CloudEdit struct {
 type CloudResolve struct {
 	Receipt string
 	Delete  []string `json:",omitempty"`
-	// Seen are the candidates the admin was shown, so only one that turns up
-	// later reopens the review.
-	Seen []string `json:",omitempty"`
+	// Version is the receipt's version the plan was made at, and Shown the
+	// candidates its review listed: the commit refuses a receipt that moved
+	// since, and nothing outside Shown counts as reviewed (ADR 0146).
+	Version int64
+	Shown   []string `json:",omitempty"`
 }
 
 // CloudProvider plans and executes control-plane cloud operations.

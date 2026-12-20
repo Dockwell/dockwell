@@ -363,16 +363,15 @@ func TestCreateAndDeleteTakeOnlyDocumentedAnswers(t *testing.T) {
 
 func itoa(n int64) string { return providerID(n) }
 
-// M9: the monthly cap is promised only for a size whose monthly price is its
-// hourly over the cap's hours.
-func TestTheMonthlyCapIsPromisedOnlyForCappedSizes(t *testing.T) {
+// L2 (round 2): the catalog doesn't say a size's month is a cap, so the plan
+// lists the monthly price, billed hourly, and promises no cap.
+func TestTheMonthlyPriceIsListedNotPromised(t *testing.T) {
 	t.Parallel()
-	if line := costLine(DigitalOcean, "web-4", Price{Hourly: "0.02679", Monthly: "18", Currency: "USD"}); !strings.Contains(line, "at most $18 a month") {
-		t.Errorf("a capped size: %s", line)
-	}
-	line := costLine(DigitalOcean, "web-4", Price{Hourly: "0.5", Monthly: "100", Currency: "USD"})
-	if strings.Contains(line, "at most") || !strings.Contains(line, "$0.5 an hour, and lists $100 a month") {
-		t.Errorf("an uncapped size: %s", line)
+	for _, p := range []Price{{Hourly: "0.02679", Monthly: "18", Currency: "USD"}, {Hourly: "0.5", Monthly: "100", Currency: "USD"}} {
+		line := costLine(DigitalOcean, "web-4", p)
+		if strings.Contains(line, "at most") || !strings.Contains(line, "an hour, and it lists $"+p.Monthly+" a month, billed hourly") {
+			t.Errorf("%s: %s", p.Monthly, line)
+		}
 	}
 }
 

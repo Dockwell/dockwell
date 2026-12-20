@@ -213,7 +213,9 @@ func (m *Manager) checkAccount(ctx context.Context, provider, token string) (Che
 		if a.Account != "" && a.Account != check.Account.Binding {
 			return Check{}, fault.New(revision.ErrInvalid, "the new token reaches another %s account than the one %s was made in. Use a token of that account", Title(provider), a.Name)
 		}
-		if a.ProviderKey == "" {
+		// The account it was made in is proof enough: there, a server the new
+		// token can't find is one that's gone, which the next delete confirms.
+		if a.ProviderKey == "" || cmp.Or(a.Account, current.GetAccountId()) == check.Account.Binding {
 			continue
 		}
 		if _, err := p.Server(ctx, a.ProviderKey); errors.Is(err, ErrMissing) {
@@ -449,7 +451,7 @@ func (m *Manager) Review(ctx context.Context, provider string) (*api.ListCloudRe
 		switch a.State {
 		case stateReady, stateCleanup:
 			server := cloudServer(*a)
-			server.Monthly, server.Hourly = costOf(m.recordedCost(ctx, a.ResourceID))
+			server.Monthly, server.Hourly = costOf(m.recordedCost(ctx, *a))
 			if err := m.DB.View(ctx, func(tx *store.Tx) (err error) {
 				server.Kept, err = keptAt(ctx, tx, *a)
 				return err
@@ -464,20 +466,31 @@ func (m *Manager) Review(ctx context.Context, provider string) (*api.ListCloudRe
 	return out, nil
 }
 
-// recordedCost is the cost the server's plan recorded, read from the revision
-// that created it, so it outlives the server's removal.
-func (m *Manager) recordedCost(ctx context.Context, resourceID string) string {
+// recordedCost is the cost a receipt's own plan recorded, read from the
+// revision its creating change made, so it outlives the server's removal and
+// isn't another server's of the same name.
+func (m *Manager) recordedCost(ctx context.Context, a store.CloudAsset) string {
 	var cost string
 	_ = m.DB.View(ctx, func(tx *store.Tx) error {
-		first, err := tx.GetRevision(ctx, resourceID, 1)
-		if err != nil || len(first.Spec) == 0 {
+		row, err := tx.GetResourceByID(ctx, a.ResourceID)
+		if err != nil {
 			return err
 		}
-		raw, err := m.Secrets.Decode(ctx, tx, store.InRevision(first.ID, first.Kind, first.Revision), first.Spec)
-		if s, ok := raw.(*spec.CloudServerSpec); ok && err == nil {
-			cost = s.GetCost()
+		for n := row.Revision; n >= 1; n-- {
+			rev, err := tx.GetRevision(ctx, a.ResourceID, n)
+			if err != nil {
+				return err
+			}
+			if rev.ChangeID != a.ChangeID || len(rev.Spec) == 0 {
+				continue
+			}
+			raw, err := m.Secrets.Decode(ctx, tx, store.InRevision(rev.ID, rev.Kind, rev.Revision), rev.Spec)
+			if s, ok := raw.(*spec.CloudServerSpec); ok && err == nil {
+				cost = s.GetCost()
+			}
+			return err
 		}
-		return err
+		return nil
 	})
 	return cost
 }
@@ -489,7 +502,16 @@ func (m *Manager) unresolved(ctx context.Context, p Servers, a store.CloudAsset)
 	if !a.AttemptedAt.IsZero() {
 		out.AttemptedAt = timestamppb.New(a.AttemptedAt)
 	}
-	if len(out.Deleting) > 0 && !a.FailedAt.IsZero() {
+	var held bool
+	_ = m.DB.View(ctx, func(tx *store.Tx) (err error) {
+		held, err = tx.DNSWorkHeld(ctx)
+		return err
+	})
+	if len(out.Deleting) > 0 && held {
+		at := Title(providerOf(a))
+		out.Failure = fmt.Sprintf("Deleting %s at %s is paused after the restore, so it may still be billed. Stop the previous control plane, then resume DNS work in Integrations.",
+			strings.Join(out.Deleting, ", "), at)
+	} else if len(out.Deleting) > 0 && !a.FailedAt.IsZero() {
 		at := Title(providerOf(a))
 		out.Failure = fmt.Sprintf("%s didn't confirm deleting %s, so it may still be billed. Let the token delete servers, or delete it at %s; Dockwell tries again every hour and closes this once %s says it's gone.",
 			at, strings.Join(out.Deleting, ", "), at, at)
@@ -588,7 +610,7 @@ func (m *Manager) KeptNotes(ctx context.Context, serverID string) []revision.Not
 	}
 	at := Title(providerOf(a))
 	line := fmt.Sprintf("%s stays at %s and is billed there until you delete it. It stays on the Servers page, with Delete at %s.", a.Name, at, at)
-	if monthly, hourly := costOf(m.recordedCost(ctx, a.ResourceID)); hourly != "" {
+	if monthly, hourly := costOf(m.recordedCost(ctx, a)); hourly != "" {
 		line = fmt.Sprintf("%s stays at %s and is billed there, %s an hour, until you delete it. It stays on the Servers page, with Delete at %s.", a.Name, at, hourly, at)
 	} else if monthly != "" {
 		line = fmt.Sprintf("%s stays at %s and is billed there, %s a month, until you delete it. It stays on the Servers page, with Delete at %s.", a.Name, at, monthly, at)

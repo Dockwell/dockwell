@@ -4932,7 +4932,7 @@ func (e *Engine) planItems(ctx context.Context, changeID string, items []item, r
 		}
 	}
 	if r := plan.CloudResolve; r != nil {
-		fmt.Fprintf(fp, "cloud resolve %s|%s|%s\n", r.Receipt, strings.Join(r.Delete, ","), strings.Join(r.Seen, ","))
+		fmt.Fprintf(fp, "cloud resolve %s|%d|%s|%s\n", r.Receipt, r.Version, strings.Join(r.Delete, ","), strings.Join(r.Shown, ","))
 	}
 	plan.Fingerprint = hex.EncodeToString(keyed.Sum(nil)[:16])
 	plan.plain = hex.EncodeToString(plain.Sum(nil)[:16])

@@ -39141,13 +39141,6 @@ components:
                         type: string
                     description: Candidates to delete. Empty closes the create and
                         leaves every candidate.
-                seenIds:
-                    type: array
-                    items:
-                        type: string
-                    description: |-
-                        Every candidate the admin was shown, so one that turns up later reopens
-                         the review.
             description: |-
                 PlanResolveCloudCreateRequest names a create whose answer was lost and the
                  servers to delete, by their IDs at the provider.

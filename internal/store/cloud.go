@@ -33,16 +33,19 @@ type CloudAsset struct {
 	// PendingDelete are the servers a reviewed resolution deletes, by their IDs,
 	// comma-separated, until the provider confirms each gone.
 	PendingDelete string
+	// Version is how many times the receipt was written: every write advances
+	// it, whatever it sets (ADR 0146).
+	Version int64
 }
 
-const cloudColumns = "resource_id, change_id, marker, kind, name, location, provider_id, action_id, token_id, server_id, ipv4, ipv6, state, configured, expires_at, provider, provider_key, provider_claim, attempted_at, failed_at, account, pending_delete"
+const cloudColumns = "resource_id, change_id, marker, kind, name, location, provider_id, action_id, token_id, server_id, ipv4, ipv6, state, configured, expires_at, provider, provider_key, provider_claim, attempted_at, failed_at, account, pending_delete, version"
 
 func scanCloudAsset(row interface{ Scan(...any) error }) (CloudAsset, error) {
 	var a CloudAsset
 	var expires, attempted, failed int64
 	err := row.Scan(&a.ResourceID, &a.ChangeID, &a.Marker, &a.Kind, &a.Name, &a.Location,
 		&a.ProviderID, &a.ActionID, &a.TokenID, &a.ServerID, &a.IPv4, &a.IPv6, &a.State, &a.Configured, &expires,
-		&a.Provider, &a.ProviderKey, &a.ProviderClaim, &attempted, &failed, &a.Account, &a.PendingDelete)
+		&a.Provider, &a.ProviderKey, &a.ProviderClaim, &attempted, &failed, &a.Account, &a.PendingDelete, &a.Version)
 	if failed != 0 {
 		a.FailedAt = time.UnixMilli(failed).UTC()
 	}
@@ -107,7 +110,7 @@ func (t *Tx) PutCloudAsset(ctx context.Context, a CloudAsset) error {
 		provider = "hetzner"
 	}
 	_, err := t.exec(ctx, `INSERT INTO cloud_assets (`+cloudColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
 		ON CONFLICT (resource_id) DO UPDATE SET
 			change_id = excluded.change_id, marker = excluded.marker, kind = excluded.kind, name = excluded.name,
 			location = excluded.location, provider_id = excluded.provider_id, action_id = excluded.action_id,
@@ -115,7 +118,7 @@ func (t *Tx) PutCloudAsset(ctx context.Context, a CloudAsset) error {
 			state = excluded.state, configured = excluded.configured, expires_at = excluded.expires_at,
 			provider = excluded.provider, provider_key = excluded.provider_key, provider_claim = excluded.provider_claim,
 			attempted_at = excluded.attempted_at, failed_at = excluded.failed_at, account = excluded.account,
-			pending_delete = excluded.pending_delete`,
+			pending_delete = excluded.pending_delete, version = cloud_assets.version + 1`,
 		a.ResourceID, a.ChangeID, a.Marker, a.Kind, a.Name, a.Location, a.ProviderID, a.ActionID,
 		a.TokenID, a.ServerID, a.IPv4, a.IPv6, a.State, a.Configured, expires,
 		provider, a.ProviderKey, a.ProviderClaim, attempted, failed, a.Account, a.PendingDelete)
@@ -125,10 +128,10 @@ func (t *Tx) PutCloudAsset(ctx context.Context, a CloudAsset) error {
 	return err
 }
 
-// PutCloudAssetIf records a receipt only while it's still in the state it was
-// read in, and reports whether it did, so a search or a run that read it
-// before another change can't write back an older state (ADR 0146).
-func (t *Tx) PutCloudAssetIf(ctx context.Context, a CloudAsset, state string) (bool, error) {
+// PutCloudAssetIf records a receipt only while it's still at the version it
+// was read at, and reports whether it did, so a search or a run that read it
+// before another write can't write back an older state (ADR 0146).
+func (t *Tx) PutCloudAssetIf(ctx context.Context, a CloudAsset) (bool, error) {
 	current, err := t.CloudAsset(ctx, a.ResourceID)
 	if errors.Is(err, ErrNotFound) {
 		return false, nil
@@ -136,7 +139,7 @@ func (t *Tx) PutCloudAssetIf(ctx context.Context, a CloudAsset, state string) (b
 	if err != nil {
 		return false, err
 	}
-	if current.State != state || current.ChangeID != a.ChangeID {
+	if current.Version != a.Version || current.ChangeID != a.ChangeID {
 		return false, nil
 	}
 	return true, t.PutCloudAsset(ctx, a)

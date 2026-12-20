@@ -487,7 +487,7 @@ func (m *Manager) cleanupWith(ctx context.Context, change store.Change, a *store
 	deletion := remove()
 	if revoke != nil || deletion != nil {
 		a.State = stateCleanup
-		if deletion != nil {
+		if deletion != nil && a.FailedAt.IsZero() {
 			a.FailedAt = time.Now().UTC().Truncate(time.Millisecond)
 		}
 		return errors.Join(revoke, deletion, m.record(ctx, *a))
