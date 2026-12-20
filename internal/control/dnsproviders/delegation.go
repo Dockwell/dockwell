@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/dockwell/dockwell/internal/netguard"
 )
 
 // HetznerDefaultNameservers are Hetzner Cloud DNS's fixed primary authoritative
@@ -241,6 +243,7 @@ func MatchDelegatedProvider(delegated DelegationResult, candidates []ProviderZon
 //
 // In tests and under DOCKWELL_TEST=1, PublicDelegationReader refuses to dial
 // any non-loopback address so tests never send packets beyond the machine.
+// Otherwise it dials only addresses on the internet (netguard's defaults).
 type PublicDelegationReader struct {
 	// Resolvers are the public recursive resolvers (host:port) queried in
 	// parallel for NS delegation. Nil uses DefaultPublicResolvers.
@@ -286,16 +289,31 @@ func isTestProcess() bool {
 }
 
 func checkDialTarget(addr string) error {
-	if !isTestProcess() {
-		return nil
-	}
+	return dialTarget(addr, isTestProcess())
+}
+
+// dialTarget says whether a DNS server may be asked. A test reaches only this
+// machine. Otherwise a server must be on the internet, as netguard's defaults
+// have it: a delegation can name a nameserver at any address, and the control
+// plane asks nothing at a private, loopback, link-local or private-network
+// address on a domain's say-so (#1275).
+func dialTarget(addr string, test bool) error {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		host = addr
 	}
 	ip, err := netip.ParseAddr(strings.Trim(host, "[]"))
-	if err != nil || !ip.IsLoopback() {
-		return fmt.Errorf("refusing to contact non-loopback DNS server %s in test mode", addr)
+	if test {
+		if err != nil || !ip.IsLoopback() {
+			return fmt.Errorf("refusing to contact non-loopback DNS server %s in test mode", addr)
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("DNS server %s isn't an address, so Dockwell didn't ask it", addr)
+	}
+	if why := netguard.ForbiddenAtDial(ip, netguard.Options{}); why != "" {
+		return fmt.Errorf("DNS server %s is %s, so Dockwell didn't ask it. A domain's nameservers must be on the internet", ip.Unmap(), why)
 	}
 	return nil
 }
