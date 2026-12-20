@@ -557,8 +557,14 @@ func (d *digitalOcean) Server(ctx context.Context, id string) (Server, error) {
 	var out struct {
 		Droplet doDroplet `json:"droplet"`
 	}
-	err = d.call(ctx, doCall{method: http.MethodGet, path: "/droplets/" + id}, &out)
-	return out.Droplet.server(), err
+	if err := d.call(ctx, doCall{method: http.MethodGet, path: "/droplets/" + id}, &out); err != nil {
+		return Server{}, err
+	}
+	// An answer about any other Droplet than the one asked for proves nothing.
+	if got := providerID(out.Droplet.ID); got == "" || got != id {
+		return Server{}, fmt.Errorf("DigitalOcean answered for another Droplet than %s, so Dockwell can't take it as read. Try again", id)
+	}
+	return out.Droplet.server(), nil
 }
 
 func (d *digitalOcean) ServerNameTaken(ctx context.Context, name string) (bool, error) {

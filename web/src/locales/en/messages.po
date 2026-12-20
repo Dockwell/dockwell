@@ -2995,6 +2995,12 @@ msgstr "Resume the GitLab webhook for {name}"
 msgid "Resume {name}"
 msgstr "Resume {name}"
 
+msgid "Retire what Dockwell can't check at DigitalOcean"
+msgstr "Retire what Dockwell can't check at DigitalOcean"
+
+msgid "Retire what Dockwell can't check at Vultr"
+msgstr "Retire what Dockwell can't check at Vultr"
+
 msgid "Retry the GitLab webhook for {name}"
 msgstr "Retry the GitLab webhook for {name}"
 
@@ -30582,6 +30588,9 @@ msgstr "Deleting {list} at {title}."
 msgid "ID {id}"
 msgstr "ID {id}"
 
+msgid "It may still exist at {title} and be billed. Delete it there if you don't want it."
+msgstr "It may still exist at {title} and be billed. Delete it there if you don't want it."
+
 msgid "Kept outside the fleet"
 msgstr "Kept outside the fleet"
 
@@ -30614,6 +30623,9 @@ msgstr "{name} is kept at {title}"
 
 msgid "{name} is still at {title}"
 msgstr "{name} is still at {title}"
+
+msgid "{name} was retired at {title}"
+msgstr "{name} was retired at {title}"
 
 msgid "{title} didn't say whether it created {name}"
 msgstr "{title} didn't say whether it created {name}"
@@ -32781,9 +32793,6 @@ msgstr "Edit the labels of {name}"
 
 msgid "Firewall"
 msgstr "Firewall"
-
-msgid "Hetzner Cloud"
-msgstr "Hetzner Cloud"
 
 msgid "No server with this ID"
 msgstr "No server with this ID"
@@ -36065,6 +36074,12 @@ msgstr "This GitLab webhook is on hold. Resume it before sending a test."
 msgid "Updating the secret in GitLab"
 msgstr "Updating the secret in GitLab"
 
+msgid "Retire what Dockwell can't check"
+msgstr "Retire what Dockwell can't check"
+
+msgid "Servers may still exist and be billed at {title}"
+msgstr "Servers may still exist and be billed at {title}"
+
 msgid "Ask for a passkey"
 msgstr "Ask for a passkey"
 
@@ -36289,8 +36304,14 @@ msgstr "API access control"
 msgid "Allow only these addresses"
 msgstr "Allow only these addresses"
 
+msgid "Create servers"
+msgstr "Create servers"
+
 msgid "Create servers at Vultr"
 msgstr "Create servers at Vultr"
+
+msgid "Delete servers"
+msgstr "Delete servers"
 
 msgid "Make a key"
 msgstr "Make a key"
@@ -36298,11 +36319,17 @@ msgstr "Make a key"
 msgid "Replace key"
 msgstr "Replace key"
 
+msgid "Tag servers"
+msgstr "Tag servers"
+
 msgid "The control server's addresses aren't known yet."
 msgstr "The control server's addresses aren't known yet."
 
 msgid "This key reaches the whole Vultr account. Use a user with a policy for compute instances, and allow only these addresses."
 msgstr "This key reaches the whole Vultr account. Use a user with a policy for compute instances, and allow only these addresses."
+
+msgid "What the key may do"
+msgstr "What the key may do"
 
 msgid "A passkey may have been copied"
 msgstr "A passkey may have been copied"

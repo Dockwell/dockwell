@@ -3599,6 +3599,9 @@ message CloudProject {
   // The account the token reached when it was checked, which a new token must
   // reach too: DigitalOcean's team UUID, or its user's (ADR 0146).
   string account_id = 810;
+  // The receipts this revision retires, by their resources' IDs: Dockwell no
+  // longer looks for or deletes what they may have made (ADR 0146).
+  repeated string retire = 811;
 }
 
 // CloudServerSpec is the reviewed specification of a provider-created server.

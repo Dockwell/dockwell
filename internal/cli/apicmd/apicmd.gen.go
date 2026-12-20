@@ -4970,9 +4970,10 @@ func Methods() []*apicli.Method {
 			Long:      "Prepare connecting, replacing or disconnecting a cloud provider's token, after a\ncheck that creates nothing (ADR 0146).",
 			Effect:    v1.Effect_EFFECT_PLAN,
 			Fields: []apicli.Field{
-				{Path: "provider", Help: "\"hetzner\" or \"digitalocean\"."},
-				{Path: "api_token", Help: "The token, scoped as the provider allows. Read this from a file or standard input in the CLI.", Sensitive: true},
+				{Path: "provider", Help: "\"hetzner\", \"digitalocean\" or \"vultr\"."},
+				{Path: "api_token", Help: "The token, scoped as the provider allows. Read this from a file or standard input in the CLI. Empty with retire_open keeps the connected one.", Sensitive: true},
 				{Path: "disconnect"},
+				{Path: "retire_open", Help: "Retire every open receipt at the provider, which the token can no longer check: Dockwell stops looking for and deleting what they may have made, which may still exist and be billed there (ADR 0146)."},
 			},
 			Call: apicli.Unary[v1.PlanCloudProjectRequest, v1.PlanCloudProjectResponse](dockwellv1connect.ChangeServicePlanCloudProjectProcedure),
 		},

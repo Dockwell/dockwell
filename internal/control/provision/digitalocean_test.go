@@ -56,8 +56,9 @@ type fakeDO struct {
 	// dearer size.
 	revoked string
 	bigSize bool
-	// ipRefused and ignoreTag are Vultr's hooks (serveVultr).
-	ipRefused, ignoreTag bool
+	// ipRefused and ignoreTag are Vultr's hooks (serveVultr); otherID answers a
+	// read of one server with another's.
+	ipRefused, ignoreTag, otherID bool
 	// hold, when set, holds a create's answer until it's closed; searchHold
 	// holds a tag search's the same way.
 	hold, searchHold chan struct{}
@@ -256,6 +257,11 @@ func (f *fakeDO) serve(w http.ResponseWriter, r *http.Request) {
 				d.join = false
 				f.joinFrom(r.Context(), d.v4+":42530")
 			}
+			if f.otherID {
+				other := *d
+				other.id = 999
+				d = &other
+			}
 			out(http.StatusOK, map[string]any{"droplet": f.droplet(d)})
 		case r.Method == http.MethodDelete && sub == "":
 			if f.deleteStatus != 0 {
@@ -347,6 +353,8 @@ func doFixture(t *testing.T, backend store.Backend, failure string) (*Manager, *
 		return d
 	}
 	m.Engine.CheckCloudResolve(m.CheckResolve)
+	// As the control plane wires it: a connection's commit is checked again.
+	m.Engine.CheckCloudProject(m.CheckProjectCommit)
 	t.Cleanup(func() {
 		if err := f.failed(); err != nil {
 			t.Error(err)

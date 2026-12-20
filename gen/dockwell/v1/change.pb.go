@@ -17480,11 +17480,16 @@ func (x *PlanProvisionServerRequest) GetProvider() string {
 // PlanCloudProjectRequest names the provider and its token.
 type PlanCloudProjectRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// "hetzner" or "digitalocean".
+	// "hetzner", "digitalocean" or "vultr".
 	Provider string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
 	// The token, scoped as the provider allows. Read this from a file or standard input in the CLI.
-	ApiToken      string `protobuf:"bytes,2,opt,name=api_token,json=apiToken,proto3" json:"api_token,omitempty"`
-	Disconnect    bool   `protobuf:"varint,3,opt,name=disconnect,proto3" json:"disconnect,omitempty"`
+	// Empty with retire_open keeps the connected one.
+	ApiToken   string `protobuf:"bytes,2,opt,name=api_token,json=apiToken,proto3" json:"api_token,omitempty"`
+	Disconnect bool   `protobuf:"varint,3,opt,name=disconnect,proto3" json:"disconnect,omitempty"`
+	// Retire every open receipt at the provider, which the token can no longer
+	// check: Dockwell stops looking for and deleting what they may have made,
+	// which may still exist and be billed there (ADR 0146).
+	RetireOpen    bool `protobuf:"varint,4,opt,name=retire_open,json=retireOpen,proto3" json:"retire_open,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -17536,6 +17541,13 @@ func (x *PlanCloudProjectRequest) GetApiToken() string {
 func (x *PlanCloudProjectRequest) GetDisconnect() bool {
 	if x != nil {
 		return x.Disconnect
+	}
+	return false
+}
+
+func (x *PlanCloudProjectRequest) GetRetireOpen() bool {
+	if x != nil {
+		return x.RetireOpen
 	}
 	return false
 }
@@ -20983,13 +20995,15 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x04pool\x18\x06 \x01(\tR\x04pool\x12\x17\n" +
 	"\assh_key\x18\a \x01(\tR\x06sshKey\x12$\n" +
 	"\x0essh_public_key\x18\b \x01(\tR\fsshPublicKey\x12\x1b\n" +
-	"\bprovider\x18\xaa\x06 \x01(\tR\bprovider\"x\n" +
+	"\bprovider\x18\xaa\x06 \x01(\tR\bprovider\"\x99\x01\n" +
 	"\x17PlanCloudProjectRequest\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12!\n" +
 	"\tapi_token\x18\x02 \x01(\tB\x04\xc8\xf3\x18\x01R\bapiToken\x12\x1e\n" +
 	"\n" +
 	"disconnect\x18\x03 \x01(\bR\n" +
-	"disconnect\"G\n" +
+	"disconnect\x12\x1f\n" +
+	"\vretire_open\x18\x04 \x01(\bR\n" +
+	"retireOpen\"G\n" +
 	"\x18PlanCloudProjectResponse\x12+\n" +
 	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"t\n" +
 	"\x1dPlanResolveCloudCreateRequest\x12\x1a\n" +

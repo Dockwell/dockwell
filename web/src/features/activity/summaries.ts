@@ -715,6 +715,16 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
   [/^Connect Hetzner Cloud$/, "", (_, i18n) => i18n._(msg`Connect Hetzner Cloud`)],
   [/^Connect DigitalOcean$/, "", (_, i18n) => i18n._(msg`Connect DigitalOcean`)],
   [/^Connect Vultr$/, "", (_, i18n) => i18n._(msg`Connect Vultr`)],
+  [
+    /^Retire what Dockwell can't check at DigitalOcean$/,
+    "",
+    (_, i18n) => i18n._(msg`Retire what Dockwell can't check at DigitalOcean`),
+  ],
+  [
+    /^Retire what Dockwell can't check at Vultr$/,
+    "",
+    (_, i18n) => i18n._(msg`Retire what Dockwell can't check at Vultr`),
+  ],
   [/^Disconnect Vultr$/, "", (_, i18n) => i18n._(msg`Disconnect Vultr`)],
   [/^Replace the Vultr API key$/, "", (_, i18n) => i18n._(msg`Replace the Vultr API key`)],
   [/^Create (\S+) on Vultr$/, "k", ([, name = ""], i18n) => i18n._(msg`Create ${name} on Vultr`)],

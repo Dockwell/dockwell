@@ -384,16 +384,23 @@ func (v *vultr) CreateServer(ctx context.Context, spec ServerSpec) (Server, stri
 	return out.Instance.server(), "", err
 }
 
+// Server reads one instance. An answer about any other instance than the one
+// asked for proves nothing, so it isn't taken (ADR 0146).
 func (v *vultr) Server(ctx context.Context, id string) (Server, error) {
-	id, err := vultrID(id)
+	path, err := vultrID(id)
 	if err != nil {
 		return Server{}, err
 	}
 	var out struct {
 		Instance vultrInstance `json:"instance"`
 	}
-	err = v.call(ctx, vultrCall{method: http.MethodGet, path: "/instances/" + id}, &out)
-	return out.Instance.server(), err
+	if err := v.call(ctx, vultrCall{method: http.MethodGet, path: "/instances/" + path}, &out); err != nil {
+		return Server{}, err
+	}
+	if out.Instance.ID == "" || out.Instance.ID != id {
+		return Server{}, fmt.Errorf("the Vultr API answered for another instance than %s, so Dockwell can't take it as read. Try again", id)
+	}
+	return out.Instance.server(), nil
 }
 
 func (v *vultr) ServerNameTaken(ctx context.Context, name string) (bool, error) {

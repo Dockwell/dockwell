@@ -7203,7 +7203,10 @@ type CloudServer struct {
 	Monthly string `protobuf:"bytes,811,opt,name=monthly,proto3" json:"monthly,omitempty"`
 	// It was removed from the fleet and kept at the provider, which bills it
 	// until someone deletes it there.
-	Kept          bool `protobuf:"varint,812,opt,name=kept,proto3" json:"kept,omitempty"`
+	Kept bool `protobuf:"varint,812,opt,name=kept,proto3" json:"kept,omitempty"`
+	// Its receipt was retired: Dockwell no longer looks for it or deletes it,
+	// and it may still exist and be billed at the provider.
+	Retired       bool `protobuf:"varint,813,opt,name=retired,proto3" json:"retired,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7297,6 +7300,13 @@ func (x *CloudServer) GetMonthly() string {
 func (x *CloudServer) GetKept() bool {
 	if x != nil {
 		return x.Kept
+	}
+	return false
+}
+
+func (x *CloudServer) GetRetired() bool {
+	if x != nil {
+		return x.Retired
 	}
 	return false
 }
@@ -8894,7 +8904,7 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\blocation\x18\x01 \x01(\tR\blocation\x12\x18\n" +
 	"\amonthly\x18\x02 \x01(\tR\amonthly\x12\x16\n" +
 	"\x06hourly\x18\x03 \x01(\tR\x06hourly\x12\x1a\n" +
-	"\bcurrency\x18\x04 \x01(\tR\bcurrency\"\x87\x02\n" +
+	"\bcurrency\x18\x04 \x01(\tR\bcurrency\"\xa2\x02\n" +
 	"\vCloudServer\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
@@ -8905,7 +8915,8 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\x0ecleanup_needed\x18\x06 \x01(\bR\rcleanupNeeded\x12\x17\n" +
 	"\x06hourly\x18\xaa\x06 \x01(\tR\x06hourly\x12\x19\n" +
 	"\amonthly\x18\xab\x06 \x01(\tR\amonthly\x12\x13\n" +
-	"\x04kept\x18\xac\x06 \x01(\bR\x04kept\"\x1a\n" +
+	"\x04kept\x18\xac\x06 \x01(\bR\x04kept\x12\x19\n" +
+	"\aretired\x18\xad\x06 \x01(\bR\aretired\"\x1a\n" +
 	"\x18ListCloudAccountsRequest\"\\\n" +
 	"\x19ListCloudAccountsResponse\x12?\n" +
 	"\tproviders\x18\x01 \x03(\v2!.dockwell.v1.CloudProviderSummaryR\tproviders\"\xc0\x01\n" +

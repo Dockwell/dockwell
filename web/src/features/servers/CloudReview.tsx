@@ -47,8 +47,11 @@ export function CloudReviewRows({ provider, inFleet }: { provider: string; inFle
     );
   }
   const servers = review.data?.servers ?? [];
-  const left = servers.filter((s) => s.cleanupNeeded || (!s.kept && s.serverId && !inFleet(s.serverId)));
-  const kept = servers.filter((s) => s.kept && !s.cleanupNeeded);
+  const left = servers.filter(
+    (s) => !s.retired && (s.cleanupNeeded || (!s.kept && s.serverId && !inFleet(s.serverId))),
+  );
+  const kept = servers.filter((s) => s.kept && !s.cleanupNeeded && !s.retired);
+  const retired = servers.filter((s) => s.retired);
   return (
     <>
       {(review.data?.unresolved ?? []).map((u) => {
@@ -79,6 +82,14 @@ export function CloudReviewRows({ provider, inFleet }: { provider: string; inFle
       {left.map((s) => (
         <LeftBehind key={s.name} server={s} title={title} refresh={refresh} />
       ))}
+      {retired.map((s) => {
+        const name = s.name;
+        return (
+          <Callout key={s.name} tone="info" title={t`${name} was retired at ${title}`}>
+            {t`It may still exist at ${title} and be billed. Delete it there if you don't want it.`}
+          </Callout>
+        );
+      })}
       {kept.map((s) => (
         <LeftBehind key={s.name} server={s} title={title} refresh={refresh} kept />
       ))}

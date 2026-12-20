@@ -1727,6 +1727,9 @@ message CloudServer {
   // It was removed from the fleet and kept at the provider, which bills it
   // until someone deletes it there.
   bool kept = 812;
+  // Its receipt was retired: Dockwell no longer looks for it or deletes it,
+  // and it may still exist and be billed at the provider.
+  bool retired = 813;
 }
 
 // ListCloudAccountsRequest asks for every provider's summary.

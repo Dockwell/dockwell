@@ -192,6 +192,11 @@ func (f *fakeDO) serveVultr(w http.ResponseWriter, r *http.Request) {
 				d.join = false
 				f.joinFrom(r.Context(), d.v4+":42530")
 			}
+			if f.otherID {
+				other := *d
+				other.id = 999
+				d = &other
+			}
 			out(http.StatusOK, map[string]any{"instance": f.instance(d)})
 		case http.MethodDelete:
 			if f.deleteStatus != 0 {
@@ -241,6 +246,8 @@ func vultrFixture(t *testing.T, backend store.Backend, failure string) (*Manager
 		return v
 	}
 	m.Engine.CheckCloudResolve(m.CheckResolve)
+	// As the control plane wires it: a connection's commit is checked again.
+	m.Engine.CheckCloudProject(m.CheckProjectCommit)
 	t.Cleanup(func() {
 		if err := f.failed(); err != nil {
 			t.Error(err)
@@ -592,7 +599,7 @@ func TestSliceOnesReceiptRulesHoldAtVultr(t *testing.T) {
 		}
 		show(fake)
 		m.reconcile(t.Context(), time.Now())
-		if err := m.Engine.Apply(t.Context(), closing.Change); err == nil || !strings.Contains(err.Error(), "changed since review") {
+		if err := m.Engine.Apply(t.Context(), closing.Change); err == nil || !strings.Contains(err.Error(), "since review") {
 			t.Fatalf("a resolution from before the discovery = %v", err)
 		}
 		resolve, err := m.PlanResolve(t.Context(), &api.PlanResolveCloudCreateRequest{Provider: Vultr, Receipt: a.ResourceID, DeleteIds: []string{vid(501)}}, byAdmin)

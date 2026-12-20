@@ -16702,7 +16702,10 @@ type CloudProject struct {
 	ApiToken string                 `protobuf:"bytes,2,opt,name=api_token,json=apiToken,proto3" json:"api_token,omitempty"`
 	// The account the token reached when it was checked, which a new token must
 	// reach too: DigitalOcean's team UUID, or its user's (ADR 0146).
-	AccountId     string `protobuf:"bytes,810,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	AccountId string `protobuf:"bytes,810,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	// The receipts this revision retires, by their resources' IDs: Dockwell no
+	// longer looks for or deletes what they may have made (ADR 0146).
+	Retire        []string `protobuf:"bytes,811,rep,name=retire,proto3" json:"retire,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -16756,6 +16759,13 @@ func (x *CloudProject) GetAccountId() string {
 		return x.AccountId
 	}
 	return ""
+}
+
+func (x *CloudProject) GetRetire() []string {
+	if x != nil {
+		return x.Retire
+	}
+	return nil
 }
 
 // CloudServerSpec is the reviewed specification of a provider-created server.
@@ -19298,12 +19308,13 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12>\n" +
 	"\x04user\x18\x02 \x01(\v2(.dockwell.resource.v1alpha1.DatabaseUserH\x00R\x04user\x12I\n" +
 	"\bdatabase\x18\x03 \x01(\v2+.dockwell.resource.v1alpha1.LogicalDatabaseH\x00R\bdatabaseB\x06\n" +
-	"\x04kind\"m\n" +
+	"\x04kind\"\x86\x01\n" +
 	"\fCloudProject\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12!\n" +
 	"\tapi_token\x18\x02 \x01(\tB\x04\xc8\xf3\x18\x01R\bapiToken\x12\x1e\n" +
 	"\n" +
-	"account_id\x18\xaa\x06 \x01(\tR\taccountId\"\x90\x03\n" +
+	"account_id\x18\xaa\x06 \x01(\tR\taccountId\x12\x17\n" +
+	"\x06retire\x18\xab\x06 \x03(\tR\x06retire\"\x90\x03\n" +
 	"\x0fCloudServerSpec\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x1a\n" +
 	"\blocation\x18\x02 \x01(\tR\blocation\x12\x1f\n" +

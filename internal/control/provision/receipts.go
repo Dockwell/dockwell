@@ -262,7 +262,7 @@ func (m *Manager) applyCloudAt(ctx context.Context, provider string, change stor
 		var deletion error
 		if a.State == stateCleanup && a.TokenID != "" && a.ServerID == "" {
 			deletion = m.cleanupAt(ctx, p, change, &a, false)
-		} else {
+		} else if deletion = m.heldAfterRestore(ctx, a); deletion == nil {
 			deletion = deleteRecorded(ctx, p, &a)
 		}
 		if deletion != nil {
@@ -457,7 +457,31 @@ func (m *Manager) startAt(ctx context.Context, p Servers, change store.Change, a
 // cleanupAt revokes a failed server's ticket, or the server that used it, and
 // deletes it by its recorded ID alone.
 func (m *Manager) cleanupAt(ctx context.Context, p Servers, change store.Change, a *store.CloudAsset, forget bool) error {
-	return m.cleanupWith(ctx, change, a, forget, func() error { return deleteRecorded(ctx, p, a) })
+	return m.cleanupWith(ctx, change, a, forget, func() error {
+		if err := m.heldAfterRestore(ctx, *a); err != nil {
+			return err
+		}
+		return deleteRecorded(ctx, p, a)
+	})
+}
+
+// heldAfterRestore refuses a delete at a provider while a restored control
+// plane is held: the plane it was restored from may still be making it. Every
+// delete at DigitalOcean or Vultr passes here, a resumed change's too
+// (ADR 0146).
+func (m *Manager) heldAfterRestore(ctx context.Context, a store.CloudAsset) error {
+	var held bool
+	if err := m.DB.View(ctx, func(tx *store.Tx) (err error) {
+		held, err = tx.DNSWorkHeld(ctx)
+		return err
+	}); err != nil {
+		return err
+	}
+	if !held {
+		return nil
+	}
+	return fmt.Errorf("deleting %s at %s is paused after the restore, so it may still be billed. Stop the previous control plane, then resume DNS work in Integrations: %w",
+		a.Name, Title(providerOf(a)), revision.ErrCloudCleanup)
 }
 
 // deleteRecorded deletes the server whose ID the create's answer gave, after
@@ -679,6 +703,13 @@ func (m *Manager) planResolveSteps(ctx context.Context, provider string, edit re
 				return nil, fault.New(revision.ErrStale, "%s server %s no longer carries %s's tag. Review a new plan", at, deleteID, a.Name)
 			}
 		}
+		// Every server that carries the marker now must be one the plan showed,
+		// however old the create: one more is one nobody reviewed.
+		for i := range found {
+			if !slices.Contains(edit.Resolve.Shown, found[i].ID) {
+				return nil, fault.New(revision.ErrStale, "%s server %s turned up with %s's tag since review. Review a new plan", at, found[i].ID, a.Name)
+			}
+		}
 	}
 	to := "Close the create and keep the servers with its tag at " + at
 	if len(edit.Resolve.Delete) > 0 {
@@ -778,6 +809,9 @@ func (m *Manager) applyResolve(ctx context.Context, p Servers, change store.Chan
 // failed, and the error says the fact, what it costs and what to do.
 func (m *Manager) deletePending(ctx context.Context, p Servers, a store.CloudAsset) error {
 	at := Title(providerOf(a))
+	if err := m.heldAfterRestore(ctx, a); err != nil {
+		return err
+	}
 	left := ids(a.PendingDelete)
 	var failure error
 	for _, deleteID := range ids(a.PendingDelete) {
@@ -896,6 +930,20 @@ func (m *Manager) reconcile(ctx context.Context, now time.Time) {
 					next.Version++
 					a = next
 				}
+			}
+			// A server the create's own answer named, whose run ended without
+			// joining or cleaning up, past its ticket and cleanup's time: left
+			// behind, for review, never silent (ADR 0146).
+			if a.State == stateCreating && a.ProviderKey != "" && !a.ExpiresAt.IsZero() && now.Sub(a.ExpiresAt) > operationTimeout {
+				next := a
+				next.State = stateCleanup
+				if next.FailedAt.IsZero() {
+					next.FailedAt = now.UTC().Truncate(time.Millisecond)
+				}
+				if m.putIf(ctx, next) {
+					m.log().WarnContext(ctx, "a cloud server's run ended without joining or cleanup; it's left for review", slog.String("server", a.Name))
+				}
+				continue
 			}
 			switch {
 			case a.State == stateDeleting:

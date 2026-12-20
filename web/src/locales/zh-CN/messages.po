@@ -2990,6 +2990,12 @@ msgstr "恢复 {name} 的 GitLab Webhook"
 msgid "Resume {name}"
 msgstr "恢复 {name}"
 
+msgid "Retire what Dockwell can't check at DigitalOcean"
+msgstr "停用 Dockwell 无法在 DigitalOcean 检查的内容"
+
+msgid "Retire what Dockwell can't check at Vultr"
+msgstr "停用 Dockwell 无法在 Vultr 检查的内容"
+
 msgid "Retry the GitLab webhook for {name}"
 msgstr "重试 {name} 的 GitLab Webhook"
 
@@ -30577,6 +30583,9 @@ msgstr "正在 {title} 删除 {list}。"
 msgid "ID {id}"
 msgstr "ID {id}"
 
+msgid "It may still exist at {title} and be billed. Delete it there if you don't want it."
+msgstr "它可能仍存在于 {title} 并持续计费。如不需要，请在那里删除。"
+
 msgid "Kept outside the fleet"
 msgstr "保留在机群之外"
 
@@ -30609,6 +30618,9 @@ msgstr "{name} 保留在 {title}"
 
 msgid "{name} is still at {title}"
 msgstr "{name} 仍在 {title}"
+
+msgid "{name} was retired at {title}"
+msgstr "{name} 已在 {title} 停用"
 
 msgid "{title} didn't say whether it created {name}"
 msgstr "{title} 未告知是否创建了 {name}"
@@ -32776,9 +32788,6 @@ msgstr "编辑 {name} 的标签"
 
 msgid "Firewall"
 msgstr "防火墙"
-
-msgid "Hetzner Cloud"
-msgstr "Hetzner Cloud"
 
 msgid "No server with this ID"
 msgstr "没有这个 ID 的服务器"
@@ -36060,6 +36069,12 @@ msgstr "此 GitLab Webhook 已暂停。请先恢复，再发送测试。"
 msgid "Updating the secret in GitLab"
 msgstr "正在更新 GitLab 中的密钥"
 
+msgid "Retire what Dockwell can't check"
+msgstr "停用 Dockwell 无法检查的内容"
+
+msgid "Servers may still exist and be billed at {title}"
+msgstr "服务器可能仍存在于 {title} 并持续计费"
+
 msgid "Ask for a passkey"
 msgstr "验证通行密钥"
 
@@ -36284,8 +36299,14 @@ msgstr "API 访问控制"
 msgid "Allow only these addresses"
 msgstr "只允许这些地址"
 
+msgid "Create servers"
+msgstr "创建服务器"
+
 msgid "Create servers at Vultr"
 msgstr "在 Vultr 创建服务器"
+
+msgid "Delete servers"
+msgstr "删除服务器"
 
 msgid "Make a key"
 msgstr "创建密钥"
@@ -36293,11 +36314,17 @@ msgstr "创建密钥"
 msgid "Replace key"
 msgstr "更换密钥"
 
+msgid "Tag servers"
+msgstr "为服务器加标签"
+
 msgid "The control server's addresses aren't known yet."
 msgstr "尚不知道控制服务器的地址。"
 
 msgid "This key reaches the whole Vultr account. Use a user with a policy for compute instances, and allow only these addresses."
 msgstr "此密钥可访问整个 Vultr 账户。请使用只有计算实例策略的用户，并只允许这些地址。"
+
+msgid "What the key may do"
+msgstr "此密钥可执行的操作"
 
 msgid "A passkey may have been copied"
 msgstr "某个通行密钥可能已被复制"

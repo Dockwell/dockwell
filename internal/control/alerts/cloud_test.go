@@ -4,6 +4,7 @@ package alerts
 
 import (
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,6 +31,8 @@ func TestACloudServerNeedingReviewHoldsFromTheStoresTime(t *testing.T) {
 			for _, a := range []store.CloudAsset{
 				{ResourceID: "csv_lost", ChangeID: "chg_1", Marker: "dw-1", Kind: "cloud.server", Name: "web-4", Location: "fra1", Provider: "digitalocean", AttemptedAt: attempted, State: "unsure"},
 				{ResourceID: "csv_left", ChangeID: "chg_2", Marker: "dw-2", Kind: "cloud.server", Name: "web-5", Location: "fra1", Provider: "digitalocean", ProviderKey: "502", ProviderClaim: "502", ExpiresAt: expired, FailedAt: failed, State: "cleanup"},
+				{ResourceID: "csv_retired", ChangeID: "chg_5", Marker: "dw-5", Kind: "cloud.server", Name: "web-8", Location: "fra", Provider: "vultr", ExpiresAt: time.Now().Add(-time.Hour).UTC().Truncate(time.Millisecond), State: "retired"},
+				{ResourceID: "csv_old_retired", ChangeID: "chg_6", Marker: "dw-6", Kind: "cloud.server", Name: "web-9", Location: "fra", Provider: "vultr", ExpiresAt: time.Now().Add(-8 * 24 * time.Hour), State: "retired"},
 				{ResourceID: "csv_deleting", ChangeID: "chg_4", Marker: "dw-4", Kind: "cloud.server", Name: "web-7", Location: "fra1", Provider: "digitalocean", AttemptedAt: attempted, PendingDelete: "504", FailedAt: failed, State: "deleting"},
 				{ResourceID: "csv_ok", ChangeID: "chg_3", Marker: "dw-3", Kind: "cloud.server", Name: "web-6", Location: "fra1", Provider: "digitalocean", ProviderKey: "503", ProviderClaim: "503", State: "ready"},
 			} {
@@ -43,7 +46,7 @@ func TestACloudServerNeedingReviewHoldsFromTheStoresTime(t *testing.T) {
 		}
 		for restart := range 2 {
 			got, err := (&signals{e: &Evaluator{DB: db}}).cloudNeedsReview(ctx)
-			if err != nil || len(got) != 3 {
+			if err != nil || len(got) != 4 {
 				t.Fatalf("findings after %d restarts: %+v, %v", restart, got, err)
 			}
 			byThing := map[string]finding{}
@@ -55,6 +58,9 @@ func TestACloudServerNeedingReviewHoldsFromTheStoresTime(t *testing.T) {
 			}
 			if f := byThing["cloud:csv_left"]; f.verdict != holds || !f.since.Equal(failed) || f.title != "web-5 is still at DigitalOcean" {
 				t.Errorf("the server left behind: %+v", f)
+			}
+			if f := byThing["cloud:csv_retired"]; f.verdict != holds || f.title != "web-8 was retired at Vultr" || !strings.Contains(f.detail, "may still exist there and be billed") {
+				t.Errorf("a retired receipt: %+v", f)
 			}
 			if f := byThing["cloud:csv_deleting"]; f.verdict != holds || !f.since.Equal(failed) || f.title != "DigitalOcean didn't confirm deleting web-7's servers" {
 				t.Errorf("an unconfirmed deletion: %+v", f)

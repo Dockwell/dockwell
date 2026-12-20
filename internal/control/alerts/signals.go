@@ -1353,6 +1353,18 @@ func (s *signals) cloudNeedsReview(ctx context.Context) ([]finding, error) {
 				detail:    "Review its deletion on the Servers page. It's billed until it's deleted.",
 				subjectID: a.ResourceID, subjectName: a.Name, path: "/servers",
 			})
+		case "retired":
+			// Retired by an admin's plan, which said what may still be billed:
+			// a week's word of it, from when it was retired (ADR 0146).
+			if a.ExpiresAt.IsZero() || time.Since(a.ExpiresAt) > 7*24*time.Hour {
+				continue
+			}
+			out = append(out, finding{
+				thing: "cloud:" + a.ResourceID, verdict: holds, since: a.ExpiresAt,
+				title:     a.Name + " was retired at " + at,
+				detail:    "It may still exist there and be billed. Delete it at " + at + " if you don't want it.",
+				subjectID: a.ResourceID, subjectName: a.Name, path: "/servers",
+			})
 		case "deleting":
 			// Held from when a delete failed; until one does, the resolution is
 			// still running.

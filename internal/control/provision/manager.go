@@ -514,7 +514,11 @@ func (m *Manager) order(c *Catalog) {
 	byCost(c.Types, region)
 	byCost(c.Balancers, region)
 	slices.SortStableFunc(c.Images, func(a, b Choice) int {
-		first := func(c Choice) bool { return c.Name == "ubuntu-24.04" || c.Name == "ubuntu-24-04-x64" }
+		// By name where it's the image's ID, as at Hetzner and DigitalOcean, and by
+		// its label where the ID is a number, as Vultr's OS IDs are.
+		first := func(c Choice) bool {
+			return c.Name == "ubuntu-24.04" || c.Name == "ubuntu-24-04-x64" || strings.HasPrefix(c.Label, "Ubuntu 24.04")
+		}
 		switch {
 		case first(a) && !first(b):
 			return -1

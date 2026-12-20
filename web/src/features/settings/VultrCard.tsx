@@ -9,6 +9,7 @@ import { type ComponentType, type ReactNode, useState } from "react";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useCloudAccounts } from "../servers/ProvisionServer";
+import { RetireChoice } from "./RetireChoice";
 import "./DigitalOceanCard.css";
 
 const NEW_KEY = "https://my.vultr.com/settings/#settingsapi";
@@ -28,16 +29,19 @@ export function VultrCard({
   const sheet = useChangeSheet();
   const [editing, setEditing] = useState(false);
   const [key, setKey] = useState("");
+  const [retire, setRetire] = useState(false);
   const close = () => {
     setKey("");
+    setRetire(false);
     setEditing(false);
   };
   const plan = (disconnect: boolean) => {
     const apiToken = disconnect ? "" : key.trim();
+    const retireOpen = !disconnect && retire;
     close();
     sheet.open({
       kind: "plan",
-      make: () => client.planCloudProject({ provider: "vultr", apiToken, disconnect }),
+      make: () => client.planCloudProject({ provider: "vultr", apiToken, disconnect, retireOpen }),
       onClose: () => void accounts.refetch(),
     });
   };
@@ -69,7 +73,7 @@ export function VultrCard({
           onClose={close}
           className="app-sheet"
           footer={
-            <Button variant="primary" onClick={() => plan(false)} disabled={!key.trim()}>
+            <Button variant="primary" onClick={() => plan(false)} disabled={!key.trim() && !(retire && connected)}>
               <Trans>Review connection</Trans>
             </Button>
           }
@@ -110,6 +114,21 @@ export function VultrCard({
                 <p className="dw-text-caption">{t`The control server's addresses aren't known yet.`}</p>
               )}
             </div>
+            <div className="do-scopes">
+              <span className="dw-field-label" id="vultr-checks-label">
+                <Trans>What the key may do</Trans>
+              </span>
+              {/* Vultr's keys have no scopes to read, and writes can't be proven without one (ADR 0146). */}
+              <ul className="do-scope-list" aria-labelledby="vultr-checks-label">
+                {[t`Create servers`, t`Delete servers`, t`Tag servers`].map((what) => (
+                  <li key={what}>
+                    <span>{what}</span>
+                    <span className="settings-meta">{t`Not checked`}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            {(summary?.needsReview ?? 0) > 0 && <RetireChoice provider="vultr" checked={retire} onChange={setRetire} />}
             <TextField
               label={t`API key`}
               hint={t`A Vultr user's, kept to these addresses`}
