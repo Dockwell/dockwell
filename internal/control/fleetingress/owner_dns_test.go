@@ -4,6 +4,7 @@ package fleetingress
 
 import (
 	"context"
+	"log/slog"
 	"net/netip"
 	"slices"
 	"sync"
@@ -12,8 +13,10 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
+	"github.com/dockwell/dockwell/internal/control/fleet"
 	"github.com/dockwell/dockwell/internal/resource/certificate"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
@@ -392,6 +395,63 @@ func TestOwnerDNSDepartureWithMissingMetadata(t *testing.T) {
 		srv.Connection = v1.Connection_CONNECTION_CONNECTED
 		read(time.Time{}, v6)
 		read(now.Add(time.Minute), v4, v6)
+	})
+}
+
+func TestOwnerDNSUnpublishedIPv4OnlyDeparture(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		ctx := t.Context()
+		db, _ := storetest.Open(t, b)
+		now := time.Unix(1800000000, 0)
+		srv := store.Server{ID: "web", Name: "web", CreatedAt: now, CertSerial: "web", CertNotAfter: now}
+		if err := db.Update(ctx, func(tx *store.Tx) error { return tx.CreateServer(ctx, srv) }); err != nil {
+			t.Fatal(err)
+		}
+		hub, err := fleet.New(ctx, db, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ip := netip.MustParseAddr("203.0.113.12")
+		inventory := &v1.ServerInventory{Addresses: []string{ip.String()}}
+		attach := func() func() {
+			t.Helper()
+			detach, err := hub.Attach(ctx, srv, inventory, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return detach
+		}
+		detach := attach()
+		defer detach()
+		o := &OwnerDNS{
+			Records: &Records{DB: db, Now: func() time.Time { return now }, Addresses: func() map[string][]netip.Addr {
+				return map[string][]netip.Addr{srv.ID: {ip}}
+			}},
+			Servers:          hub.List,
+			HasNetworkReport: hub.HasNetworkReport,
+			Read:             func(context.Context, string) (map[string]uint32, bool) { return nil, true },
+			KeysConfirmed:    func(context.Context, *store.Tx) (map[string]map[string]bool, error) { return nil, nil },
+		}
+		check := func(domain string, want time.Time) {
+			t.Helper()
+			r := &OwnerRoute{Domain: domain, Servers: []string{srv.ID}, Leaving: map[string]bool{srv.ID: true}}
+			p, _, _, err := o.Check(ctx, r, Scheduled)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if end := p.GetServers()[0].GetStopsAt(); (end == nil) != want.IsZero() || end != nil && !end.AsTime().Equal(want) {
+				t.Errorf("%s: stop at %v, want %v", domain, end, want)
+			}
+		}
+		check("missing.example.com", time.Time{})
+		hub.RecordNetwork(srv.ID, &agentv1.Network{})
+		check("reported.example.com", now)
+		hub.Hold(srv.ID, time.Hour)
+		detach()
+		check("held.example.com", time.Time{})
+		detachAgain := attach()
+		defer detachAgain()
+		check("reconnected.example.com", time.Time{})
 	})
 }
 

@@ -271,6 +271,7 @@ func (f *fleetIngress) ownerDNS(cfg *Config) {
 	f.view.Reading = reading
 	o := &fleetingress.OwnerDNS{
 		KeysConfirmed: revision.KeysConfirmed, Records: f.records, Servers: f.view.Servers,
+		HasNetworkReport: cfg.Fleet.HasNetworkReport,
 		Observe: func(ctx context.Context, domain string, fresh bool) (fleetingress.Reading, bool) {
 			r, outcome := reading.Scheduled(ctx, domain, fresh)
 			return r, outcome == fleetingress.Got
