@@ -2565,6 +2565,9 @@ msgstr "Connect DigitalOcean"
 msgid "Connect Hetzner Cloud"
 msgstr "Connect Hetzner Cloud"
 
+msgid "Connect Vultr"
+msgstr "Connect Vultr"
+
 msgid "Connect {app} to {database}, as {user} on {db}"
 msgstr "Connect {app} to {database}, as {user} on {db}"
 
@@ -2591,6 +2594,9 @@ msgstr "Create the project {name}"
 
 msgid "Create {name} on DigitalOcean"
 msgstr "Create {name} on DigitalOcean"
+
+msgid "Create {name} on Vultr"
+msgstr "Create {name} on Vultr"
 
 msgctxt "a kind of resource, in a change's title"
 msgid "DNS provider"
@@ -2635,6 +2641,9 @@ msgstr "Delete {name}"
 msgid "Delete {name} at DigitalOcean"
 msgstr "Delete {name} at DigitalOcean"
 
+msgid "Delete {name} at Vultr"
+msgstr "Delete {name} at Vultr"
+
 msgid "Deny addresses on {serverName}"
 msgstr "Deny addresses on {serverName}"
 
@@ -2661,6 +2670,9 @@ msgstr "Disconnect DigitalOcean"
 
 msgid "Disconnect Hetzner Cloud"
 msgstr "Disconnect Hetzner Cloud"
+
+msgid "Disconnect Vultr"
+msgstr "Disconnect Vultr"
 
 msgid "Disconnect {app} from {connection}, keeping its values"
 msgstr "Disconnect {app} from {connection}, keeping its values"
@@ -2938,8 +2950,14 @@ msgstr "Replace lost replicas for {name} after {after}"
 msgid "Replace the DigitalOcean token"
 msgstr "Replace the DigitalOcean token"
 
+msgid "Replace the Vultr API key"
+msgstr "Replace the Vultr API key"
+
 msgid "Resolve {name}'s create at DigitalOcean"
 msgstr "Resolve {name}'s create at DigitalOcean"
+
+msgid "Resolve {name}'s create at Vultr"
+msgstr "Resolve {name}'s create at Vultr"
 
 msgid "Restart stack {stack}"
 msgstr "Restart stack {stack}"
@@ -16314,6 +16332,9 @@ msgstr "At Hetzner"
 msgid "At Hetzner DNS"
 msgstr "At Hetzner DNS"
 
+msgid "At Vultr"
+msgstr "At Vultr"
+
 msgid "Cloudflare"
 msgstr "Cloudflare"
 
@@ -16472,6 +16493,9 @@ msgstr "Turn off DNSSEC for {target} at {providerName}"
 
 msgid "Turned off DNSSEC for {target} at {providerName}"
 msgstr "Turned off DNSSEC for {target} at {providerName}"
+
+msgid "Vultr"
+msgstr "Vultr"
 
 msgid "Wait for {name} to join Dockwell"
 msgstr "Wait for {name} to join Dockwell"
@@ -32495,6 +32519,9 @@ msgstr "Delete at DigitalOcean too"
 msgid "Delete at Hetzner too"
 msgstr "Delete at Hetzner too"
 
+msgid "Delete at Vultr too"
+msgstr "Delete at Vultr too"
+
 msgid "It may be compromised"
 msgstr "It may be compromised"
 
@@ -33153,6 +33180,9 @@ msgstr "Close {0}"
 
 msgid "Create on DigitalOcean"
 msgstr "Create on DigitalOcean"
+
+msgid "Create on Vultr"
+msgstr "Create on Vultr"
 
 msgid "Every other server"
 msgstr "Every other server"
@@ -36249,6 +36279,30 @@ msgstr "{0, plural, one {# acts for you} other {# act for you}}"
 
 msgid "{soon, plural, one {# expires within two weeks} other {# expire within two weeks}}"
 msgstr "{soon, plural, one {# expires within two weeks} other {# expire within two weeks}}"
+
+msgid "A Vultr user's, kept to these addresses"
+msgstr "A Vultr user's, kept to these addresses"
+
+msgid "API access control"
+msgstr "API access control"
+
+msgid "Allow only these addresses"
+msgstr "Allow only these addresses"
+
+msgid "Create servers at Vultr"
+msgstr "Create servers at Vultr"
+
+msgid "Make a key"
+msgstr "Make a key"
+
+msgid "Replace key"
+msgstr "Replace key"
+
+msgid "The control server's addresses aren't known yet."
+msgstr "The control server's addresses aren't known yet."
+
+msgid "This key reaches the whole Vultr account. Use a user with a policy for compute instances, and allow only these addresses."
+msgstr "This key reaches the whole Vultr account. Use a user with a policy for compute instances, and allow only these addresses."
 
 msgid "A passkey may have been copied"
 msgstr "A passkey may have been copied"

@@ -56,6 +56,8 @@ type fakeDO struct {
 	// dearer size.
 	revoked string
 	bigSize bool
+	// ipRefused and ignoreTag are Vultr's hooks (serveVultr).
+	ipRefused, ignoreTag bool
 	// hold, when set, holds a create's answer until it's closed; searchHold
 	// holds a tag search's the same way.
 	hold, searchHold chan struct{}

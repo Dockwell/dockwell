@@ -69,8 +69,8 @@ func costLine(provider, name string, p Price) string {
 // planServerAt plans a server at a provider other than Hetzner (ADR 0146).
 func (m *Manager) planServerAt(ctx context.Context, req *api.PlanProvisionServerRequest, by revision.By) (*revision.Plan, error) {
 	provider := req.GetProvider()
-	if provider != DigitalOcean {
-		return nil, fault.New(revision.ErrInvalid, "choose Hetzner or DigitalOcean")
+	if provider != DigitalOcean && provider != Vultr {
+		return nil, fault.New(revision.ErrInvalid, "choose Hetzner, DigitalOcean or Vultr")
 	}
 	title := Title(provider)
 	name := strings.TrimSpace(req.GetName())
@@ -150,7 +150,7 @@ func (m *Manager) planServerAt(ctx context.Context, req *api.PlanProvisionServer
 	} else if req.GetSshKey() != "" {
 		sshNote = title + " installs the SSH key " + choose(c.Keys, req.GetSshKey()).Label + "."
 	}
-	return m.propose(ctx, by, "Create "+name+" on DigitalOcean",
+	return m.propose(ctx, by, createSummary(provider, name),
 		revision.Edit{Ref: ref, MustCreate: true, Spec: &spec.CloudServerSpec{
 			Provider: provider,
 			Location: location, ServerType: t.Name, Image: image, SshKey: req.GetSshKey(), SshPublicKey: publicKey, Labels: assignment,
@@ -507,7 +507,7 @@ func (m *Manager) planDeleteAt(ctx context.Context, row store.Resource, a store.
 		return nil, err
 	}
 	return m.Engine.Propose(ctx, revision.Proposal{
-		Summary: "Delete " + a.Name + " at DigitalOcean", Actor: by.Actor, Via: by.Via, Edits: []revision.Edit{edit}, Notes: notes,
+		Summary: deleteSummary(providerOf(a), a.Name), Actor: by.Actor, Via: by.Via, Edits: []revision.Edit{edit}, Notes: notes,
 		IfNothing: fault.New(revision.ErrInvalid, "this change would leave %s as it is", a.Name),
 	})
 }
@@ -553,8 +553,8 @@ func (m *Manager) removalNotes(ctx context.Context, a store.CloudAsset, disk rev
 // reopens the review.
 func (m *Manager) PlanResolve(ctx context.Context, req *api.PlanResolveCloudCreateRequest, by revision.By) (*revision.Plan, error) {
 	provider := req.GetProvider()
-	if provider != DigitalOcean {
-		return nil, fault.New(revision.ErrInvalid, "only a create at DigitalOcean can be unresolved")
+	if provider != DigitalOcean && provider != Vultr {
+		return nil, fault.New(revision.ErrInvalid, "only a create at DigitalOcean or Vultr can be unresolved")
 	}
 	at := Title(provider)
 	var row store.Resource
@@ -611,7 +611,7 @@ func (m *Manager) PlanResolve(ctx context.Context, req *api.PlanResolveCloudCrea
 	}
 	notes = append(notes, revision.Note{Ref: ref, Message: fmt.Sprintf("Close %s's create and revoke its join ticket as the plan applies.", a.Name)})
 	return m.Engine.Propose(ctx, revision.Proposal{
-		Summary: "Resolve " + a.Name + "'s create at DigitalOcean", Actor: by.Actor, Via: by.Via,
+		Summary: resolveSummary(provider, a.Name), Actor: by.Actor, Via: by.Via,
 		Edits: []revision.Edit{{Ref: ref, Base: row.Revision}}, Notes: notes,
 		CloudResolve: &revision.CloudResolve{Receipt: a.ResourceID, Version: a.Version, Delete: deletes, Shown: seen},
 		IfNothing:    fault.New(revision.ErrInvalid, "this change would leave %s's create as it is", a.Name),
@@ -953,4 +953,27 @@ func (m *Manager) putIf(ctx context.Context, a store.CloudAsset) bool {
 		m.log().WarnContext(ctx, "couldn't record a cloud receipt", slog.String("server", a.Name), slog.Any("error", err))
 	}
 	return done && err == nil
+}
+
+// The change summaries of servers at a provider, each a literal the panel
+// words in the reader's language.
+func createSummary(provider, name string) string {
+	if provider == Vultr {
+		return "Create " + name + " on Vultr"
+	}
+	return "Create " + name + " on DigitalOcean"
+}
+
+func deleteSummary(provider, name string) string {
+	if provider == Vultr {
+		return "Delete " + name + " at Vultr"
+	}
+	return "Delete " + name + " at DigitalOcean"
+}
+
+func resolveSummary(provider, name string) string {
+	if provider == Vultr {
+		return "Resolve " + name + "'s create at Vultr"
+	}
+	return "Resolve " + name + "'s create at DigitalOcean"
 }

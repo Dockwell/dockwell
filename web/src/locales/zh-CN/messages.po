@@ -2560,6 +2560,9 @@ msgstr "连接 DigitalOcean"
 msgid "Connect Hetzner Cloud"
 msgstr "连接 Hetzner Cloud"
 
+msgid "Connect Vultr"
+msgstr "连接 Vultr"
+
 msgid "Connect {app} to {database}, as {user} on {db}"
 msgstr "将 {app} 连接到 {database}，以 {user} 身份使用 {db}"
 
@@ -2586,6 +2589,9 @@ msgstr "创建项目 {name}"
 
 msgid "Create {name} on DigitalOcean"
 msgstr "在 DigitalOcean 创建 {name}"
+
+msgid "Create {name} on Vultr"
+msgstr "在 Vultr 创建 {name}"
 
 msgctxt "a kind of resource, in a change's title"
 msgid "DNS provider"
@@ -2630,6 +2636,9 @@ msgstr "删除 {name}"
 msgid "Delete {name} at DigitalOcean"
 msgstr "在 DigitalOcean 删除 {name}"
 
+msgid "Delete {name} at Vultr"
+msgstr "在 Vultr 删除 {name}"
+
 msgid "Deny addresses on {serverName}"
 msgstr "在 {serverName} 上拒绝这些地址"
 
@@ -2656,6 +2665,9 @@ msgstr "断开 DigitalOcean"
 
 msgid "Disconnect Hetzner Cloud"
 msgstr "断开 Hetzner Cloud"
+
+msgid "Disconnect Vultr"
+msgstr "断开 Vultr"
 
 msgid "Disconnect {app} from {connection}, keeping its values"
 msgstr "断开 {app} 与 {connection} 的连接，保留其值"
@@ -2933,8 +2945,14 @@ msgstr "{name} 的副本丢失 {after}后进行替换"
 msgid "Replace the DigitalOcean token"
 msgstr "更换 DigitalOcean 令牌"
 
+msgid "Replace the Vultr API key"
+msgstr "更换 Vultr API 密钥"
+
 msgid "Resolve {name}'s create at DigitalOcean"
 msgstr "处理 {name} 在 DigitalOcean 的创建"
+
+msgid "Resolve {name}'s create at Vultr"
+msgstr "处理 {name} 在 Vultr 的创建"
 
 msgid "Restart stack {stack}"
 msgstr "重启栈 {stack}"
@@ -16309,6 +16327,9 @@ msgstr "在 Hetzner"
 msgid "At Hetzner DNS"
 msgstr "在 Hetzner DNS"
 
+msgid "At Vultr"
+msgstr "在 Vultr"
+
 msgid "Cloudflare"
 msgstr "Cloudflare"
 
@@ -16467,6 +16488,9 @@ msgstr "在 {providerName} 关闭 {target} 的 DNSSEC"
 
 msgid "Turned off DNSSEC for {target} at {providerName}"
 msgstr "已在 {providerName} 关闭 {target} 的 DNSSEC"
+
+msgid "Vultr"
+msgstr "Vultr"
 
 msgid "Wait for {name} to join Dockwell"
 msgstr "等待 {name} 加入 Dockwell"
@@ -32490,6 +32514,9 @@ msgstr "同时在 DigitalOcean 删除"
 msgid "Delete at Hetzner too"
 msgstr "同时在 Hetzner 删除"
 
+msgid "Delete at Vultr too"
+msgstr "同时在 Vultr 删除"
+
 msgid "It may be compromised"
 msgstr "它可能已被入侵"
 
@@ -33148,6 +33175,9 @@ msgstr "关闭 {0}"
 
 msgid "Create on DigitalOcean"
 msgstr "在 DigitalOcean 创建"
+
+msgid "Create on Vultr"
+msgstr "在 Vultr 创建"
 
 msgid "Every other server"
 msgstr "其他所有服务器"
@@ -36244,6 +36274,30 @@ msgstr "{0, plural, other {# 个令牌代表你行事}}"
 
 msgid "{soon, plural, one {# expires within two weeks} other {# expire within two weeks}}"
 msgstr "{soon, plural, other {# 个将在两周内过期}}"
+
+msgid "A Vultr user's, kept to these addresses"
+msgstr "Vultr 用户的密钥，限定这些地址"
+
+msgid "API access control"
+msgstr "API 访问控制"
+
+msgid "Allow only these addresses"
+msgstr "只允许这些地址"
+
+msgid "Create servers at Vultr"
+msgstr "在 Vultr 创建服务器"
+
+msgid "Make a key"
+msgstr "创建密钥"
+
+msgid "Replace key"
+msgstr "更换密钥"
+
+msgid "The control server's addresses aren't known yet."
+msgstr "尚不知道控制服务器的地址。"
+
+msgid "This key reaches the whole Vultr account. Use a user with a policy for compute instances, and allow only these addresses."
+msgstr "此密钥可访问整个 Vultr 账户。请使用只有计算实例策略的用户，并只允许这些地址。"
 
 msgid "A passkey may have been copied"
 msgstr "某个通行密钥可能已被复制"

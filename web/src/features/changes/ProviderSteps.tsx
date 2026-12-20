@@ -40,7 +40,14 @@ export function useProviderLine(): (p: ProviderStep, tense: ProviderTense, write
     const { name, target, to } = p;
     const done = tense === "done";
     const kind = providerKindOf(p);
-    const providerName = kind === "hetzner" ? t`Hetzner` : kind === "digitalocean" ? t`DigitalOcean` : t`Cloudflare`;
+    const providerName =
+      kind === "hetzner"
+        ? t`Hetzner`
+        : kind === "digitalocean"
+          ? t`DigitalOcean`
+          : kind === "vultr"
+            ? t`Vultr`
+            : t`Cloudflare`;
     // A step that writes nothing lets go of what's there, or hands it over, as it is
     // (the review's B-M3).
     if (!writes) {
@@ -234,17 +241,20 @@ export function CloudflareSteps({ plan }: { plan: Plan | undefined }) {
   const kinds = [...new Set(steps.map(({ step }) => providerKindOf(step)))];
   const allHetzner = kinds.length === 1 && kinds[0] === "hetzner";
   const allDigitalOcean = kinds.length === 1 && kinds[0] === "digitalocean";
+  const allVultr = kinds.length === 1 && kinds[0] === "vultr";
   const allCloud = steps.every(({ step }) => isCloudStep(step));
   const mixed = kinds.length > 1;
   const heading = mixed
     ? t`At DNS provider`
     : allDigitalOcean
       ? t`At DigitalOcean`
-      : allHetzner
-        ? allCloud
-          ? t`At Hetzner`
-          : t`At Hetzner DNS`
-        : t`At Cloudflare`;
+      : allVultr
+        ? t`At Vultr`
+        : allHetzner
+          ? allCloud
+            ? t`At Hetzner`
+            : t`At Hetzner DNS`
+          : t`At Cloudflare`;
   return (
     <section className="plan-section" aria-label={heading}>
       <h3 className="dw-text-label plan-heading">{heading}</h3>

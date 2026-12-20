@@ -131,6 +131,7 @@ export function ServersPage({
   const cloud = useHetznerOptions();
   const accounts = useCloudAccounts();
   const doConnected = !!accounts.data?.providers.find((p) => p.provider === "digitalocean")?.connected;
+  const vultrConnected = !!accounts.data?.providers.find((p) => p.provider === "vultr")?.connected;
   const changeSheet = useChangeSheet();
   const changes = createClient(ChangeService, useTransport());
   const [cloudChoice, setCloudChoice] = useState(false);
@@ -147,7 +148,7 @@ export function ServersPage({
   // Closing the sheet takes its word out of the address, so a reload doesn't open it again.
   const setAdding = (open: boolean) => {
     // The ticket starts in the click itself, so its passkey may be asked for there (#800).
-    if (open && (cloud.data?.connected || doConnected)) {
+    if (open && (cloud.data?.connected || doConnected || vultrConnected)) {
       setCloudChoice(true);
       return;
     }
@@ -372,7 +373,10 @@ export function ServersPage({
             </Callout>
           ))}
       {fleet.status === "live" && (
-        <CloudReviewRows provider="digitalocean" inFleet={(id) => fleetServers.some((server) => server.id === id)} />
+        <>
+          <CloudReviewRows provider="digitalocean" inFleet={(id) => fleetServers.some((server) => server.id === id)} />
+          <CloudReviewRows provider="vultr" inFleet={(id) => fleetServers.some((server) => server.id === id)} />
+        </>
       )}
       {cloudChoice && (
         <Sheet open title={t`Add server`} onClose={() => setCloudChoice(false)}>
@@ -397,6 +401,17 @@ export function ServersPage({
                 }}
               >
                 <Trans>Create on DigitalOcean</Trans>
+              </Button>
+            )}
+            {vultrConnected && (
+              <Button
+                variant={cloud.data?.connected || doConnected ? "secondary" : "primary"}
+                onClick={() => {
+                  setCloudChoice(false);
+                  setProvisioning("vultr");
+                }}
+              >
+                <Trans>Create on Vultr</Trans>
               </Button>
             )}
             <Button

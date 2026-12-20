@@ -1752,6 +1752,9 @@ message CloudProviderSummary {
   // Servers removed from the fleet but kept at the provider, which it bills
   // until someone deletes them there.
   int32 kept = 5;
+  // The control server's addresses, which a key's API access control must
+  // allow, as Vultr's does. An admin's alone (ADR 0146).
+  repeated string allow_from = 6;
 }
 
 // ListCloudCatalogRequest names the connected provider to read.

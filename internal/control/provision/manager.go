@@ -48,13 +48,14 @@ type Manager struct {
 	Factory  func(string) Provider
 	// Servers replaces the clients of providers other than Hetzner, for tests.
 	Servers func(provider, token string) Servers
-	// DigitalOceanBase replaces DigitalOcean's API address, for a stand-in.
-	DigitalOceanBase string
-	Fleet            func() []*api.Server
-	Joined           func(string) bool
-	Removed          func(string)
-	UpdateCloud      func(*api.CloudServer)
-	EntryRoutes      EntryRoutes
+	// DigitalOceanBase and VultrBase replace those providers' API addresses,
+	// for stand-ins.
+	DigitalOceanBase, VultrBase string
+	Fleet                       func() []*api.Server
+	Joined                      func(string) bool
+	Removed                     func(string)
+	UpdateCloud                 func(*api.CloudServer)
+	EntryRoutes                 EntryRoutes
 	// CheckDNS verifies that a replacement Hetzner Cloud project token can still
 	// reach and write the DNS zones of any Hetzner DNS provider reusing it (M3).
 	CheckDNS func(ctx context.Context, token string, zones []string) error
@@ -68,6 +69,7 @@ type Manager struct {
 	targetChecks    sync.Map
 	budget          requestBudget
 	doBudget        doBudget
+	vultrBudget     vultrBudget
 	entryDrain      time.Duration
 }
 

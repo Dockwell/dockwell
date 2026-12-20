@@ -51,7 +51,31 @@ func (m *Manager) serversFor(provider, token string) Servers {
 	if m.Servers != nil {
 		return m.Servers(provider, token)
 	}
+	if provider == Vultr {
+		return newVultr(token, m.VultrBase, &m.vultrBudget, m.WaysOut())
+	}
 	return newDigitalOcean(token, m.DigitalOceanBase, &m.doBudget)
+}
+
+// WaysOut are the addresses the control server reaches the internet from, as
+// ADR 0034 knows them, which a provider's API access control must allow, as
+// Vultr's does (ADR 0146).
+func (m *Manager) WaysOut() []string {
+	var out []string
+	if m.Fleet == nil {
+		return out
+	}
+	for _, s := range m.Fleet() {
+		if !s.GetControlServer() {
+			continue
+		}
+		for _, a := range []string{s.GetNetwork().GetIpv4().GetAddress(), s.GetNetwork().GetIpv6().GetAddress(), s.GetInventory().GetOutboundAddress()} {
+			if a != "" && !slices.Contains(out, a) {
+				out = append(out, a)
+			}
+		}
+	}
+	return out
 }
 
 // projectAt reads a provider's connection, and its token when withToken.
@@ -122,10 +146,11 @@ func (m *Manager) PlanCloudProject(ctx context.Context, req *api.PlanCloudProjec
 	switch req.GetProvider() {
 	case Hetzner:
 		return m.PlanProject(ctx, &api.PlanHetznerProjectRequest{ApiToken: req.GetApiToken(), Disconnect: req.GetDisconnect()}, by)
-	case DigitalOcean:
+	case DigitalOcean, Vultr:
 	default:
-		return nil, fault.New(revision.ErrInvalid, "choose Hetzner or DigitalOcean")
+		return nil, fault.New(revision.ErrInvalid, "choose Hetzner, DigitalOcean or Vultr")
 	}
+	words := connectWords[req.GetProvider()]
 	provider, title := req.GetProvider(), Title(req.GetProvider())
 	ref, err := m.ref(ctx, cloud.ProjectKind, provider)
 	if err != nil {
@@ -139,7 +164,7 @@ func (m *Manager) PlanCloudProject(ctx context.Context, req *api.PlanCloudProjec
 		return nil, err
 	}
 	// Each summary is a literal, so the panel words it in the reader's language.
-	summary := "Connect DigitalOcean"
+	summary := words.connect
 	if req.GetDisconnect() {
 		if req.GetApiToken() != "" {
 			return nil, fault.New(revision.ErrInvalid, "leave the token blank when disconnecting %s", title)
@@ -147,7 +172,7 @@ func (m *Manager) PlanCloudProject(ctx context.Context, req *api.PlanCloudProjec
 		if err := m.refuseWhileOpen(ctx, provider); err != nil {
 			return nil, err
 		}
-		summary = "Disconnect DigitalOcean"
+		summary = words.disconnect
 		notes = append(notes, revision.Note{Ref: ref, Message: "Dockwell stops using the token. Servers it made keep running at " + title + ", and keep billing. Connect the same account again to manage them."})
 	} else {
 		s := &spec.CloudProject{Provider: provider, ApiToken: strings.TrimSpace(req.GetApiToken())}
@@ -160,12 +185,17 @@ func (m *Manager) PlanCloudProject(ctx context.Context, req *api.PlanCloudProjec
 		}
 		s.AccountId = check.Account.Binding
 		if connected {
-			summary = "Replace the DigitalOcean token"
+			summary = words.replace
 		}
 		account := cmp.Or(check.Account.Name, check.Account.Binding)
 		notes = append(notes,
-			revision.Note{Ref: ref, Message: fmt.Sprintf("The token reaches the %s account %s. Dockwell checked it with reads alone and seals it on the control plane.", title, account)},
-			revision.Note{Ref: ref, Message: unprovenDelete(provider)})
+			revision.Note{Ref: ref, Message: fmt.Sprintf("The token reaches the %s account %s. Dockwell checked it with reads alone and seals it on the control plane.", title, account)})
+		if !m.bound(ctx, provider, check) {
+			// Nothing ties the account: the admin confirms it's the one meant.
+			notes = append(notes, revision.Note{Ref: ref, Message: fmt.Sprintf("%s gives no account ID, so Dockwell can't tell whether this is the account its servers will be in. Check it's %s, %s.",
+				title, cmp.Or(check.Account.Name, "the account"), cmp.Or(check.Account.Email, "with no email given"))})
+		}
+		notes = append(notes, revision.Note{Ref: ref, Message: unprovenDelete(provider)})
 		edit.Spec = s
 	}
 	return m.Engine.Propose(ctx, revision.Proposal{
@@ -205,6 +235,11 @@ func (m *Manager) checkAccount(ctx context.Context, provider, token string) (Che
 	if err != nil {
 		return Check{}, err
 	}
+	if check.Account.Binding == "" {
+		if err := unboundAccount(provider, assets); err != nil {
+			return Check{}, err
+		}
+	}
 	for i := range assets {
 		a := &assets[i]
 		if a.State == stateClosed {
@@ -215,7 +250,9 @@ func (m *Manager) checkAccount(ctx context.Context, provider, token string) (Che
 		}
 		// The account it was made in is proof enough: there, a server the new
 		// token can't find is one that's gone, which the next delete confirms.
-		if a.ProviderKey == "" || cmp.Or(a.Account, current.GetAccountId()) == check.Account.Binding {
+		// Where the provider gives no account ID, as Vultr doesn't, reading each
+		// recorded server is the only proof.
+		if bound := cmp.Or(a.Account, current.GetAccountId()); a.ProviderKey == "" || bound != "" && bound == check.Account.Binding {
 			continue
 		}
 		if _, err := p.Server(ctx, a.ProviderKey); errors.Is(err, ErrMissing) {
@@ -313,6 +350,9 @@ func (m *Manager) Accounts(ctx context.Context) (*api.ListCloudAccountsResponse,
 			return nil, err
 		}
 		summary := &api.CloudProviderSummary{Provider: provider, Connected: err == nil}
+		if provider == Vultr {
+			summary.AllowFrom = m.WaysOut()
+		}
 		for i := range all {
 			a := &all[i]
 			if providerOf(*a) != provider {
@@ -355,7 +395,7 @@ func keptAt(ctx context.Context, tx *store.Tx, a store.CloudAsset) (bool, error)
 // CatalogAt reads a connected provider's live catalog and its token's checks.
 func (m *Manager) CatalogAt(ctx context.Context, provider string) (*api.ListCloudCatalogResponse, error) {
 	if !known(provider) {
-		return nil, fault.New(revision.ErrInvalid, "choose Hetzner or DigitalOcean")
+		return nil, fault.New(revision.ErrInvalid, "choose Hetzner, DigitalOcean or Vultr")
 	}
 	_, p, err := m.connectedAt(ctx, provider)
 	if err != nil {
@@ -421,7 +461,7 @@ func costOf(cost string) (monthly, hourly string) {
 // its marker and those a resolution still deletes.
 func (m *Manager) Review(ctx context.Context, provider string) (*api.ListCloudReviewResponse, error) {
 	if !known(provider) {
-		return nil, fault.New(revision.ErrInvalid, "choose Hetzner or DigitalOcean")
+		return nil, fault.New(revision.ErrInvalid, "choose Hetzner, DigitalOcean or Vultr")
 	}
 	out := &api.ListCloudReviewResponse{}
 	row, project, err := m.projectAt(ctx, provider, true)
@@ -631,4 +671,35 @@ func (m *Manager) receiptOf(ctx context.Context, serverID string) (store.CloudAs
 		return err
 	})
 	return found, ok
+}
+
+// unboundAccount refuses a key while a create at a provider that gives no
+// account ID is unresolved and no server Dockwell recorded there binds the
+// account: nothing would tell which account the key reaches (ADR 0146).
+func unboundAccount(provider string, assets []store.CloudAsset) error {
+	if slices.ContainsFunc(assets, func(a store.CloudAsset) bool { return a.ProviderKey != "" && a.State != stateClosed }) {
+		return nil
+	}
+	if i := slices.IndexFunc(assets, open); i >= 0 {
+		return fault.New(revision.ErrInvalid, "%s's create at %s is unresolved, so Dockwell can't tell which account the new key reaches. Resolve it on the Servers page first",
+			assets[i].Name, Title(provider))
+	}
+	return nil
+}
+
+// bound reports whether a provider's account is bound, by an account ID or by
+// a server Dockwell recorded there.
+func (m *Manager) bound(ctx context.Context, provider string, check Check) bool {
+	if check.Account.Binding != "" {
+		return true
+	}
+	assets, err := m.assetsAt(ctx, provider)
+	return err == nil && slices.ContainsFunc(assets, func(a store.CloudAsset) bool { return a.ProviderKey != "" && a.State != stateClosed })
+}
+
+// connectWords are each provider's change summaries, as literals the panel
+// words in the reader's language.
+var connectWords = map[string]struct{ connect, disconnect, replace string }{
+	DigitalOcean: {"Connect DigitalOcean", "Disconnect DigitalOcean", "Replace the DigitalOcean token"},
+	Vultr:        {"Connect Vultr", "Disconnect Vultr", "Replace the Vultr API key"},
 }

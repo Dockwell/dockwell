@@ -1332,8 +1332,11 @@ func (s *signals) cloudNeedsReview(ctx context.Context) ([]finding, error) {
 	for i := range assets {
 		a := &assets[i]
 		at := "Hetzner"
-		if a.Provider == "digitalocean" {
+		switch a.Provider {
+		case "digitalocean":
 			at = "DigitalOcean"
+		case "vultr":
+			at = "Vultr"
 		}
 		switch a.State {
 		case "unsure":

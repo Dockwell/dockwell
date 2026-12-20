@@ -172,3 +172,31 @@ describe("DigitalOcean on Integrations (ADR 0146)", () => {
     expect(within(sheet).getByRole("button", { name: "Review connection" })).toBeEnabled();
   });
 });
+
+describe("Vultr on Integrations (ADR 0146)", () => {
+  it("lists the addresses its access control must allow, to copy, and says a personal key reaches the whole account", async () => {
+    const user = userEvent.setup();
+    renderAt("/settings/integrations", {
+      servers: {
+        listCloudAccounts: () => ({
+          providers: [{ provider: "vultr", connected: false, allowFrom: ["203.0.113.1", "2001:db8::1"] }],
+        }),
+      },
+    });
+    const card = await screen.findByRole("article", { name: "Vultr" });
+    await within(card).findByText("Not connected");
+    await user.click(within(card).getByRole("button", { name: "Connect" }));
+    const sheet = await screen.findByRole("dialog", { name: "Connect Vultr" });
+    expect(
+      within(sheet).getByText(
+        "This key reaches the whole Vultr account. Use a user with a policy for compute instances, and allow only these addresses.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(sheet).getByText("203.0.113.1")).toBeInTheDocument();
+    expect(within(sheet).getByText("2001:db8::1")).toBeInTheDocument();
+    expect(within(sheet).getByRole("button", { name: "Copy addresses" })).toBeInTheDocument();
+    expect(within(sheet).getByRole("button", { name: "Review connection" })).toBeDisabled();
+    await user.type(within(sheet).getByLabelText("API key"), "synthetic");
+    expect(within(sheet).getByRole("button", { name: "Review connection" })).toBeEnabled();
+  });
+});

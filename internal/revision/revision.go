@@ -9783,8 +9783,11 @@ func (e *Engine) holdsToo(ctx context.Context, tx *store.Tx, items []item, move 
 			}
 			if project.ID != "" {
 				name := "the Hetzner Cloud project"
-				if provider == "digitalocean" {
+				switch provider {
+				case "digitalocean":
 					name = "the DigitalOcean connection"
+				case "vultr":
+					name = "the Vultr connection"
 				}
 				held = append(held, item{id: project.ID, ref: resource.Ref{Kind: "cloud.project", Scope: it.ref.Scope, Name: name}})
 			}

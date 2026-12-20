@@ -198,7 +198,11 @@ export function routeWhereOf(planned: PlannedResource): string | undefined {
 }
 
 /** A cloud provider's connection by the name the product gives it, such as Hetzner Cloud (ADR 0125, ADR 0146). */
-const CLOUD_PROJECTS: Record<string, string> = { hetzner: "Hetzner Cloud", digitalocean: "DigitalOcean" };
+const CLOUD_PROJECTS: Record<string, string> = {
+  hetzner: "Hetzner Cloud",
+  digitalocean: "DigitalOcean",
+  vultr: "Vultr",
+};
 
 export function cloudProjectName(name: string): string {
   return CLOUD_PROJECTS[name] ?? name;

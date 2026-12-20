@@ -19,9 +19,10 @@ export function useHetznerOptions(catalog = false, enabled = true) {
 }
 
 /** Providers Dockwell creates servers at, other than Hetzner, by their API names (ADR 0146). */
-export type CloudProvider = "hetzner" | "digitalocean";
+export type CloudProvider = "hetzner" | "digitalocean" | "vultr";
 
-export const providerTitle = (provider: string) => (provider === "digitalocean" ? "DigitalOcean" : "Hetzner");
+export const providerTitle = (provider: string) =>
+  provider === "digitalocean" ? "DigitalOcean" : provider === "vultr" ? "Vultr" : "Hetzner";
 
 /** Each provider's summary: connected or not, and counts, which anyone who sees the fleet may read. */
 export function useCloudAccounts() {

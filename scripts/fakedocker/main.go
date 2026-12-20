@@ -656,6 +656,9 @@ func main() {
 	if addr := os.Getenv("FAKEDOCKER_DIGITALOCEAN"); addr != "" {
 		serveDigitalOcean(addr)
 	}
+	if addr := os.Getenv("FAKEDOCKER_VULTR"); addr != "" {
+		serveVultr(addr)
+	}
 	// Steerable public NS delegation and authoritative DNS stand-in
 	// (DOCKWELL_TEST_DELEGATION, ADR 0138).
 	if addr := os.Getenv("FAKEDOCKER_DELEGATION"); addr != "" {

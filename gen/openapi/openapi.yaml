@@ -20256,6 +20256,13 @@ components:
                         Servers removed from the fleet but kept at the provider, which it bills
                          until someone deletes them there.
                     format: int32
+                allowFrom:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        The control server's addresses, which a key's API access control must
+                         allow, as Vultr's does. An admin's alone (ADR 0146).
             description: |-
                 CloudProviderSummary is what anyone who sees the fleet may know of a
                  provider: whether it's connected and how many servers there are Dockwell's.

@@ -10,18 +10,23 @@ import (
 	"time"
 )
 
-// DigitalOcean is DigitalOcean's provider name in Dockwell's API (ADR 0146).
-const DigitalOcean = "digitalocean"
+// DigitalOcean and Vultr are their provider names in Dockwell's API (ADR 0146).
+const (
+	DigitalOcean = "digitalocean"
+	Vultr        = "vultr"
+)
 
 // Providers are the providers Dockwell creates servers at, in the order the
 // panel lists them.
-var Providers = []string{Hetzner, DigitalOcean}
+var Providers = []string{Hetzner, DigitalOcean, Vultr}
 
 // Title is how the product names a provider.
 func Title(provider string) string {
 	switch provider {
 	case DigitalOcean:
 		return "DigitalOcean"
+	case Vultr:
+		return "Vultr"
 	default:
 		return "Hetzner"
 	}
@@ -70,8 +75,9 @@ func ownerTag(owner string) string { return ownerLabel + ":" + owner }
 // Account is the account a token reaches.
 type Account struct {
 	// Name is the account's name as the provider gives it; Binding what a new
-	// token must reach too.
-	Name, Binding string
+	// token must reach too, empty where the provider gives no account ID, as
+	// Vultr doesn't; Email the account's, for an admin to confirm by.
+	Name, Binding, Email string
 }
 
 // ScopeState is how one scope the token needs stands.

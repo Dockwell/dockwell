@@ -136,7 +136,9 @@ type Config struct {
 	// DigitalOceanServers names a stand-in for DigitalOcean's API (ADR 0146).
 	CloudServers        func(provider, token string) provision.Servers
 	DigitalOceanServers string
-	provision           *provision.Manager
+	// VultrServers names a stand-in for Vultr's API.
+	VultrServers string
+	provision    *provision.Manager
 	// FleetProbeRoots are what a fleet domain's certificate is checked against as the
 	// record keeper looks at whether a server serves it, and FleetProbePort the port
 	// it asks on: the system's roots and 443 unless a test's (ADR 0120).
@@ -611,7 +613,7 @@ func New(cfg Config) (*Server, error) {
 			Fleet: cfg.Fleet.List, UpdateCloud: cfg.Fleet.SetCloud,
 			Joined:  func(server string) bool { _, ok := cfg.Agents.Session(server); return ok },
 			Removed: func(server string) { cfg.Fleet.Removed(server); cfg.Agents.Kick(server) },
-			Factory: cfg.HetznerAPI, Servers: cfg.CloudServers, DigitalOceanBase: cfg.DigitalOceanServers,
+			Factory: cfg.HetznerAPI, Servers: cfg.CloudServers, DigitalOceanBase: cfg.DigitalOceanServers, VultrBase: cfg.VultrServers,
 		}
 		if cfg.dns != nil {
 			dnsProvs := cfg.dns
