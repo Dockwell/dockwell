@@ -3,6 +3,7 @@
 package revision
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -552,7 +553,7 @@ func (e *Engine) changeRefusals(ctx context.Context, change func(map[string]Flee
 		if err != nil {
 			return err
 		}
-		if was, err := tx.GetSetting(ctx, fleetRefusalsSetting); err == nil && string(was) == string(b) || errors.Is(err, store.ErrNotFound) && len(m) == 0 {
+		if was, err := tx.GetSetting(ctx, fleetRefusalsSetting); err == nil && bytes.Equal(was, b) || errors.Is(err, store.ErrNotFound) && len(m) == 0 {
 			return nil
 		}
 		return tx.PutSetting(ctx, fleetRefusalsSetting, b)

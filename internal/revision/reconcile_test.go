@@ -117,9 +117,19 @@ func TestTheReconcilerConverges(t *testing.T) {
 	}
 }
 
+// lostStand is web, lost with srv_A, and the clock the loss worker reads.
+type lostStand struct {
+	e       *Engine
+	f       fleet
+	db      *store.DB
+	web     Edit
+	guard   *fleetRefuses
+	started time.Time
+}
+
 // lostWeb is web, asked for one replica in pool web of three servers, with a
 // loss policy, placed on srv_A, and the clock as the loss worker reads it.
-func lostWeb(t *testing.T, b store.Backend) (*Engine, fleet, *store.DB, Edit, *fleetRefuses, time.Time) {
+func lostWeb(t *testing.T, b store.Backend) lostStand {
 	t.Helper()
 	e, f, db := setupFleet(t, b, map[string]float64{"srv_A": 0.8, "srv_B": 0.5, "srv_C": 0.2})
 	ctx := t.Context()
@@ -140,7 +150,7 @@ func lostWeb(t *testing.T, b store.Backend) (*Engine, fleet, *store.DB, Edit, *f
 	f["srv_A"].online.Store(false)
 	now := time.Now()
 	useLossClock(e, f, map[string]time.Time{"srv_A": now.Add(-10 * time.Minute)}, now)
-	return e, f, db, web, guard, now.Add(-time.Hour)
+	return lostStand{e: e, f: f, db: db, web: web, guard: guard, started: now.Add(-time.Hour)}
 }
 
 // A recovery the guard keeps refusing adds its replacement once, proposes no
@@ -148,7 +158,8 @@ func lostWeb(t *testing.T, b store.Backend) (*Engine, fleet, *store.DB, Edit, *f
 // the copy go, it goes (the re-check's M7, by reconciliation).
 func TestARefusedRecoveryLeavesNothingBehind(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
-		e, _, db, web, guard, started := lostWeb(t, b)
+		l := lostWeb(t, b)
+		e, db, web, guard, started := l.e, l.db, l.web, l.guard, l.started
 		for range 4 {
 			tick(t, e, started)
 		}
@@ -174,7 +185,8 @@ func TestARefusedRecoveryLeavesNothingBehind(t *testing.T) {
 // have comes off as surplus (the re-check's H2).
 func TestALostServerThatReturnsLeavesOneCopy(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
-		e, f, db, web, guard, started := lostWeb(t, b)
+		l := lostWeb(t, b)
+		e, f, db, web, guard, started := l.e, l.f, l.db, l.web, l.guard, l.started
 		for range 2 {
 			tick(t, e, started)
 		}
@@ -310,8 +322,10 @@ func TestADrainOverlappingARecoveryLeavesOneCopy(t *testing.T) {
 	}
 	servers := append(slices.Clone(it.placed), other)
 	slices.Sort(servers)
-	stale, err := e.Propose(ctx, Proposal{Summary: "Add a replica of web beside its lost one", Actor: system.Actor, Via: system.Via, Reconciles: true,
-		Edits: []Edit{{Ref: web.Ref, Spec: it.current, Base: it.base, Servers: servers}}})
+	stale, err := e.Propose(ctx, Proposal{
+		Summary: "Add a replica of web beside its lost one", Actor: system.Actor, Via: system.Via, Reconciles: true,
+		Edits: []Edit{{Ref: web.Ref, Spec: it.current, Base: it.base, Servers: servers}},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -465,7 +479,16 @@ func TestUndoAfterADrainsSecondStep(t *testing.T) {
 // maintained is srv_A draining for a restart with web served by a fleet route,
 // the guard refusing to move it in one change: a reboot, or with upgrade an
 // upgrade of Docker whose starts are counted.
-func maintained(t *testing.T, upgrade bool) (*Engine, *store.DB, Edit, *fleetRefuses, *Plan, *atomic.Int32) {
+type maintenance struct {
+	e      *Engine
+	db     *store.DB
+	web    Edit
+	guard  *fleetRefuses
+	p      *Plan
+	starts *atomic.Int32
+}
+
+func maintained(t *testing.T, upgrade bool) maintenance {
 	t.Helper()
 	ctx := t.Context()
 	e, f, db := setupFleet(t, store.SQLite, map[string]float64{"srv_A": .9, "srv_B": .8, "srv_C": .7})
@@ -500,7 +523,7 @@ func maintained(t *testing.T, upgrade bool) (*Engine, *store.DB, Edit, *fleetRef
 		t.Fatalf("the restart didn't wait for web to come off srv_A: %v", err)
 	}
 	e.Wait()
-	return e, db, web, guard, p, &starts
+	return maintenance{e: e, db: db, web: web, guard: guard, p: p, starts: &starts}
 }
 
 // waitsFor says the change's step on srv_A waits at the serving-copy gate.
@@ -521,7 +544,8 @@ func waitsFor(t *testing.T, db *store.DB, change string) bool {
 func TestARestartWaitsAtEveryDispatch(t *testing.T) {
 	for _, upgrade := range []bool{false, true} {
 		t.Run(fmt.Sprint("upgrade=", upgrade), func(t *testing.T) {
-			e, db, web, _, p, starts := maintained(t, upgrade)
+			m := maintained(t, upgrade)
+			e, db, web, p, starts := m.e, m.db, m.web, m.p, m.starts
 			if !waitsFor(t, db, p.Change) {
 				t.Fatalf("the restart doesn't wait for web: %+v", stored(t, db, p.Change).Progress)
 			}
@@ -546,7 +570,8 @@ func TestARestartWaitsAtEveryDispatch(t *testing.T) {
 // fence reads placement at dispatch: web, already off srv_A, isn't fenced there
 // (the re-check's H6).
 func TestAnUpgradeFencesOnlyWhatsThere(t *testing.T) {
-	e, db, web, guard, p, starts := maintained(t, true)
+	m := maintained(t, true)
+	e, db, web, guard, p, starts := m.e, m.db, m.web, m.guard, m.p, m.starts
 	guard.refuse = false
 	tick(t, e, time.Now())
 	if got := placedOn(t, db, web.Ref); slices.Contains(got, "srv_A") {
@@ -574,7 +599,8 @@ func TestAnUpgradeFencesOnlyWhatsThere(t *testing.T) {
 func TestARestartsWaitStops(t *testing.T) {
 	for _, mode := range []string{"waiting", "failed"} {
 		t.Run(mode, func(t *testing.T) {
-			e, db, web, guard, p, _ := maintained(t, false)
+			m := maintained(t, false)
+			e, db, web, guard, p := m.e, m.db, m.web, m.guard, m.p
 			if mode == "failed" {
 				guard.refuse = false
 				e.SetReplicaDrain(func(_ context.Context, ref resource.Ref, s string, _, _ bool) (func(bool), error) {

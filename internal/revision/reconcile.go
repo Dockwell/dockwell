@@ -217,13 +217,18 @@ func cordonedBy(ctx context.Context, tx *store.Tx, host *store.Resource) (string
 		if err != nil {
 			return "", err
 		}
-		h := &resourcev1.ServerHost{}
-		if rev.Spec == nil || proto.Unmarshal(rev.Spec, h) != nil || !h.GetCordoned() {
+		if !cordonedIn(rev.Spec) {
 			break
 		}
 		change = rev.ChangeID
 	}
 	return change, nil
+}
+
+// cordonedIn says a host's stored spec cordons it.
+func cordonedIn(spec []byte) bool {
+	h := &resourcev1.ServerHost{}
+	return spec != nil && proto.Unmarshal(spec, h) == nil && h.GetCordoned()
 }
 
 // DrainingServers are the servers draining now, by server, the change that
@@ -458,16 +463,20 @@ func (e *Engine) takeStep(ctx context.Context, rs *reconcileStep) error {
 		return e.proposeGuarded(ctx, Proposal{
 			Summary: summary, Actor: system.Actor, Via: system.Via, Reconciles: true,
 			Edits: []Edit{{Ref: it.ref, Spec: it.current, Base: it.base, Servers: servers}},
-			Notes: []Note{{Reason: "replacement_first", Ref: it.ref, Names: append([]string{it.ref.Name}, targets...),
-				Message: fmt.Sprintf("%s starts on %s first; its leaving replica comes off once that one is shown serving its domains", it.ref.Name, human.List(targets))}},
+			Notes: []Note{{
+				Reason: "replacement_first", Ref: it.ref, Names: append([]string{it.ref.Name}, targets...),
+				Message: fmt.Sprintf("%s starts on %s first; its leaving replica comes off once that one is shown serving its domains", it.ref.Name, human.List(targets)),
+			}},
 		}, "change", nil)
 	case step.surplus:
 		servers := slices.DeleteFunc(slices.Clone(it.placed), func(s string) bool { return s == step.remove })
 		return e.proposeGuarded(ctx, Proposal{
 			Summary: "Take the extra replica of " + it.ref.Name + " off " + name(step.remove), Actor: system.Actor, Via: system.Via, Reconciles: true,
 			Edits: []Edit{{Ref: it.ref, Spec: it.current, Base: it.base, Servers: servers}},
-			Notes: []Note{{Reason: "replica_surplus", Ref: it.ref, Names: []string{it.ref.Name, name(step.remove)},
-				Message: fmt.Sprintf("%s runs on more servers than it asks for, so its replica on %s comes off", it.ref.Name, name(step.remove))}},
+			Notes: []Note{{
+				Reason: "replica_surplus", Ref: it.ref, Names: []string{it.ref.Name, name(step.remove)},
+				Message: fmt.Sprintf("%s runs on more servers than it asks for, so its replica on %s comes off", it.ref.Name, name(step.remove)),
+			}},
 		}, "surplus", []string{step.remove})
 	case rs.lost != nil:
 		m := rs.lost.move
@@ -484,8 +493,10 @@ func (e *Engine) takeStep(ctx context.Context, rs *reconcileStep) error {
 		return e.proposeGuarded(ctx, Proposal{
 			Summary: fmt.Sprintf("Finish draining %s: take %s off it", source, it.ref.Name), Actor: system.Actor, Via: system.Via, Reconciles: true,
 			Edits: []Edit{{Ref: it.ref, Spec: it.current, Base: it.base, Servers: servers}}, Drains: []string{step.remove},
-			Notes: []Note{{Reason: "drain_replaced", Ref: it.ref, Names: []string{it.ref.Name, source, human.List(namesOf(rs.names, servers))},
-				Message: fmt.Sprintf("%s's replica on %s comes off, as enough others are shown serving its domains", it.ref.Name, source)}},
+			Notes: []Note{{
+				Reason: "drain_replaced", Ref: it.ref, Names: []string{it.ref.Name, source, human.List(namesOf(rs.names, servers))},
+				Message: fmt.Sprintf("%s's replica on %s comes off, as enough others are shown serving its domains", it.ref.Name, source),
+			}},
 		}, "drain", []string{step.remove})
 	}
 }
@@ -706,8 +717,8 @@ func (e *Engine) resumeServing(ctx context.Context) error {
 			if err != nil {
 				continue
 			}
-			for _, s := range progress.Steps {
-				if s.State == StepWaiting && s.DockerUpgrade.GetPhase() == "gate" && s.DockerUpgrade.GetGate().GetReason() == servingCopyReason {
+			for i := range progress.Steps {
+				if s := &progress.Steps[i]; s.State == StepWaiting && s.DockerUpgrade.GetPhase() == "gate" && s.DockerUpgrade.GetGate().GetReason() == servingCopyReason {
 					ready = append(ready, waiting{id, s.Server})
 				}
 			}

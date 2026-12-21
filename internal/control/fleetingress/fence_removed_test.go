@@ -12,8 +12,10 @@ import (
 	"github.com/dockwell/dockwell/internal/resource"
 )
 
-type removedAgents struct{ *fakeAgents }
-type removedBalancer struct{ *fakeAgent }
+type (
+	removedAgents   struct{ *fakeAgents }
+	removedBalancer struct{ *fakeAgent }
+)
 
 func (a removedAgents) Balancer(s string) (Balancer, bool) {
 	b, ok := a.agents[s]
