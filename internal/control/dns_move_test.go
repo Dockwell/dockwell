@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 
 	"connectrpc.com/connect"
 

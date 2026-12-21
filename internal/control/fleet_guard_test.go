@@ -649,7 +649,7 @@ func TestARebootWaitsForItsReplacementThroughTheGuard(t *testing.T) {
 		t.Fatalf("move-2 restarts with web still on it: %v", got)
 	}
 	agent, _ := ms.f.fakes.Load(ms.second)
-	ms.boots.reboot(t, ms.f, agent.(*testServer), "boot-2")
+	ms.boots.reboot(t, ms.f, agent.(*testServer), "boot-after-drain")
 	if err := ms.f.engine.Resume(t.Context()); err != nil {
 		t.Fatal(err)
 	}

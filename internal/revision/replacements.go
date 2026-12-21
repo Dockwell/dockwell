@@ -388,7 +388,7 @@ func (e *Engine) replacementWaitIn(ctx context.Context, tx *store.Tx, change, se
 			return "", err
 		}
 		if slices.Contains(drains, server) {
-			return fmt.Sprintf("Waiting for its replicas to come off %s", name(server)), nil
+			return "Waiting for its replicas to come off " + name(server), nil
 		}
 	}
 	return "", nil
