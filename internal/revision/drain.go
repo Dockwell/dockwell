@@ -173,11 +173,39 @@ func (e *Engine) Drain(ctx context.Context, servers []string, summary string, by
 			}
 			names = append(names, s.Name)
 		}
-		edits, notes, err = e.DrainEdits(ctx, tx, servers, false)
+		edits, notes, _, err = e.drainEdits(ctx, tx, servers, false, false)
 		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	// Where the fleet guard would refuse to move a replica in one change, as
+	// nothing yet shows its new copy serving the fleet domains the drained one
+	// serves, the drain runs replacement first: this change only adds each
+	// replacement beside its source, and the source comes off in a change of its
+	// own once the guard's evidence shows the replacement serving (ADR 0147).
+	var replaces []Replacement
+	if outage, err := e.wouldRefuse(ctx, edits); err != nil {
+		return nil, err
+	} else if outage.Refused() {
+		var first []Edit
+		var firstNotes []Note
+		err := e.db.View(ctx, func(tx *store.Tx) (err error) {
+			first, firstNotes, replaces, err = e.drainEdits(ctx, tx, servers, false, true)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		if len(replaces) > 0 {
+			if again, err := e.wouldRefuse(ctx, first); err != nil {
+				return nil, err
+			} else if !again.Refused() {
+				edits, notes = first, firstNotes
+			} else {
+				replaces = nil
+			}
+		}
 	}
 	if len(edits) == 0 {
 		return nil, fault.New(ErrInvalid, "%s %s cordoned already and %s nothing that can move, so there's nothing to drain", human.List(names), isOrAre(len(names)), runOrRuns(len(names)))
@@ -187,7 +215,7 @@ func (e *Engine) Drain(ctx context.Context, servers []string, summary string, by
 	}
 	notes = append(notes, Note{Reason: "drain_cordoned", Names: names, Message: fmt.Sprintf("%s %s cordoned once drained. Uncordon takes it back", human.List(names), staysOrStay(len(names)))})
 	summary = cmpOr(strings.TrimSpace(summary), "Drain "+human.List(names))
-	return e.propose(ctx, Proposal{Summary: summary, Actor: by.Actor, Via: by.Via, Edits: edits, Notes: notes, Drains: slices.Clone(servers)}, "", false)
+	return e.propose(ctx, Proposal{Summary: summary, Actor: by.Actor, Via: by.Via, Edits: edits, Notes: notes, Drains: slices.Clone(servers), Replaces: replaces}, "", false)
 }
 
 // DrainEdits are what draining servers takes: with cordon, a cordon of each, and an
@@ -197,6 +225,15 @@ func (e *Engine) Drain(ctx context.Context, servers []string, summary string, by
 // reboot, and moves only services the scheduler places: a pinned one would be
 // pinned elsewhere for good by a reboot, so it stays, and says so (ADR 0118).
 func (e *Engine) DrainEdits(ctx context.Context, tx *store.Tx, servers []string, reboot bool) ([]Edit, []Note, error) {
+	edits, notes, _, err := e.drainEdits(ctx, tx, servers, reboot, false)
+	return edits, notes, err
+}
+
+// drainEdits are DrainEdits, and with first, replacement first: each service it
+// moves gets its replacements beside what it runs on the drained servers, which
+// stays placed, and the replacements say what each source waits for (ADR 0147).
+func (e *Engine) drainEdits(ctx context.Context, tx *store.Tx, servers []string, reboot, first bool) ([]Edit, []Note, []Replacement, error) {
+	var replaces []Replacement
 	var edits []Edit
 	var notes []Note
 	leaving := slices.Clone(servers)
@@ -207,7 +244,7 @@ func (e *Engine) DrainEdits(ctx context.Context, tx *store.Tx, servers []string,
 		}
 		ed, err := e.hostEdit(ctx, tx, id, true)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if ed != nil {
 			edits = append(edits, *ed)
@@ -215,14 +252,14 @@ func (e *Engine) DrainEdits(ctx context.Context, tx *store.Tx, servers []string,
 	}
 	fleet, err := e.fleetOf(ctx, tx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var stays, stuck, pinned []string
 	noPath, beside := false, false
 	for _, id := range servers {
 		placed, err := tx.ListPlaced(ctx, id)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		for i := range placed {
 			r := &placed[i]
@@ -234,7 +271,7 @@ func (e *Engine) DrainEdits(ctx context.Context, tx *store.Tx, servers []string,
 				seen[ref] = true
 				it, err := e.load(ctx, tx, ref)
 				if err != nil {
-					return nil, nil, err
+					return nil, nil, nil, err
 				}
 				rt, _ := it.current.(*resourcev1.Route)
 				if rt.GetFleet().GetOwnerDns() {
@@ -257,7 +294,7 @@ func (e *Engine) DrainEdits(ctx context.Context, tx *store.Tx, servers []string,
 						}
 					}
 					if len(on) == 0 {
-						return nil, nil, fault.New(ErrInvalid, "keep one server serving %s before draining its last ingress", rt.GetDomain())
+						return nil, nil, nil, fault.New(ErrInvalid, "keep one server serving %s before draining its last ingress", rt.GetDomain())
 					}
 					edits = append(edits, Edit{Ref: ref, Base: it.base, Servers: on, Spec: next})
 				}
@@ -273,7 +310,7 @@ func (e *Engine) DrainEdits(ctx context.Context, tx *store.Tx, servers []string,
 			seen[ref] = true
 			it, err := e.load(ctx, tx, ref)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			svc, _ := it.current.(*resourcev1.Service)
 			if svc == nil {
@@ -288,14 +325,32 @@ func (e *Engine) DrainEdits(ctx context.Context, tx *store.Tx, servers []string,
 				continue
 			}
 			it.spec = it.current
-			if _, err := e.placeAway(ctx, tx, it, leaving); err != nil {
+			result, err := e.placeAway(ctx, tx, it, leaving)
+			if err != nil {
 				var r *scheduler.Refusal
 				if !errors.As(err, &r) {
-					return nil, nil, err
+					return nil, nil, nil, err
 				}
 				stuck = append(stuck, fmt.Sprintf("%s, as no other server may take it: %s", ref.Name, r.Message))
 				noPath = noPath || r.NoPath
 				beside = beside || r.Beside
+				continue
+			}
+			if first && len(result.Add) > 0 {
+				sources := slices.DeleteFunc(slices.Clone(it.placed), func(s string) bool { return !slices.Contains(leaving, s) })
+				var targets []string
+				for _, a := range result.Add {
+					targets = append(targets, a.Server)
+				}
+				ed, reps := replacementEdit(&it, sources, targets, true)
+				edits, replaces = append(edits, ed), append(replaces, reps...)
+				for _, r := range reps {
+					source, target := serverNamesList(fleet, []string{r.Source}), serverNamesList(fleet, []string{r.Target})
+					notes = append(notes, Note{
+						Reason: "drain_replacing", Ref: ref, Names: []string{ref.Name, source, target},
+						Message: fmt.Sprintf("%s's replica on %s stays until the new one on %s is shown serving its domains, then comes off in a change of its own", ref.Name, source, target),
+					})
+				}
 				continue
 			}
 			edits = append(edits, Edit{Ref: ref, Spec: it.current, Base: it.base, Leaving: leaving})
@@ -324,7 +379,7 @@ func (e *Engine) DrainEdits(ctx context.Context, tx *store.Tx, servers []string,
 		}
 		notes = append(notes, Note{Reason: "drain_pinned", Names: pinned, Message: msg})
 	}
-	return edits, notes, nil
+	return edits, notes, replaces, nil
 }
 
 func cmpOr(a, b string) string {

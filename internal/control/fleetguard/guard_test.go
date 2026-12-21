@@ -397,11 +397,12 @@ func TestTheLiveReadAtCommitIsUnderTheLease(t *testing.T) {
 		if g := gapOf(got, 4); g == nil || g.Reason != "record_not_live" {
 			t.Fatalf("a receipt alone proved web-1: %+v", got)
 		}
-		// Its TTL changed at the provider: not the record the receipt is.
+		// Its TTL changed at the provider: still the record the receipt is, as a
+		// record's identity has no TTL in it.
 		s.dns.records = []LiveRecord{{ID: "cf-1", Type: "A", Content: "192.0.2.1", TTL: 300}, {ID: "cf-2", Type: "A", Content: "192.0.2.2", TTL: 60}}
 		got, _ = s.commit(t, s.takeOff(t, "srv_2"))
-		if gapOf(got, 4) == nil {
-			t.Fatal("a record whose TTL changed proved web-1")
+		if got.Refused() {
+			t.Fatalf("a record whose TTL changed no longer proved web-1: %+v", got.Gaps)
 		}
 		// A lease lost before the commit's transaction: the fence refuses.
 		s.dns.records = []LiveRecord{{ID: "cf-1", Type: "A", Content: "192.0.2.1", TTL: 60}, {ID: "cf-2", Type: "A", Content: "192.0.2.2", TTL: 60}}

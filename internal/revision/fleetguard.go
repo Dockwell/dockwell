@@ -257,7 +257,7 @@ func asksToRun(m proto.Message) bool {
 
 // fleetEdits are the edits of items the fleet guard reads: each route the change
 // changes; each service it takes off a server, deletes, or stops or pauses where
-// it ran; and each server host it cordons. A service's edit that keeps every
+// it ran; and each server host it cordons or labels anew. A service's edit that keeps every
 // server it's on running, as a deploy, can't shrink what serves a domain.
 func fleetEdits(items []item) []FleetEdit {
 	var out []FleetEdit
@@ -275,9 +275,11 @@ func fleetEdits(items []item) []FleetEdit {
 				continue
 			}
 		case hostKind:
+			// A cordon, or new labels, which decide whether a server may be a
+			// Hetzner entry's target.
 			before, _ := it.current.(*resourcev1.ServerHost)
 			after, _ := it.spec.(*resourcev1.ServerHost)
-			if before.GetCordoned() || !after.GetCordoned() {
+			if (before.GetCordoned() || !after.GetCordoned()) && maps.Equal(before.GetLabels(), after.GetLabels()) {
 				continue
 			}
 		default:
@@ -399,10 +401,11 @@ func (e *Engine) guardCommit(ctx context.Context, c store.Change, items []item, 
 	})
 	// What a refusal or a commit records is written once the commit's own
 	// transaction is over.
+	kind, servers := refusalKind(plan), departing(items, nil)
 	if refused != nil {
-		e.fleetRefused(ctx, c, refused, by)
+		e.fleetRefused(ctx, c, refused, by, kind, servers)
 	} else if err == nil {
-		e.fleetPassed(ctx, c, judged)
+		e.fleetPassed(ctx, judged, kind, servers)
 	}
 	return err
 }
@@ -433,9 +436,14 @@ var ErrFleetOutage = fmt.Errorf("%w: it would leave a fleet domain without a ser
 // for FleetRefusalAlertAfter, or a rollback that kept a domain's servers.
 type FleetRefusal struct {
 	Summary, Change, Domain string
-	Family                  int
-	Message                 string
-	Since, Last             time.Time
+	// Kind is what kind of change was refused: "loss" for lost-replica
+	// recovery, "drain" for a drain's, "rollback" for a rollback that kept a
+	// domain's servers, or "change". With the domain, the family and the servers
+	// it takes off, it's who the refusal is: the summary is only its words.
+	Kind        string `json:",omitempty"`
+	Family      int
+	Message     string
+	Since, Last time.Time
 	// Kept says a rollback left the domain's servers as the failed change had
 	// them, ServerIDs among them, as taking them off would leave the domain with
 	// no server shown to serve it. It holds at once, until a change for the
@@ -460,8 +468,21 @@ const fleetRefusalsSetting = "fleet.refusals"
 
 type fleetRefusals struct{ mu sync.Mutex }
 
-func refusalKey(summary, domain string, family int) string {
-	return fmt.Sprintf("%s\x00%s\x00%d", summary, strings.ToLower(domain), family)
+func refusalKey(kind, domain string, family int, servers []string) string {
+	return fmt.Sprintf("%s\x00%s\x00%d\x00%s", kind, strings.ToLower(domain), family, strings.Join(sortedCopy(servers), ","))
+}
+
+// refusalKind is the kind of change plan is, as a refusal is known by.
+func refusalKind(plan *Plan) string {
+	switch {
+	case plan == nil:
+		return "change"
+	case plan.LossMove != nil:
+		return "loss"
+	case len(plan.Drains) > 0:
+		return "drain"
+	}
+	return "change"
 }
 
 func readRefusals(ctx context.Context, tx *store.Tx) (map[string]FleetRefusal, error) {
@@ -494,6 +515,18 @@ func (e *Engine) changeRefusals(ctx context.Context, change func(map[string]Flee
 				delete(m, k)
 			}
 		}
+		// A refusal of a domain no route answers for any more is of nothing.
+		if len(m) > 0 {
+			served, err := e.routeDomains(ctx, tx)
+			if err != nil {
+				return err
+			}
+			for k := range m {
+				if !served[strings.ToLower(m[k].Domain)] {
+					delete(m, k)
+				}
+			}
+		}
 		if len(m) > fleetRefusalsMost {
 			keys := slices.Collect(maps.Keys(m))
 			slices.SortFunc(keys, func(a, b string) int { return m[b].Last.Compare(m[a].Last) })
@@ -509,20 +542,21 @@ func (e *Engine) changeRefusals(ctx context.Context, change func(map[string]Flee
 	})
 }
 
-// fleetRefused notes a refusal of a change Dockwell proposed on its own.
-func (e *Engine) fleetRefused(ctx context.Context, c store.Change, outage *FleetOutage, by By) {
+// fleetRefused notes a refusal of a change Dockwell proposed on its own: of
+// kind, taking servers off each domain it would leave unproven.
+func (e *Engine) fleetRefused(ctx context.Context, c store.Change, outage *FleetOutage, by By, kind string, servers []string) {
 	if cmpOr(by.Actor, c.Actor) != SystemActor || !outage.Refused() {
 		return
 	}
 	now := e.now()
 	err := e.changeRefusals(ctx, func(m map[string]FleetRefusal) {
 		for _, g := range outage.Gaps {
-			k := refusalKey(c.Summary, g.Domain, g.Family)
+			k := refusalKey(kind, g.Domain, g.Family, servers)
 			r, ok := m[k]
 			if !ok {
-				r = FleetRefusal{Summary: c.Summary, Domain: g.Domain, Family: g.Family, Since: now}
+				r = FleetRefusal{Kind: kind, Domain: g.Domain, Family: g.Family, Since: now, ServerIDs: sortedCopy(servers)}
 			}
-			r.Change, r.Message, r.Last = c.ID, g.Message, now
+			r.Summary, r.Change, r.Message, r.Last = c.Summary, c.ID, g.Message, now
 			m[k] = r
 		}
 	})
@@ -531,25 +565,29 @@ func (e *Engine) fleetRefused(ctx context.Context, c store.Change, outage *Fleet
 	}
 }
 
-// fleetPassed forgets, once a change commits, its own refusals and every kept
-// rollback's of the domains it touched.
-func (e *Engine) fleetPassed(ctx context.Context, c store.Change, outage *FleetOutage) {
+// fleetPassed forgets, once a change of kind commits, taking servers off the
+// domains it touched, the refusals it resolves: those of the same kind taking
+// the same servers off one of those domains, and every kept rollback's of them.
+// A refusal of another domain, or of another change, keeps its clock.
+func (e *Engine) fleetPassed(ctx context.Context, outage *FleetOutage, kind string, servers []string) {
+	if outage == nil || len(outage.Touched) == 0 {
+		return
+	}
+	servers = sortedCopy(servers)
 	err := e.changeRefusals(ctx, func(m map[string]FleetRefusal) {
 		for k := range m {
-			if r := m[k]; r.Summary == c.Summary || r.Kept && outage != nil && slices.ContainsFunc(outage.Touched, func(d string) bool { return strings.EqualFold(d, r.Domain) }) {
+			r := m[k]
+			if !slices.ContainsFunc(outage.Touched, func(d string) bool { return strings.EqualFold(d, r.Domain) }) {
+				continue
+			}
+			if r.Kept || r.Kind == kind && slices.Equal(r.ServerIDs, servers) {
 				delete(m, k)
 			}
 		}
 	})
 	if err != nil {
-		e.logger.WarnContext(ctx, "can't forget a fleet refusal", slog.String("change", c.ID), slog.String("error", err.Error()))
+		e.logger.WarnContext(ctx, "can't forget a fleet refusal", slog.String("error", err.Error()))
 	}
-}
-
-// NoteFleetRefusal notes that an automatic change was refused at plan, before
-// it was ever applied, as lost-replica recovery's is.
-func (e *Engine) NoteFleetRefusal(ctx context.Context, c store.Change, outage *FleetOutage) {
-	e.fleetRefused(ctx, c, outage, system)
 }
 
 // keptRefusals notes the domains a rollback left with their servers.
@@ -568,10 +606,9 @@ func (e *Engine) keptRefusals(ctx context.Context, failed store.Change, outage *
 				if !strings.EqualFold(g.Domain, domain) {
 					continue
 				}
-				summary := "Roll back " + failed.Summary
-				m[refusalKey(summary, g.Domain, g.Family)] = FleetRefusal{
-					Summary: summary, Change: failed.ID, Domain: g.Domain, Family: g.Family, Message: g.Message,
-					Since: now, Last: now, Kept: true, ServerIDs: slices.Clone(kept[i].ServerIDs),
+				m[refusalKey("rollback", g.Domain, g.Family, kept[i].ServerIDs)] = FleetRefusal{
+					Summary: "Roll back " + failed.Summary, Kind: "rollback", Change: failed.ID, Domain: g.Domain, Family: g.Family, Message: g.Message,
+					Since: now, Last: now, Kept: true, ServerIDs: sortedCopy(kept[i].ServerIDs),
 				}
 			}
 		}
@@ -635,6 +672,28 @@ func routeDomain(ed FleetEdit) string {
 	}
 	rt, _ := ed.Before.(*resourcev1.Route)
 	return rt.GetDomain()
+}
+
+// routeDomains are the domains routes answer for now, lowercased.
+func (e *Engine) routeDomains(ctx context.Context, tx *store.Tx) (map[string]bool, error) {
+	rows, err := tx.ListKind(ctx, string(routeKind))
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for i := range rows {
+		if rows[i].Spec == nil {
+			continue
+		}
+		it, err := e.load(ctx, tx, resource.Ref{Kind: routeKind, Scope: rows[i].Scope, Name: rows[i].Name})
+		if err != nil {
+			return nil, err
+		}
+		if rt, ok := it.current.(*resourcev1.Route); ok && rt.GetDomain() != "" {
+			out[strings.ToLower(rt.GetDomain())] = true
+		}
+	}
+	return out, nil
 }
 
 // keepGapped leaves out of a rollback the route edits of domains it would leave

@@ -5,10 +5,14 @@ package fleetguard
 import (
 	"cmp"
 	"fmt"
+	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
@@ -20,11 +24,29 @@ import (
 
 // The decision (ADR 0147). Everything here is pure: what a change would cost
 // each fleet domain it touches is a function of the store's snapshot, the
-// evidence and the time, and nothing else. Each requirement is an exact key;
-// whatever doesn't match one is unknown, and unknown refuses.
+// evidence and the time, and nothing else.
+//
+// Every requirement is a key, and each kind of key is built by one function from
+// the exact objects the change leaves serving, never from a list of fields picked
+// by hand: lookKeyOf from the domain's routes after the change, upstreamKeyOf
+// from a route as it serves after it, and recordKeysOf from where each route
+// publishes the domain after it. A key holds only on an exact match in the
+// evidence; whatever doesn't match one is unknown, and unknown refuses. So a
+// field the after-state carries can't be missed by the proof: if it differs from
+// what the evidence was of, nothing matches.
 
 // snapshot is what the store says of the fleet domains a change touches.
 type snapshot struct{ domains []*domain }
+
+// names are the snapshot's domains, sorted.
+func (s snapshot) names() []string {
+	out := make([]string, 0, len(s.domains))
+	for _, d := range s.domains {
+		out = append(out, d.name)
+	}
+	slices.Sort(out)
+	return out
+}
 
 // domain is one fleet domain a change touches.
 type domain struct {
@@ -39,10 +61,12 @@ type domain struct {
 	replicasBefore, replicasAfter map[string][]string
 	// publishers are the connections it's published through after the change.
 	publishers []string
-	// cordoned are the servers the change cordons, and byCordon says a cordon is
-	// all that touches the domain: it shrinks only what an entry sends to.
+	// cordoned are the servers the change cordons, and hosts the labels of each
+	// server whose host it edits, as they are after it. byHost says those edits
+	// are all that touch the domain: they shrink only what an entry sends to.
 	cordoned map[string]bool
-	byCordon bool
+	hosts    map[string]map[string]string
+	byHost   bool
 }
 
 // route is one route of a fleet domain, before and after the change.
@@ -102,17 +126,165 @@ func (d *domain) serving(after bool) []string {
 	return slices.Compact(out)
 }
 
-// paths are the paths of the routes that answer for the domain after the change:
-// what a surviving server's looks must have gone to.
-func (d *domain) paths() []string {
-	var out []string
+// scopeKey is one place a domain's records are read and kept: its hostname, and
+// the provider kind, the connection and the zone that hold it. Live reads are
+// keyed by it, so two domains in one zone are each read for their own records,
+// and a record proves only the scope it's at.
+type scopeKey struct{ name, kind, provider, zoneID string }
+
+func scopeKeyOf(name string, sc DNSScope) scopeKey {
+	return scopeKey{strings.ToLower(name), sc.Kind, sc.Provider, sc.ZoneID}
+}
+
+// String is the scope as a leaving record names it: "kind/connection/zone".
+func (k scopeKey) String() string { return k.kind + "/" + k.provider + "/" + k.zoneID }
+
+// receiptScope is where a receipt's record is.
+func receiptScope(row *store.CloudflareRecord) scopeKey {
+	return scopeKey{strings.ToLower(row.Name), cmp.Or(row.ProviderKind, dnsprovider.Cloudflare), row.Provider, row.ZoneID}
+}
+
+// lookKey is the evidence a surviving server's looks must be: its address of
+// the family now, over the family, at every path the domain answers at after the
+// change.
+type lookKey struct {
+	server, domain string
+	family         int
+	address        netip.Addr
+	paths          []string
+}
+
+func lookKeyOf(d *domain, s string, f int, address netip.Addr) lookKey {
+	var paths []string
 	for _, r := range d.routes {
-		if r.publishes(d.name) && !slices.Contains(out, r.after.GetPath()) {
-			out = append(out, r.after.GetPath())
+		if r.publishes(d.name) && !slices.Contains(paths, r.after.GetPath()) {
+			paths = append(paths, r.after.GetPath())
 		}
 	}
-	slices.Sort(out)
+	slices.Sort(paths)
+	return lookKey{server: s, domain: d.name, family: f, address: address, paths: paths}
+}
+
+// heldBy says p is the key's evidence: two looks in a row, both within
+// ProvenFor of now.
+func (k lookKey) heldBy(p fleetingress.LookProof, now time.Time) bool {
+	return p.Server == k.server && strings.EqualFold(p.Domain, k.domain) && int(p.Family) == k.family && p.Address == k.address &&
+		len(p.At) >= 2 && fresh(p.At[0], now) && fresh(p.At[len(p.At)-1], now) &&
+		!slices.ContainsFunc(k.paths, func(path string) bool { return !slices.Contains(p.Paths, path) })
+}
+
+// upstreamKey is what an ingress must reach for one route after the change: the
+// route by its environment and name; the whole of it as it serves then, which
+// is everything but how it's published (the record keys hold that) and which
+// owner-kept servers are leaving; its port, the dial target's; and the replicas
+// the change keeps.
+type upstreamKey struct {
+	environment, name string
+	serves            *resourcev1.Route
+	port              uint32
+	fleet             bool
+	kept              []string
+}
+
+// serves is rt as an ingress serves it: all of it, but how it's published.
+func serves(rt *resourcev1.Route) *resourcev1.Route {
+	if rt == nil {
+		return nil
+	}
+	out := proto.CloneOf(rt)
+	out.Publish = nil
+	if out.Fleet != nil {
+		out.Fleet.Leaving = nil
+	}
 	return out
+}
+
+func upstreamKeyOf(d *domain, r *route) upstreamKey {
+	var kept []string
+	for _, s := range d.replicasAfter[r.id] {
+		if slices.Contains(d.replicasBefore[r.id], s) {
+			kept = append(kept, s)
+		}
+	}
+	return upstreamKey{environment: r.environment, name: r.name, serves: serves(r.after), port: r.after.GetPort(), fleet: r.after.GetFleet() != nil, kept: kept}
+}
+
+// heldBy says u, in the status of the ingress at, is the key's: the route's
+// replica on a server the change keeps, healthy, ready at its fleet address and
+// not draining, dialled at the route's port, and, on another server, only by a
+// fleet route's open path.
+func (k upstreamKey) heldBy(u *agentv1.FleetUpstreamStatus, at string) bool {
+	if u.GetEnvironment() != k.environment || u.GetName() != k.name || !u.GetHealthy() || !u.GetFleetAddressReady() || u.GetDraining() {
+		return false
+	}
+	on := cmp.Or(u.GetServerId(), at)
+	if on != at && (!k.fleet || u.GetAddress() == "" && u.GetFleetAddress() == "") {
+		return false
+	}
+	for _, dial := range []string{u.GetAddress(), u.GetFleetAddress()} {
+		if dial != "" && k.port != 0 && portOf(dial) != k.port {
+			return false
+		}
+	}
+	return slices.Contains(k.kept, on)
+}
+
+// portOf is a dial target's port, or 0.
+func portOf(dial string) uint32 {
+	_, p, err := net.SplitHostPort(dial)
+	if err != nil {
+		return 0
+	}
+	n, err := strconv.ParseUint(p, 10, 16)
+	if err != nil {
+		return 0
+	}
+	return uint32(n)
+}
+
+// recordKey is a record a surviving server must hold after the change, at one
+// scope its domain is published at then: the scope (hostname, provider kind,
+// connection, zone), the family's type, the server's address now, and the routes
+// that keep the record as it is.
+type recordKey struct {
+	at      scopeKey
+	typ     string
+	server  string
+	address netip.Addr
+	routes  []string
+}
+
+// recordKeysOf are the records s must hold for d over family f after the change,
+// one at each scope it's published at then. A route keeps a record when it
+// answers for the domain before and after, a fleet route both times, and is
+// published exactly as it was, or with only a destination added, as a move's
+// Start adds one: so the publisher neither deletes nor replaces it.
+func recordKeysOf(d *domain, de domainEvidence, s string, f int, address netip.Addr) []recordKey {
+	var routes []string
+	for _, r := range d.routes {
+		if r.before != nil && r.publishes(d.name) && r.before.GetFleet() != nil && r.after.GetFleet() != nil &&
+			(proto.Equal(r.before.GetPublish(), r.after.GetPublish()) || onlyAdds(r.before.GetPublish(), r.after.GetPublish())) {
+			routes = append(routes, r.id)
+		}
+	}
+	var out []recordKey
+	for _, k := range de.scopes {
+		if de.after[k] {
+			out = append(out, recordKey{at: k, typ: recordType(f), server: s, address: address, routes: routes})
+		}
+	}
+	return out
+}
+
+// heldBy says rec, read live at the key's scope, is the key's record: one of
+// the server's published receipts there, of the type and the address, written
+// for a route that keeps it.
+func (k recordKey) heldBy(d *domain, rec LiveRecord) bool {
+	if rec.Type != k.typ || !sameAddress(rec.Content, k.address.String()) {
+		return false
+	}
+	row := exactReceipt(d, k.at, k.server, rec)
+	return row != nil && slices.Contains(k.routes, row.RouteID)
 }
 
 // evidence is what the guard read: looks, ingresses' statuses, DNS, addresses
@@ -121,17 +293,17 @@ type evidence struct {
 	looks     []fleetingress.LookProof
 	statuses  map[string]statusRead
 	addresses map[string][]netip.Addr
-	live      map[zoneKey]liveRead
+	live      map[scopeKey]liveRead
 	domains   map[string]domainEvidence
 	noIPv6    bool
 }
 
 type domainEvidence struct {
-	// zones are every zone the domain's records are read at; after those it's
+	// scopes are every scope the domain's records are read at; after those it's
 	// published at after the change; failed the providers whose zone couldn't be
 	// found.
-	zones    []zoneKey
-	after    map[zoneKey]bool
+	scopes   []scopeKey
+	after    map[scopeKey]bool
 	failed   []string
 	entry    Entry
 	hasEntry bool
@@ -175,8 +347,19 @@ func recordType(f int) string {
 	return "A"
 }
 
+// eligible says s may be a target of the domain's entry after the change: the
+// entry lists it now, and the change neither cordons it nor takes it out of the
+// entry's pool.
+func (d *domain) eligible(e Entry, s string) bool {
+	if !e.Known || !slices.Contains(e.Eligible, s) || d.cordoned[s] {
+		return false
+	}
+	labels, edited := d.hosts[s]
+	return !edited || labels["pool"] == e.Pool
+}
+
 func decideDomain(d *domain, ev evidence, de domainEvidence, now time.Time, name func(string) string, out *revision.FleetOutage) {
-	if d.byCordon && !de.hasEntry {
+	if d.byHost && !de.hasEntry {
 		return
 	}
 	before, after := d.serving(false), d.serving(true)
@@ -204,8 +387,8 @@ func decideDomain(d *domain, ev evidence, de domainEvidence, now time.Time, name
 			unsure(f, fmt.Sprintf("A write of %s's records hasn't been answered yet", d.name))
 		}
 	}
-	for _, z := range de.zones {
-		r := ev.live[z]
+	for _, k := range de.scopes {
+		r := ev.live[k]
 		if r.err != nil {
 			for _, f := range []int{4, 6} {
 				unsure(f, fmt.Sprintf("Dockwell can't read %s's records at %s", d.name, r.display))
@@ -234,9 +417,7 @@ func decideDomain(d *domain, ev evidence, de domainEvidence, now time.Time, name
 		entryOwns := de.hasEntry && (f == 4 && de.entry.IPv4 || f == 6 && de.entry.IPv6)
 		candidates := after
 		if entryOwns {
-			candidates = slices.DeleteFunc(slices.Clone(after), func(s string) bool {
-				return !de.entry.Known || !slices.Contains(de.entry.Eligible, s) || d.cordoned[s]
-			})
+			candidates = slices.DeleteFunc(slices.Clone(after), func(s string) bool { return !d.eligible(de.entry, s) })
 		}
 		var why []string
 		proven := false
@@ -276,15 +457,17 @@ func decideDomain(d *domain, ev evidence, de domainEvidence, now time.Time, name
 		}
 		out.Gaps = append(out.Gaps, gap)
 	}
-	// Each leaving server's records, as each provider holds them now.
+	// Each leaving server's records, as each provider holds them now, with the
+	// TTL they have there: a record is the same whatever its TTL, and a longer
+	// one is a longer window.
 	for _, s := range before {
 		if slices.Contains(after, s) {
 			continue
 		}
-		for _, z := range de.zones {
-			for _, rec := range ev.live[z].records {
-				if row := exactReceipt(d, z, s, rec); row != nil {
-					l := revision.FleetLeaving{Domain: d.name, Family: familyOfType(rec.Type), Server: s, ServerName: name(s), Address: rec.Content, Scope: z.String(), TTL: rec.TTL, Proxied: rec.Proxied}
+		for _, k := range de.scopes {
+			for _, rec := range ev.live[k].records {
+				if row := exactReceipt(d, k, s, rec); row != nil {
+					l := revision.FleetLeaving{Domain: d.name, Family: familyOfType(rec.Type), Server: s, ServerName: name(s), Address: rec.Content, Scope: k.String(), TTL: rec.TTL, Proxied: rec.Proxied}
 					if rec.Proxied {
 						l.TTL = 0
 					}
@@ -315,41 +498,33 @@ func proveServer(d *domain, s string, f int, entryOwns bool, ev evidence, de dom
 	if f == 6 && ev.noIPv6 {
 		return fmt.Sprintf("ipv6_unchecked:%s's IPv6 isn't looked at", server)
 	}
-	// Two looks in a row, of this address over this family, at every path the
-	// domain answers at after the change, both within ProvenFor of now.
-	paths := d.paths()
-	if !slices.ContainsFunc(ev.looks, func(p fleetingress.LookProof) bool {
-		return p.Server == s && strings.EqualFold(p.Domain, d.name) && int(p.Family) == f && p.Address == address && len(p.At) >= 2 &&
-			fresh(p.At[0], now) && fresh(p.At[len(p.At)-1], now) &&
-			!slices.ContainsFunc(paths, func(path string) bool { return !slices.Contains(p.Paths, path) })
-	}) {
+	look := lookKeyOf(d, s, f, address)
+	if !slices.ContainsFunc(ev.looks, func(p fleetingress.LookProof) bool { return look.heldBy(p, now) }) {
 		return fmt.Sprintf("not_shown:%s hasn't passed two looks over %s at %s, at each of its paths, in the last %d s", server, family, address, int(fleetingress.ProvenFor/time.Second))
 	}
 	if why := upstreams(d, s, ev, now, server); why != "" {
 		return why
 	}
-	if entryOwns {
-		return ""
-	}
+	// What DNS holds must be known, whoever publishes the family: an entry's
+	// address is a record at a provider too.
 	if len(de.failed) > 0 {
 		return fmt.Sprintf("record_unreadable:Dockwell can't reach %s, which publishes %s", de.failed[0], d.name)
 	}
 	if d.intents > 0 {
 		return fmt.Sprintf("record_unresolved:a write of %s's records hasn't been answered yet, so what DNS holds can't be told", d.name)
 	}
-	for _, z := range de.zones {
-		if !de.after[z] {
-			continue
-		}
-		r := ev.live[z]
-		if r.err != nil {
+	for _, k := range de.scopes {
+		if r := ev.live[k]; r.err != nil {
 			return fmt.Sprintf("record_unreadable:Dockwell can't read %s's records at %s", d.name, r.display)
 		}
-		if !slices.ContainsFunc(r.records, func(rec LiveRecord) bool {
-			row := exactReceipt(d, z, s, rec)
-			return row != nil && rec.Type == recordType(f) && sameAddress(rec.Content, address.String()) && keeps(d, row)
-		}) {
-			return fmt.Sprintf("record_not_live:%s's %s record of %s isn't live at %s as Dockwell wrote it, or this change replaces it", server, recordType(f), address, r.display)
+	}
+	if entryOwns {
+		return ""
+	}
+	for _, k := range recordKeysOf(d, de, s, f, address) {
+		r := ev.live[k.at]
+		if !slices.ContainsFunc(r.records, func(rec LiveRecord) bool { return k.heldBy(d, rec) }) {
+			return fmt.Sprintf("record_not_live:%s's %s record of %s isn't live at %s as Dockwell wrote it, or this change replaces it", server, k.typ, address, r.display)
 		}
 	}
 	return ""
@@ -361,12 +536,10 @@ func fresh(at, now time.Time) bool {
 }
 
 // upstreams says why s has no verified upstream, after the change, for some
-// route that answers for d, as "no_upstream:words", or "" where it has one for
-// each. An upstream is verified when s's own fleet status, read within
-// ProvenFor, lists it for the route, healthy, ready at its fleet address and not
-// draining, on a replica the change keeps: s's own, or, for a fleet route,
-// another server's by an open path. The route must keep its service, as the
-// status is of the one it has now.
+// route that answers for d, as "no_upstream:words", or "" where its fleet
+// status, read within ProvenFor, holds every route's upstream key. The status is
+// of each route as it serves now, so it's evidence only of a route that serves
+// the same after the change.
 func upstreams(d *domain, s string, ev evidence, now time.Time, server string) string {
 	st, ok := ev.statuses[s]
 	if !ok || st.err != nil || st.result == nil || !fresh(st.at, now) {
@@ -376,65 +549,41 @@ func upstreams(d *domain, s string, ev evidence, now time.Time, server string) s
 		if !r.publishes(d.name) {
 			continue
 		}
-		service := r.after.GetService()
-		if r.before == nil || r.before.GetService() != service {
-			return fmt.Sprintf("no_upstream:%s's route %s sends to another service after this, which no status shows", server, r.name)
+		k := upstreamKeyOf(d, r)
+		if r.before == nil || !proto.Equal(serves(r.before), k.serves) {
+			return fmt.Sprintf("no_upstream:%s's route %s serves differently after this, which no status shows yet", server, r.name)
 		}
-		fleet := r.after.GetFleet() != nil
-		kept := func(at string) bool {
-			return slices.Contains(d.replicasBefore[r.id], at) && slices.Contains(d.replicasAfter[r.id], at)
-		}
-		if !slices.ContainsFunc(st.result.GetUpstreams(), func(u *agentv1.FleetUpstreamStatus) bool {
-			if u.GetEnvironment() != r.environment || u.GetName() != r.name || !u.GetHealthy() || !u.GetFleetAddressReady() || u.GetDraining() {
-				return false
-			}
-			at := cmp.Or(u.GetServerId(), s)
-			if at != s && (!fleet || u.GetAddress() == "" && u.GetFleetAddress() == "") {
-				return false
-			}
-			return kept(at)
-		}) {
-			return fmt.Sprintf("no_upstream:%s reaches no ready replica of %s that this change keeps", server, cmp.Or(service, r.name))
+		if !slices.ContainsFunc(st.result.GetUpstreams(), func(u *agentv1.FleetUpstreamStatus) bool { return k.heldBy(u, s) }) {
+			return fmt.Sprintf("no_upstream:%s reaches no ready replica of %s that this change keeps", server, cmp.Or(r.after.GetService(), r.name))
 		}
 	}
 	return ""
 }
 
-// exactReceipt is s's published receipt in zone z that rec is, by its
-// provider's identity: the provider's own ID where it keeps one, the value, the
-// TTL, and Cloudflare's proxied flag. A receipt alone proves nothing: only one
-// that matches a record read live counts.
-func exactReceipt(d *domain, z zoneKey, s string, rec LiveRecord) *store.CloudflareRecord {
+// exactReceipt is s's published receipt at scope k that rec is, by its
+// provider's identity: the provider's own ID where it keeps one, the hostname,
+// the type, the value, and Cloudflare's proxied flag. The TTL isn't part of it:
+// a record whose TTL changed is the same record. A receipt alone proves nothing:
+// only one that matches a record read live counts.
+func exactReceipt(d *domain, k scopeKey, s string, rec LiveRecord) *store.CloudflareRecord {
 	for i := range d.receipts {
 		row := &d.receipts[i]
-		kind := cmp.Or(row.ProviderKind, dnsprovider.Cloudflare)
-		if row.ServerID != s || row.State != store.CloudflarePublished || row.Type != rec.Type || row.ZoneID != z.zoneID || kind != z.kind {
+		if row.ServerID != s || row.State != store.CloudflarePublished || row.Type != rec.Type || receiptScope(row) != k {
 			continue
 		}
 		id := row.ID
-		if dnsprovider.IsGuarded(kind) {
+		if dnsprovider.IsGuarded(k.kind) {
 			id = row.ProviderRecordID
 		}
-		if id != rec.ID || row.TTL != rec.TTL || !sameAddress(row.Content, rec.Content) {
+		if id != rec.ID || !sameAddress(row.Content, rec.Content) {
 			continue
 		}
-		if kind == dnsprovider.Cloudflare && row.Proxied != rec.Proxied {
+		if k.kind == dnsprovider.Cloudflare && row.Proxied != rec.Proxied {
 			continue
 		}
 		return row
 	}
 	return nil
-}
-
-// keeps says the change keeps the record row is: its route answers for the
-// domain after it, published the same way, so the publisher neither deletes nor
-// replaces it.
-func keeps(d *domain, row *store.CloudflareRecord) bool {
-	return slices.ContainsFunc(d.routes, func(r *route) bool {
-		return r.id == row.RouteID && r.before != nil && r.publishes(d.name) &&
-			r.before.GetPublish().GetWay() == r.after.GetPublish().GetWay() &&
-			r.before.GetFleet() != nil && r.after.GetFleet() != nil
-	})
 }
 
 func sameAddress(a, b string) bool {

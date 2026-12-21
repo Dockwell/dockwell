@@ -242,17 +242,19 @@ type Agents interface {
 type Engine struct {
 	// fleetProver is the control plane's side of the fleet guard, and refusals
 	// the automatic changes it keeps refusing (ADR 0147).
-	fleetProver            FleetProver
-	refusals               fleetRefusals
-	ownerDNSIngress        func(string) (string, []string, bool)
-	exportChanged          func(context.Context)
-	drainInventory         drainInventory
-	controlProbe           ControlProbe
-	drainHistory           drainHistoryCache
-	dockerProbe            func(context.Context, string, string, []string) bool
-	dockerRestored         func(context.Context, resource.Ref, string) bool
-	lossAdmissionChecked   atomic.Bool
-	lossAdmissionNeeded    atomic.Bool
+	fleetProver          FleetProver
+	refusals             fleetRefusals
+	ownerDNSIngress      func(string) (string, []string, bool)
+	exportChanged        func(context.Context)
+	drainInventory       drainInventory
+	controlProbe         ControlProbe
+	drainHistory         drainHistoryCache
+	dockerProbe          func(context.Context, string, string, []string) bool
+	dockerRestored       func(context.Context, resource.Ref, string) bool
+	lossAdmissionChecked atomic.Bool
+	lossAdmissionNeeded  atomic.Bool
+	// lossEvery is how often RunFleetLoss looks where a test set it.
+	lossEvery              atomic.Int64
 	fleetJoiningMu         sync.Mutex
 	fleetJoining           map[string]int
 	cacheReplicaACL        func(context.Context, string, string) error
@@ -715,8 +717,11 @@ type Proposal struct {
 	previewStripSharedValues bool
 	LossMove                 *LossMove
 	FleetMove                *FleetMove
-	Summary                  string // what it is for, in the actor's words
-	SummaryMessage           *dockwellv1.ChangeSummary
+	// Replaces are the replacements it adds beside their sources, which its
+	// commit tracks for the change that takes each source off (ADR 0147).
+	Replaces       []Replacement
+	Summary        string // what it is for, in the actor's words
+	SummaryMessage *dockwellv1.ChangeSummary
 	// ClientSummaryMessage describes an API proposal and is checked against its edits.
 	ClientSummaryMessage *dockwellv1.ChangeSummary
 	// ClientSummaryRefs identifies the edits the client requested before server hooks add their own.
@@ -865,10 +870,12 @@ type Plan struct {
 	FleetBuilds       []resource.FleetBuild        `json:",omitempty"`
 	LossMove          *LossMove                    `json:",omitempty"`
 	FleetMove         *FleetMove                   `json:",omitempty"`
-	Change            string                       // the planned change's ID, to apply or discard
-	Summary           string
-	SummaryMessage    *dockwellv1.ChangeSummary `json:",omitempty"`
-	Reverts           string                    // the change this undoes or rolls back, if any
+	// Replaces are the replacements it adds beside their sources (ADR 0147).
+	Replaces       []Replacement `json:",omitempty"`
+	Change         string        // the planned change's ID, to apply or discard
+	Summary        string
+	SummaryMessage *dockwellv1.ChangeSummary `json:",omitempty"`
+	Reverts        string                    // the change this undoes or rolls back, if any
 	// Because says why Dockwell made this change on its own: for a rollback,
 	// what failed in the change it rolls back.
 	Because string `json:",omitempty"`
@@ -1967,6 +1974,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	plan.CatalogOrigin = p.CatalogOrigin
 	plan.PromotionRecovery = p.promotionRecovery
 	plan.Drains = slices.Clone(p.Drains)
+	plan.Replaces = slices.Clone(p.Replaces)
 	if plan.Gains, err = e.gainsOf(ctx, items); err != nil {
 		return nil, err
 	}
@@ -6036,6 +6044,9 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	// What it drains, and where it gives replicas, are as reviewed (ADR 0118).
 	if asked != nil && asked.plan != nil {
 		plan.Drains, plan.Gains, plan.DrainSaw, plan.Defers = slices.Clone(asked.plan.Drains), slices.Clone(asked.plan.Gains), slices.Clone(asked.plan.DrainSaw), slices.Clone(asked.plan.Defers)
+		if !rollback {
+			plan.Replaces = slices.Clone(asked.plan.Replaces)
+		}
 	}
 	if plan.FleetMove != nil && !rollback {
 		if err := e.validateFleetMoveSteps(ctx, plan); err != nil {
@@ -6127,6 +6138,15 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	err = e.guardCommit(ctx, c, items, plan, reviewedOutage, by, func(ctx context.Context, fence func(context.Context, *store.Tx) error) error {
 		return e.reviseWithDNSGuard(ctx, items, fence, func(tx *store.RevisionTx) error {
 			gate := passed(tx)
+			// The replacements it places are tracked, and those it settles let
+			// go, in the transaction that writes its revisions (ADR 0147).
+			removed := ""
+			if plan.Removes != nil {
+				removed = plan.Removes.Server
+			}
+			if err := commitReplacements(ctx, tx.Tx, c, plan.Replaces, items, removed); err != nil {
+				return err
+			}
 			if create != nil {
 				if err := e.recordPlanned(ctx, tx, c, items); err != nil {
 					return err

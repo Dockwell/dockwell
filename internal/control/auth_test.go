@@ -120,6 +120,9 @@ func (n *fakeNames) lookup(_ context.Context, name string) ([]netip.Addr, error)
 type fullServer struct {
 	// names is what DNS says of each name.
 	names *fakeNames
+	// fakes are the agents addServerNamed started, by server ID, so a test can
+	// stop one.
+	fakes sync.Map
 	// config is what it was started with, and kinds what it runs, for a restart.
 	config Config
 	kinds  *resource.Registry

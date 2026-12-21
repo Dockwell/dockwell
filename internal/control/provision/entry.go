@@ -817,19 +817,19 @@ func (m *Manager) TrafficEntry(ctx context.Context, domain string) (*api.CloudTr
 }
 
 // EligibleTargets are the servers a domain's Hetzner entry may send to now, as its
-// pool and the fleet say (ADR 0125), for the fleet guard (ADR 0147): it proves an
-// entry's family only by a target among these. ok is false where the domain has
-// no entry.
-func (m *Manager) EligibleTargets(ctx context.Context, domain string) (servers []string, ok bool, err error) {
+// pool and the fleet say (ADR 0125), and the pool, for the fleet guard (ADR
+// 0147): it proves an entry's family only by a target among these that a change
+// leaves in the pool. ok is false where the domain has no entry.
+func (m *Manager) EligibleTargets(ctx context.Context, domain string) (servers []string, pool string, ok bool, err error) {
 	row, a, err := m.namedAsset(ctx, cloud.EntryKind, domain)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, false, nil
+		return nil, "", false, nil
 	}
 	if err != nil {
-		return nil, true, err
+		return nil, "", true, err
 	}
 	if a.State == stateRetired {
-		return nil, false, nil
+		return nil, "", false, nil
 	}
 	s := &spec.FleetEntry{}
 	if row.Spec != nil {
@@ -838,17 +838,17 @@ func (m *Manager) EligibleTargets(ctx context.Context, domain string) (servers [
 		s, err = m.deletedEntrySpec(ctx, a.ResourceID)
 	}
 	if err != nil {
-		return nil, true, err
+		return nil, "", true, err
 	}
 	if m.EntryRoutes == nil {
-		return nil, true, errors.New("the Hetzner entry's targets can't be read here")
+		return nil, s.GetPool(), true, errors.New("the Hetzner entry's targets can't be read here")
 	}
 	targets, err := m.EntryRoutes.Targets(ctx, a.Name, s.GetPool(), s.GetLocation(), s.GetFloatingIp())
 	if err != nil {
-		return nil, true, err
+		return nil, s.GetPool(), true, err
 	}
 	for _, t := range targets {
 		servers = append(servers, t.ServerID)
 	}
-	return servers, true, nil
+	return servers, s.GetPool(), true, nil
 }

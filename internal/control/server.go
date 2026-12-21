@@ -652,8 +652,8 @@ func New(cfg Config) (*Server, error) {
 					if err != nil || !v4 && !v6 {
 						return fleetguard.Entry{}, false, err
 					}
-					eligible, ok, err := cloudManager.EligibleTargets(ctx, domain)
-					return fleetguard.Entry{IPv4: v4, IPv6: v6, Eligible: eligible, Known: ok && err == nil}, true, nil
+					eligible, pool, ok, err := cloudManager.EligibleTargets(ctx, domain)
+					return fleetguard.Entry{IPv4: v4, IPv6: v6, Eligible: eligible, Pool: pool, Known: ok && err == nil}, true, nil
 				}
 			}
 		}

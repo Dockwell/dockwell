@@ -59,6 +59,32 @@ func gaps(families ...int) *FleetOutage {
 	return o
 }
 
+// servedRoute records a fleet route of domain in env, as a change that applied
+// it would: what a refusal of the domain is of. The stand's agents run no
+// ingress, so it's written as a revision directly.
+func servedRoute(t *testing.T, db *store.DB, env, domain string) {
+	t.Helper()
+	b, err := resource.Encode(&resourcev1.Route{Domain: domain, Service: "web", Port: 8080, Fleet: &resourcev1.RouteFleet{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+		id := "chg_route_" + strings.ReplaceAll(domain, ".", "_")
+		if err := tx.CreateChange(ctx, store.Change{ID: id, Summary: "Serve " + domain, Actor: "usr_test", State: store.ChangeApplied, CreatedAt: time.Now(), Plan: []byte("{}")}); err != nil {
+			return err
+		}
+		name := strings.Split(domain, ".")[0]
+		rev, err := tx.AddRevision(ctx, store.NewRevision{Kind: string(routeKind), Scope: env, Name: name, ID: "rte_" + name, Spec: b, Change: id, At: time.Now()})
+		if err != nil {
+			return err
+		}
+		return tx.PlaceRevision(ctx, rev.ID, rev.Revision, nil, time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Stop serving anyway applies the plan that was reviewed: an exposure that has
 // grown since is refused, and one that has shrunk commits, the fingerprint the
 // same (ADR 0147).
@@ -95,6 +121,7 @@ func TestARefusedAutomaticChangeAlertsAfter30Minutes(t *testing.T) {
 		e, fl, db := setupFleet(t, b, map[string]float64{"srv_A": 0.8, "srv_B": 0.5})
 		env := production(t, db)
 		apply(t, e, propose(t, e, "Run web", scaled(env, 2, "")))
+		servedRoute(t, db, env, "app.example.com")
 		now := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 		e.SetClock(func() time.Time { return now })
 		e.SetFleetProver(&fakeProver{plan: gaps(4), commit: gaps(4)})
@@ -134,8 +161,9 @@ func TestARefusedAutomaticChangeAlertsAfter30Minutes(t *testing.T) {
 		if got, _ := e.FleetRefusals(t.Context()); slices.ContainsFunc(got, func(r FleetRefusal) bool { return r.Summary == "Scale web down by hand" }) {
 			t.Errorf("a person's refused change raised the alert: %+v", got)
 		}
-		// Once the automatic change commits, its clock is gone.
-		e.SetFleetProver(&fakeProver{})
+		// Once the automatic change commits, its clock is gone: the guard read the
+		// domain, and passed it.
+		e.SetFleetProver(&fakeProver{commit: &FleetOutage{Touched: []string{"app.example.com"}}})
 		q, err := e.Propose(t.Context(), Proposal{Summary: "Replace lost replica of web", Actor: SystemActor, Via: ViaAutomatic, Edits: []Edit{scaled(env, 1, "")}})
 		if err != nil {
 			t.Fatal(err)

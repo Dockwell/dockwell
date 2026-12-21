@@ -44,13 +44,9 @@ type DNSScope struct {
 	Display string
 }
 
-// zone is where a record is, whichever connection reads it: two connections to
-// one zone at one provider read the same records.
-func (s DNSScope) zone() zoneKey { return zoneKey{s.Kind, s.ZoneID} }
-
-type zoneKey struct{ kind, zoneID string }
-
-func (z zoneKey) String() string { return z.kind + "/" + z.zoneID }
+// key is the scope's identity, which a lease and a read are of: the
+// connection, its provider and the zone.
+func (s DNSScope) key() string { return s.Provider + "\x00" + s.Kind + "\x00" + s.ZoneID }
 
 // LiveRecord is an A or AAAA record as its provider holds it now. ID is the
 // provider's own ID for it, where the provider has one.
@@ -74,11 +70,13 @@ type LiveDNS interface {
 }
 
 // Entry is a domain's Hetzner Cloud entry (ADR 0125), as the guard reads it: the
-// families it owns, and the servers eligible to be its targets now. Known is
-// false where the entry's targets can't be read.
+// families it owns, the servers eligible to be its targets now, and the pool
+// they're drawn from, which a server's labels after a change must still name.
+// Known is false where the entry's targets can't be read.
 type Entry struct {
 	IPv4, IPv6 bool
 	Eligible   []string
+	Pool       string
 	Known      bool
 }
 
@@ -125,13 +123,20 @@ func (g *Guard) Outage(ctx context.Context, edits []revision.FleetEdit) (*revisi
 	if err != nil || len(snap.domains) == 0 {
 		return nil, err
 	}
-	ev := g.gather(ctx, snap)
+	scopes := map[string]scopeSet{}
+	for _, d := range snap.domains {
+		scopes[d.name] = g.scopesOf(ctx, d)
+	}
+	ev := g.gather(ctx, snap, scopes)
 	g.observe(&ev)
 	return decide(snap, ev, g.now(), g.names()), nil
 }
 
 // Hold takes the leases of every record set the edits touch, reads each live,
-// and runs commit with the judge its transaction calls.
+// and runs commit with the judge its transaction calls. The judge always reads
+// what the change touches again, from that transaction, even where nothing was
+// touched before: a domain it touches now that wasn't held, or one held at
+// another scope, is stale, and nothing changes.
 func (g *Guard) Hold(ctx context.Context, edits []revision.FleetEdit, commit func(ctx context.Context, judge func(context.Context, *store.Tx) (*revision.FleetOutage, error)) error) error {
 	var snap snapshot
 	if err := g.DB.View(ctx, func(tx *store.Tx) (err error) {
@@ -140,52 +145,64 @@ func (g *Guard) Hold(ctx context.Context, edits []revision.FleetEdit, commit fun
 	}); err != nil {
 		return err
 	}
-	if len(snap.domains) == 0 {
-		return commit(ctx, func(context.Context, *store.Tx) (*revision.FleetOutage, error) { return nil, nil })
-	}
 	// Every scope a domain is read at is held: its receipts' and those it's
 	// published at after the change.
-	held := map[string][]DNSScope{}
+	held := map[string]scopeSet{}
+	publishers := map[string][]string{}
 	for _, d := range snap.domains {
-		held[d.name] = g.leaseScopes(ctx, d)
+		held[d.name] = g.scopesOf(ctx, d)
+		publishers[d.name] = d.publishers
 	}
-	names := make([]string, 0, len(snap.domains))
-	for _, d := range snap.domains {
-		names = append(names, d.name)
-	}
-	slices.Sort(names)
+	names := snap.names()
 	var fences []func(context.Context, *store.Tx) error
 	var hold func(ctx context.Context, i int) error
 	hold = func(ctx context.Context, i int) error {
 		if i < len(names) {
-			if len(held[names[i]]) == 0 {
+			if len(held[names[i]].read) == 0 {
 				return hold(ctx, i+1)
 			}
-			return g.DNS.Hold(ctx, names[i], held[names[i]], func(ctx context.Context, fence func(context.Context, *store.Tx) error) error {
+			return g.DNS.Hold(ctx, names[i], held[names[i]].read, func(ctx context.Context, fence func(context.Context, *store.Tx) error) error {
 				fences = append(fences, fence)
 				return hold(ctx, i+1)
 			})
 		}
-		// Under every lease: DNS and the ingresses read now.
-		ev := g.gather(ctx, snap)
+		// Under every lease: where each domain is published is found again, and
+		// must be where it was held; then DNS and the ingresses are read.
+		for _, d := range snap.domains {
+			if again := g.scopesOf(ctx, d); !again.same(held[d.name]) {
+				return stale(d.name)
+			}
+		}
+		ev := g.gather(ctx, snap, held)
 		return commit(ctx, func(ctx context.Context, tx *store.Tx) (*revision.FleetOutage, error) {
 			for _, f := range fences {
 				if err := f(ctx, tx); err != nil {
 					return nil, err
 				}
 			}
-			// What the change touches, read again in its own transaction.
+			// What the change touches, read again in its own transaction: the same
+			// domains, each read where it was held.
 			again, err := g.snapshot(ctx, tx, edits)
 			if err != nil {
 				return nil, err
 			}
-			for _, d := range again.domains {
-				want, ok := held[d.name]
-				if !ok || slices.ContainsFunc(g.receiptScopes(d), func(sc DNSScope) bool {
-					return !slices.ContainsFunc(want, func(h DNSScope) bool { return h.zone() == sc.zone() })
-				}) {
-					return nil, fault.New(revision.ErrStale, "%s's DNS changed while this change was checked, so nothing changed. Apply it again", d.name)
+			if !slices.Equal(again.names(), names) {
+				changed := slices.DeleteFunc(again.names(), func(n string) bool { return slices.Contains(names, n) })
+				if len(changed) == 0 {
+					changed = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return slices.Contains(again.names(), n) })
 				}
+				return nil, stale(changed[0])
+			}
+			for _, d := range again.domains {
+				want := held[d.name]
+				if !slices.Equal(d.publishers, publishers[d.name]) || slices.ContainsFunc(g.receiptScopes(d), func(sc DNSScope) bool {
+					return !slices.ContainsFunc(want.read, func(h DNSScope) bool { return h.key() == sc.key() })
+				}) {
+					return nil, stale(d.name)
+				}
+			}
+			if len(again.domains) == 0 {
+				return nil, nil
 			}
 			now := ev
 			g.observe(&now)
@@ -193,6 +210,57 @@ func (g *Guard) Hold(ctx context.Context, edits []revision.FleetEdit, commit fun
 		})
 	}
 	return hold(ctx, 0)
+}
+
+func stale(domain string) error {
+	return fault.New(revision.ErrStale, "%s's DNS changed while this change was checked, so nothing changed. Apply it again", domain)
+}
+
+// scopeSet is where a domain's records are read: at each receipt's scope, and
+// at the scope each publisher puts it at after the change, as found; failed are
+// the publishers whose scope couldn't be found.
+type scopeSet struct {
+	read, after []DNSScope
+	failed      []string
+}
+
+// same says two reads of where a domain is published agree, scope by scope.
+func (s scopeSet) same(o scopeSet) bool {
+	keys := func(in []DNSScope) []string {
+		out := make([]string, 0, len(in))
+		for _, sc := range in {
+			out = append(out, sc.key())
+		}
+		return out
+	}
+	return slices.Equal(keys(s.read), keys(o.read)) && slices.Equal(keys(s.after), keys(o.after)) && slices.Equal(s.failed, o.failed)
+}
+
+// scopesOf finds where d is published now and after the change.
+func (g *Guard) scopesOf(ctx context.Context, d *domain) scopeSet {
+	var out scopeSet
+	add := func(in []DNSScope, sc DNSScope) []DNSScope {
+		if slices.ContainsFunc(in, func(h DNSScope) bool { return h.key() == sc.key() }) {
+			return in
+		}
+		return append(in, sc)
+	}
+	for _, sc := range g.receiptScopes(d) {
+		out.read = add(out.read, sc)
+	}
+	for _, provider := range d.publishers {
+		sc, err := g.DNS.ScopeOf(ctx, provider, d.name)
+		if err != nil {
+			out.failed = append(out.failed, provider)
+			continue
+		}
+		out.read, out.after = add(out.read, sc), add(out.after, sc)
+	}
+	byKey := func(a, b DNSScope) int { return strings.Compare(a.key(), b.key()) }
+	slices.SortFunc(out.read, byKey)
+	slices.SortFunc(out.after, byKey)
+	slices.Sort(out.failed)
+	return out
 }
 
 // observe takes what the record keeper holds now: each server's looks, and its
@@ -228,53 +296,31 @@ func (g *Guard) receiptScopes(d *domain) []DNSScope {
 	return out
 }
 
-// leaseScopes are every connection and zone d is written at, now or after the
-// change, so the writers of each are fenced.
-func (g *Guard) leaseScopes(ctx context.Context, d *domain) []DNSScope {
-	out := g.receiptScopes(d)
-	for _, provider := range d.publishers {
-		if sc, err := g.DNS.ScopeOf(ctx, provider, d.name); err == nil && !slices.Contains(out, sc) {
-			out = append(out, sc)
-		}
-	}
-	return out
-}
-
-// gather reads the evidence the decision needs, but for what the record keeper
-// holds in memory, which observe reads as the decision is made.
-func (g *Guard) gather(ctx context.Context, snap snapshot) evidence {
+// gather reads the evidence the decision needs at the scopes found for each
+// domain, but for what the record keeper holds in memory, which observe reads as
+// the decision is made.
+func (g *Guard) gather(ctx context.Context, snap snapshot, scopes map[string]scopeSet) evidence {
 	ev := evidence{
 		domains:  map[string]domainEvidence{},
 		statuses: map[string]statusRead{},
-		live:     map[zoneKey]liveRead{},
+		live:     map[scopeKey]liveRead{},
 	}
 	servers := map[string]bool{}
 	for _, d := range snap.domains {
-		de := domainEvidence{after: map[zoneKey]bool{}}
-		read := map[zoneKey]DNSScope{}
-		for _, sc := range g.receiptScopes(d) {
-			if _, ok := read[sc.zone()]; !ok {
-				read[sc.zone()] = sc
-			}
-		}
-		for _, provider := range d.publishers {
-			sc, err := g.DNS.ScopeOf(ctx, provider, d.name)
-			if err != nil {
-				de.failed = append(de.failed, provider)
-				continue
-			}
-			de.after[sc.zone()] = true
-			read[sc.zone()] = sc
-		}
-		for z, sc := range read {
-			de.zones = append(de.zones, z)
-			if _, ok := ev.live[z]; ok {
+		set := scopes[d.name]
+		de := domainEvidence{after: map[scopeKey]bool{}, failed: slices.Clone(set.failed)}
+		for _, sc := range set.read {
+			k := scopeKeyOf(d.name, sc)
+			de.scopes = append(de.scopes, k)
+			if _, ok := ev.live[k]; ok {
 				continue
 			}
 			recs, err := g.DNS.Read(ctx, sc, d.name)
-			ev.live[z] = liveRead{records: recs, err: err, display: sc.Display}
+			ev.live[k] = liveRead{records: recs, err: err, display: sc.Display}
 		}
-		slices.SortFunc(de.zones, func(a, b zoneKey) int { return strings.Compare(a.String(), b.String()) })
+		for _, sc := range set.after {
+			de.after[scopeKeyOf(d.name, sc)] = true
+		}
 		if g.Entry != nil {
 			e, ok, err := g.Entry(ctx, d.name)
 			switch {
@@ -313,6 +359,7 @@ func (g *Guard) snapshot(ctx context.Context, tx *store.Tx, edits []revision.Fle
 	type svcKey struct{ env, name string }
 	bySvc := map[svcKey]*revision.FleetEdit{}
 	cordoned := map[string]bool{}
+	hosts := map[string]map[string]string{}
 	for i := range edits {
 		ed := &edits[i]
 		switch ed.Ref.Kind {
@@ -321,7 +368,12 @@ func (g *Guard) snapshot(ctx context.Context, tx *store.Tx, edits []revision.Fle
 		case "service":
 			bySvc[svcKey{ed.Ref.Scope, ed.Ref.Name}] = ed
 		case "server.host":
-			cordoned[ed.Ref.Scope] = true
+			before, _ := ed.Before.(*resourcev1.ServerHost)
+			after, _ := ed.After.(*resourcev1.ServerHost)
+			if after.GetCordoned() && !before.GetCordoned() {
+				cordoned[ed.Ref.Scope] = true
+			}
+			hosts[ed.Ref.Scope] = after.GetLabels()
 		}
 	}
 	all := map[string]*domain{}
@@ -332,7 +384,7 @@ func (g *Guard) snapshot(ctx context.Context, tx *store.Tx, edits []revision.Fle
 		}
 		d := all[name]
 		if d == nil {
-			d = &domain{name: name, replicasBefore: map[string][]string{}, replicasAfter: map[string][]string{}, cordoned: cordoned}
+			d = &domain{name: name, replicasBefore: map[string][]string{}, replicasAfter: map[string][]string{}, cordoned: cordoned, hosts: hosts}
 			all[name] = d
 		}
 		d.routes = append(d.routes, r)
@@ -376,7 +428,7 @@ func (g *Guard) snapshot(ctx context.Context, tx *store.Tx, edits []revision.Fle
 		if !d.keptByDockwell() {
 			continue
 		}
-		shrinks, byCordon := false, false
+		shrinks, byHost := false, false
 		for _, r := range d.routes {
 			svcBefore, svcAfter := r.before.GetService(), r.after.GetService()
 			before, err := placementOf(ctx, tx, r.environment, cmp.Or(svcBefore, svcAfter))
@@ -398,8 +450,8 @@ func (g *Guard) snapshot(ctx context.Context, tx *store.Tx, edits []revision.Fle
 			d.replicasBefore[r.id], d.replicasAfter[r.id] = before, after
 			if shrinksRoute(r) || lost(before, after) {
 				shrinks = true
-			} else if slices.ContainsFunc(r.placed, func(s string) bool { return cordoned[s] }) {
-				byCordon = true
+			} else if slices.ContainsFunc(r.placed, func(s string) bool { _, edited := hosts[s]; return edited }) {
+				byHost = true
 			}
 			rows, err := tx.CloudflareRecordsOf(ctx, r.id)
 			if err != nil {
@@ -416,10 +468,10 @@ func (g *Guard) snapshot(ctx context.Context, tx *store.Tx, edits []revision.Fle
 			}
 			d.intents += n
 		}
-		if !shrinks && !byCordon {
+		if !shrinks && !byHost {
 			continue
 		}
-		d.byCordon = !shrinks
+		d.byHost = !shrinks
 		// A change after which no route answers for the domain at all isn't a
 		// departure: the domain stops being served, as its plan says.
 		if !slices.ContainsFunc(d.routes, func(r *route) bool { return r.publishes(d.name) }) {
@@ -476,8 +528,10 @@ func shrinksRoute(r *route) bool {
 	if lost(r.placed, r.servers) {
 		return true
 	}
-	if !strings.EqualFold(r.before.GetDomain(), r.after.GetDomain()) || (r.before.GetFleet() == nil) != (r.after.GetFleet() == nil) ||
-		r.before.GetService() != r.after.GetService() || r.before.GetPath() != r.after.GetPath() {
+	// Anything about how it serves, its port, service and paths among it, is
+	// what an ingress's status was of: a route that serves differently after the
+	// change is proven again.
+	if !proto.Equal(serves(r.before), serves(r.after)) {
 		return true
 	}
 	before, after := r.before.GetPublish(), r.after.GetPublish()
@@ -488,15 +542,16 @@ func shrinksRoute(r *route) bool {
 }
 
 // onlyAdds says a publishing change keeps where and how the domain is published,
-// and only adds a provider, as a move's Start does, publishing at its destination
-// beside its source, which keeps serving: it takes nothing away.
+// and only adds a destination, as a move's Start does, publishing there beside
+// its source, which keeps serving: it takes nothing away. It's by construction:
+// with the move put back as it was, the rest must be exactly as before.
 func onlyAdds(before, after *resourcev1.RoutePublish) bool {
-	if before.GetProvider() == "" || before.GetProvider() != after.GetProvider() || before.GetWay() != after.GetWay() || before.GetTunnel() != after.GetTunnel() ||
-		after.GetReleasePrevious() || after.GetReleaseMove() || after.GetFinishDnsMove() || after.GetCancelDnsMove() || after.GetReleaseDnsMove() ||
-		len(after.GetTakesOver()) > 0 {
+	if before.GetProvider() == "" || after == nil || before.GetMove() != nil && !proto.Equal(before.GetMove(), after.GetMove()) {
 		return false
 	}
-	return before.GetMove() == nil || proto.Equal(before.GetMove(), after.GetMove())
+	rest := proto.CloneOf(after)
+	rest.Move = proto.CloneOf(before.GetMove())
+	return proto.Equal(rest, before)
 }
 
 // lost says some server of before isn't in after.
