@@ -63,7 +63,11 @@ function appendAt(buf: Buffer, path: number[], more: Buffer): Buffer {
 
 /** A string field of a request, by number. */
 function stringField(buf: Buffer, field: number): string {
-  return fields(buf).find((f) => f.field === field)?.body?.toString("utf8") ?? "";
+  return (
+    fields(buf)
+      .find((f) => f.field === field)
+      ?.body?.toString("utf8") ?? ""
+  );
 }
 
 /** What the guard adds to a refused plan: fleet_outage (820) and its notes (8). */
@@ -110,7 +114,7 @@ async function refusedDrain(page: Page, run: FlowRun): Promise<void> {
   const code = (planned.change?.plan?.fingerprint ?? "").slice(0, 8);
   if (!id || !code) throw new Error(`fleet guard: the drain wasn't planned: ${JSON.stringify(planned)}`);
 
-  let change = Buffer.alloc(0);
+  let change: Buffer = Buffer.alloc(0);
   const applied: string[] = [];
   const getChange = /\/dockwell\.v1\.ChangeService\/GetChange(\?|$)/;
   const watchChange = /\/dockwell\.v1\.ChangeService\/WatchChange(\?|$)/;
@@ -182,7 +186,10 @@ async function refusedDrain(page: Page, run: FlowRun): Promise<void> {
     await atWidth(page, { width: 390, height: 844 });
     try {
       sheet = await open();
-      await sheet.getByRole("alert").filter({ hasText: `这会使 ${DOMAIN} 在 IPv6 上没有服务器` }).waitFor();
+      await sheet
+        .getByRole("alert")
+        .filter({ hasText: `这会使 ${DOMAIN} 在 IPv6 上没有服务器` })
+        .waitFor();
       await sheet.getByRole("button", { name: /仍然停止服务/ }).waitFor();
       const issues = await checkPhoneZh(page, "fleet-guard-refused-drain", {
         names: [DOMAIN, "IPv6", "web-2"],

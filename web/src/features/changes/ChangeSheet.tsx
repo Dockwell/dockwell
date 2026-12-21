@@ -885,14 +885,14 @@ function ChangeSheet({
   const applyWords = fleetOutage
     ? t`Stop serving anyway`
     : serverName
-    ? t`Remove ${serverName}`
-    : disconnects
-      ? t`Disconnect ${subject}`
-      : deleting
-        ? changing(plan).length === 1
-          ? t`Delete ${subject}`
-          : plural(changing(plan).length, { one: "Delete # resource", other: "Delete # resources" })
-        : t`Apply plan`;
+      ? t`Remove ${serverName}`
+      : disconnects
+        ? t`Disconnect ${subject}`
+        : deleting
+          ? changing(plan).length === 1
+            ? t`Delete ${subject}`
+            : plural(changing(plan).length, { one: "Delete # resource", other: "Delete # resources" })
+          : t`Apply plan`;
 
   const applyButton = (
     <Button

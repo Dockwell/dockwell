@@ -301,7 +301,13 @@ export function AlertActions({ alert, size = "sm" }: { alert: Alert; size?: "sm"
       // The refused change is planned again on each try; Traffic path says what each server lacks (ADR 0147).
       actions = alert.subjectId
         ? [
-            <RouterButtonLink key="traffic" to="/domains" search={{ traffic: alert.subjectId }} icon="arrow-right" size={size}>
+            <RouterButtonLink
+              key="traffic"
+              to="/domains"
+              search={{ traffic: alert.subjectId }}
+              icon="arrow-right"
+              size={size}
+            >
               <Trans>Open Traffic path</Trans>
             </RouterButtonLink>,
           ]
