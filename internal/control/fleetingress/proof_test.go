@@ -5,6 +5,8 @@ package fleetingress
 import (
 	"context"
 	"net/netip"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -169,7 +171,12 @@ func TestEachProbeIsStampedWhenItFinished(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		s := newRecordStand(t, b)
 		healthy := s.records.Healthy
-		first := make(chan struct{})
+		// srv_3 finishes first and is stamped; only then does srv_1's probe take
+		// 10 s more; srv_2 waits for both, so srv_3's stamp is the only one
+		// between them, whatever the scheduler does.
+		var finished3 atomic.Bool
+		var once sync.Once
+		stamped, last := make(chan struct{}), make(chan struct{})
 		s.records.Healthy = func(ctx context.Context, server, domain string, paths []string, f Family) (bool, bool) {
 			h, k := healthy(ctx, server, domain, paths, f)
 			switch server {
@@ -177,16 +184,31 @@ func TestEachProbeIsStampedWhenItFinished(t *testing.T) {
 				s.mu.Lock()
 				s.now = s.now.Add(10 * time.Second)
 				s.mu.Unlock()
-				close(first)
+				finished3.Store(true)
 			case "srv_1":
-				<-first
+				// Bounded, so stamping at the end of the look fails rather than hangs.
+				select {
+				case <-stamped:
+				case <-time.After(2 * time.Second):
+				}
 				s.mu.Lock()
 				s.now = s.now.Add(10 * time.Second)
 				s.mu.Unlock()
+				close(last)
+			case "srv_2":
+				<-last
 			}
 			return h, k
 		}
-		s.records.Now = func() time.Time { s.mu.Lock(); defer s.mu.Unlock(); return s.now }
+		s.records.Now = func() time.Time {
+			s.mu.Lock()
+			now := s.now
+			s.mu.Unlock()
+			if finished3.Load() {
+				once.Do(func() { close(stamped) })
+			}
+			return now
+		}
 		if err := s.records.Look(t.Context()); err != nil {
 			t.Fatal(err)
 		}
