@@ -324,10 +324,10 @@ describe("a fleet domain's traffic path", () => {
       { domains: { getTrafficPath: () => ({ path: refused }), planFleetDomain: planFleet } },
     );
     const ingress = await screen.findByRole("listitem", { name: "Ingress" });
+    expect(within(ingress).getByText("Refused: Roll back Serve app.example.com from every server")).toBeInTheDocument();
     expect(
-      within(ingress).getByText("Refused: Roll back Serve app.example.com from every server"),
+      within(ingress).getByText("No other server is shown to serve app.example.com over IPv4."),
     ).toBeInTheDocument();
-    expect(within(ingress).getByText("No other server is shown to serve app.example.com over IPv4.")).toBeInTheDocument();
     await user.click(within(ingress).getByRole("button", { name: "Take web-3 off again" }));
     await waitFor(() => {
       expect(planFleet).toHaveBeenCalledWith(

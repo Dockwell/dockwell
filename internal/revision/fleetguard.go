@@ -473,7 +473,8 @@ func readRefusals(ctx context.Context, tx *store.Tx) (map[string]FleetRefusal, e
 	if err != nil {
 		return nil, err
 	}
-	return out, json.Unmarshal(b, &out)
+	err = json.Unmarshal(b, &out)
+	return out, err
 }
 
 // changeRefusals reads the refusals, lets change edit them, and saves what's
@@ -488,8 +489,8 @@ func (e *Engine) changeRefusals(ctx context.Context, change func(map[string]Flee
 			return err
 		}
 		change(m)
-		for k, r := range m {
-			if !r.Kept && now.Sub(r.Last) > fleetRefusalForget {
+		for k := range m {
+			if r := m[k]; !r.Kept && now.Sub(r.Last) > fleetRefusalForget {
 				delete(m, k)
 			}
 		}
@@ -534,8 +535,8 @@ func (e *Engine) fleetRefused(ctx context.Context, c store.Change, outage *Fleet
 // rollback's of the domains it touched.
 func (e *Engine) fleetPassed(ctx context.Context, c store.Change, outage *FleetOutage) {
 	err := e.changeRefusals(ctx, func(m map[string]FleetRefusal) {
-		for k, r := range m {
-			if r.Summary == c.Summary || r.Kept && outage != nil && slices.ContainsFunc(outage.Touched, func(d string) bool { return strings.EqualFold(d, r.Domain) }) {
+		for k := range m {
+			if r := m[k]; r.Summary == c.Summary || r.Kept && outage != nil && slices.ContainsFunc(outage.Touched, func(d string) bool { return strings.EqualFold(d, r.Domain) }) {
 				delete(m, k)
 			}
 		}
@@ -558,10 +559,10 @@ func (e *Engine) keptRefusals(ctx context.Context, failed store.Change, outage *
 	}
 	now := e.now()
 	err := e.changeRefusals(ctx, func(m map[string]FleetRefusal) {
-		for _, n := range kept {
+		for i := range kept {
 			domain := ""
-			if len(n.Names) > 0 {
-				domain = n.Names[0]
+			if names := kept[i].Names; len(names) > 0 {
+				domain = names[0]
 			}
 			for _, g := range outage.Gaps {
 				if !strings.EqualFold(g.Domain, domain) {
@@ -570,7 +571,7 @@ func (e *Engine) keptRefusals(ctx context.Context, failed store.Change, outage *
 				summary := "Roll back " + failed.Summary
 				m[refusalKey(summary, g.Domain, g.Family)] = FleetRefusal{
 					Summary: summary, Change: failed.ID, Domain: g.Domain, Family: g.Family, Message: g.Message,
-					Since: now, Last: now, Kept: true, ServerIDs: slices.Clone(n.ServerIDs),
+					Since: now, Last: now, Kept: true, ServerIDs: slices.Clone(kept[i].ServerIDs),
 				}
 			}
 		}
@@ -593,8 +594,8 @@ func (e *Engine) FleetRefusals(ctx context.Context) ([]FleetRefusal, error) {
 		return nil, err
 	}
 	var out []FleetRefusal
-	for _, r := range m {
-		if r.Kept || now.Sub(r.Last) <= fleetRefusalForget && now.Sub(r.Since) >= FleetRefusalAlertAfter {
+	for k := range m {
+		if r := m[k]; r.Kept || now.Sub(r.Last) <= fleetRefusalForget && now.Sub(r.Since) >= FleetRefusalAlertAfter {
 			out = append(out, r)
 		}
 	}
@@ -615,7 +616,8 @@ func (e *Engine) FleetRefusalOf(ctx context.Context, domain string) (FleetRefusa
 	}
 	var best FleetRefusal
 	found := false
-	for _, r := range m {
+	for k := range m {
+		r := m[k]
 		if !strings.EqualFold(r.Domain, domain) || !r.Kept && now.Sub(r.Last) > fleetRefusalForget {
 			continue
 		}

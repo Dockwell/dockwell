@@ -126,7 +126,8 @@ func (s *signals) of(ctx context.Context, r rule) ([]finding, error) {
 		}
 		refusals, err := s.e.FleetRefusals(ctx)
 		var out []finding
-		for _, r := range refusals {
+		for i := range refusals {
+			r := &refusals[i]
 			family := revision.FamilyName(r.Family)
 			title := r.Summary + " waits for a server that serves " + r.Domain + " over " + family
 			if r.Kept {

@@ -306,7 +306,8 @@ func readReplacements(ctx context.Context, tx *store.Tx) (map[string]lossReplace
 	if err != nil {
 		return nil, err
 	}
-	return out, json.Unmarshal(b, &out)
+	err = json.Unmarshal(b, &out)
+	return out, err
 }
 
 func trackedReplacement(ctx context.Context, tx *store.Tx, service string) (lossReplacement, bool) {

@@ -403,7 +403,8 @@ func TestStoppingAServiceIsGuarded(t *testing.T) {
 		f.plan = nil
 		deploy := scaled(env, 2, "")
 		resource.Workload(deploy.Spec).Image = "web:2"
-		if propose(t, e, "Deploy web:2", deploy); f.outages != 1 {
+		propose(t, e, "Deploy web:2", deploy)
+		if f.outages != 1 {
 			t.Errorf("a deploy that keeps every server running was read: %d reads", f.outages)
 		}
 	})
