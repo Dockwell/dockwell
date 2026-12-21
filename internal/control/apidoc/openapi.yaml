@@ -4575,8 +4575,10 @@ paths:
         post:
             tags:
                 - DomainService
-            description: ResumeDnsWork releases the restore hold after an admin stops
-                the old control plane.
+            description: |-
+                ResumeDnsWork releases the restore hold on provider work, DNS changes and
+                 server deletions at cloud providers, after an admin stops the old control
+                 plane. Its name stays, as clients call it (#1296).
             operationId: DomainService_ResumeDnsWork
             requestBody:
                 content:
@@ -34628,6 +34630,9 @@ components:
                          Empty when delegation could not tell or no domain was supplied.
                 dnsWorkHeld:
                     type: boolean
+                    description: |-
+                        A restore holds provider work, DNS changes and server deletions at cloud
+                         providers, until an install admin resumes it (#1296).
             description: ListDnsProvidersResponse holds the DNS providers.
         ListDockerArtifactsResponse:
             type: object
@@ -42257,8 +42262,9 @@ components:
                         type: string
                     description: Zones that could not be checked before resuming.
                         Their writes still require live guards.
-            description: ResumeDnsWorkResponse acknowledges that guarded writers may
-                run.
+            description: |-
+                ResumeDnsWorkResponse acknowledges that guarded writers and held server
+                 deletions may run.
         ResumeGitLabHooksRequest:
             type: object
             properties:
@@ -50679,6 +50685,8 @@ components:
                          section 8, part b).
                 dnsWorkHeld:
                     type: boolean
+                    description: A restore holds provider work until an install admin
+                        resumes it (#1296).
             description: |-
                 TrafficPath is how a request for a fleet domain travels, in four steps: DNS,
                  ingress, route and replica (ADR 0120).

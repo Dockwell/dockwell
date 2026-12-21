@@ -200,6 +200,7 @@ Nothing else is. A tag, a name, an address, or a join attempt with the create's 
 
 - An automatic delete, in cleanup or removal, is only of a server whose ID Dockwell recorded from its create answer, by that ID (`DELETE /v2/droplets/{id}`, `DELETE /v2/instances/{id}`), after reading it again and finding the marker still on it.
 - A recorded server whose marker is gone isn't deleted: "web-4 at DigitalOcean no longer has Dockwell's tag, so Dockwell won't delete it. Delete it at DigitalOcean if it's yours to remove."
+- **After a control-plane restore,** no delete is sent at a provider until an install admin chooses **Resume provider work** with a passkey: the one hold that keeps DNS changes waiting (ADR 0143) covers server deletions too, and Integrations lists what waits, by kind (#1296).
 - A quarantined candidate is deleted only by an admin's reviewed plan that names its ID.
 - DigitalOcean's delete-by-tag is never called. A test fails on any request to it.
 

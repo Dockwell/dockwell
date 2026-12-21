@@ -46,7 +46,7 @@ import {
   providerDisplayName,
   useDnsProviders,
 } from "../dns/dns";
-import { DnsRestoreHold } from "../dns/GuardedDns";
+import { ProviderRestoreHold } from "../dns/GuardedDns";
 import { Drains, useDrainList } from "../drains/Drains";
 import { RegistryLoginSheet } from "../registries/RegistryLoginSheet";
 import {
@@ -369,7 +369,7 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
                 </Button>
               ) : null}
             </div>
-            <DnsRestoreHold held={!!dns.data?.dnsWorkHeld} refresh={() => void dns.refetch()} />
+            <ProviderRestoreHold held={!!dns.data?.dnsWorkHeld} refresh={() => void dns.refetch()} />
             <div className="integrations-grid">
               {dnsPages.page.rows.map((p) => {
                 const kind = p.provider || "cloudflare";

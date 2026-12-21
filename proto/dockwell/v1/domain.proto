@@ -135,7 +135,9 @@ service DomainService {
     };
   }
 
-  // ResumeDnsWork releases the restore hold after an admin stops the old control plane.
+  // ResumeDnsWork releases the restore hold on provider work, DNS changes and
+  // server deletions at cloud providers, after an admin stops the old control
+  // plane. Its name stays, as clients call it (#1296).
   rpc ResumeDnsWork(ResumeDnsWorkRequest) returns (ResumeDnsWorkResponse) {
     option (dockwell.v1.effect) = EFFECT_APPLY;
     option (dockwell.v1.min_role) = NEEDS_ADMIN;
@@ -500,6 +502,8 @@ message ListDnsProvidersResponse {
   // matched exactly one eligible provider for its zone, that provider's name.
   // Empty when delegation could not tell or no domain was supplied.
   string delegated_provider = 2;
+  // A restore holds provider work, DNS changes and server deletions at cloud
+  // providers, until an install admin resumes it (#1296).
   bool dns_work_held = 780;
 }
 
@@ -1421,6 +1425,7 @@ message TrafficPath {
   // move between providers, and that server, without fleet entries (ADR 0138,
   // section 8, part b).
   bool one_server = 662;
+  // A restore holds provider work until an install admin resumes it (#1296).
   bool dns_work_held = 780;
 }
 
@@ -2382,7 +2387,8 @@ message ResumeDnsWorkRequest {
   string proof = 1;
 }
 
-// ResumeDnsWorkResponse acknowledges that guarded writers may run.
+// ResumeDnsWorkResponse acknowledges that guarded writers and held server
+// deletions may run.
 message ResumeDnsWorkResponse {
   // Zones that could not be checked before resuming. Their writes still require live guards.
   repeated string unreadable_zones = 1;

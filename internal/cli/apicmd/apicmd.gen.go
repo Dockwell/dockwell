@@ -2307,8 +2307,8 @@ func Methods() []*apicli.Method {
 			HTTP:      "POST /v1/dnsProviders:resume",
 			Noun:      "dns-providers",
 			Verb:      "resume",
-			Short:     "Release the restore hold after an admin stops the old control plane",
-			Long:      "Release the restore hold after an admin stops the old control plane.",
+			Short:     "Release the restore hold on provider work",
+			Long:      "Release the restore hold on provider work, DNS changes and server deletions at\ncloud providers, after an admin stops the old control plane. Its name stays, as\nclients call it (#1296).",
 			Effect:    v1.Effect_EFFECT_APPLY,
 			Fields: []apicli.Field{
 				{Path: "proof", Help: "Passkey proof for STEP_UP_ACTION_RESUME_DNS_WORK."},

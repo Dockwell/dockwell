@@ -1,0 +1,7 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* What a restore's hold keeps waiting, by kind, above the way to resume it. */
+.provider-hold-list {
+  margin: 0 0 var(--space-1);
+  padding-left: var(--space-4);
+}

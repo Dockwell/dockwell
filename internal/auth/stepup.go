@@ -293,7 +293,7 @@ var stepUpActions = map[StepUpAction]struct {
 	StepUpRevealServiceValue:     {"revealing", true},
 	StepUpLinkProvider:           {"linking an account at", true},
 	StepUpChangeEmail:            {"changing your email to", true},
-	StepUpResumeDNSWork:          {"resuming DNS work after", true},
+	StepUpResumeDNSWork:          {"resuming provider work after", true},
 	StepUpDownloadCertificateKey: {"downloading the private key of", true},
 	StepUpDownloadBackup:         {"downloading backup", true},
 	StepUpApproveForkPreview:     {"approving fork pull request preview", true},

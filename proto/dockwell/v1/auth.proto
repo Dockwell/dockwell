@@ -1176,7 +1176,8 @@ enum StepUpAction {
   // Downloading a domain certificate's private key, with
   // DomainService.DownloadCertificate. The target is the domain name.
   STEP_UP_ACTION_DOWNLOAD_CERTIFICATE_KEY = 268;
-  // Resume DNS changes after restoring a backup.
+  // Resume provider work after restoring a backup: DNS changes, and server
+  // deletions at cloud providers. Its name stays, as clients send it (#1296).
   STEP_UP_ACTION_RESUME_DNS_WORK = 780;
   // Applying a host toolbox plan, bound to its change ID and fingerprint.
   STEP_UP_ACTION_APPLY_HOST_TOOLBOX = 269;

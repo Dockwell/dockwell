@@ -397,6 +397,9 @@ export type ListDnsProvidersResponse = Message<"dockwell.v1.ListDnsProvidersResp
   delegatedProvider: string;
 
   /**
+   * A restore holds provider work, DNS changes and server deletions at cloud
+   * providers, until an install admin resumes it (#1296).
+   *
    * @generated from field: bool dns_work_held = 780;
    */
   dnsWorkHeld: boolean;
@@ -2724,6 +2727,8 @@ export type TrafficPath = Message<"dockwell.v1.TrafficPath"> & {
   oneServer: boolean;
 
   /**
+   * A restore holds provider work until an install admin resumes it (#1296).
+   *
    * @generated from field: bool dns_work_held = 780;
    */
   dnsWorkHeld: boolean;
@@ -5047,7 +5052,8 @@ export const ResumeDnsWorkRequestSchema: GenMessage<ResumeDnsWorkRequest> = /*@_
   messageDesc(file_dockwell_v1_domain, 76);
 
 /**
- * ResumeDnsWorkResponse acknowledges that guarded writers may run.
+ * ResumeDnsWorkResponse acknowledges that guarded writers and held server
+ * deletions may run.
  *
  * @generated from message dockwell.v1.ResumeDnsWorkResponse
  */
@@ -8529,7 +8535,9 @@ export const DomainService: GenService<{
     output: typeof SyncDnsProviderResponseSchema;
   },
   /**
-   * ResumeDnsWork releases the restore hold after an admin stops the old control plane.
+   * ResumeDnsWork releases the restore hold on provider work, DNS changes and
+   * server deletions at cloud providers, after an admin stops the old control
+   * plane. Its name stays, as clients call it (#1296).
    *
    * @generated from rpc dockwell.v1.DomainService.ResumeDnsWork
    */
