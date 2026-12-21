@@ -301,6 +301,11 @@ func TestDrainAdmissionInBytes(t *testing.T) {
 	if msg := admitServer("web-1", []placed{many}); msg != "fleet sends metrics for 65 services on web-1, and a drain sends them for at most 64. Choose fewer services, or turn off container metrics" {
 		t.Fatal(msg)
 	}
+	host := placed{name: "host", shape: drain.Shape{Logs: true, Metrics: true, GRPC: true}, need: drain.NeedOf(big, []string{drain.SourceHostMetrics}), planned: true}
+	logs.shape.GRPC = true
+	if msg := admitServer("web-1", []placed{logs, host}); !strings.HasSuffix(msg, "Turn off server metrics, or narrow this drain's servers") {
+		t.Fatal(msg)
+	}
 }
 
 // M6: an export needs the grant for what it sends: logs the logs grant,

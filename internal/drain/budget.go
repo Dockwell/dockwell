@@ -7,11 +7,12 @@ import (
 	"time"
 
 	r "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	v "github.com/dockwell/dockwell/gen/dockwell/v1"
 )
 
 // The server's drain budget, part by part (ADR 0141 section 5). The plan
-// admits a drain with these figures, and the agent reserves the same ones, so
-// what a plan admits is what the agent can hold.
+// uses the agent's charges to size each reservation for the reported
+// inventory.
 const (
 	// CheckpointBytes is a log drain's open position file.
 	CheckpointBytes = 128 << 10
@@ -168,11 +169,9 @@ const (
 	// each as it comes, until a minute closes and the map is made again
 	// without the series that left.
 	EntryBytes = 320
-	// DescriptorBytes is what a plan counts for a series whose attributes
-	// come from the server, a device or an interface: its own name, unit and
-	// attributes, at a device's, a mount's or an interface's usual name.
-	// The agent charges each by its strings' length, once while the series
-	// is live and once in each minute that holds it.
+	// DescriptorBytes is the minimum the plan counts for a series whose
+	// attributes come from the server. The agent charges each by its
+	// strings' length, once live and once in each minute that holds it.
 	DescriptorBytes = 224
 	// pointBytes is a buffered point, which shares its series' descriptor,
 	// and groupBytes a group's own share of a minute.
@@ -195,12 +194,13 @@ const (
 // Need is what a metrics drain needs of its share for an inventory: its
 // live series, one buffered minute of them and its working memory.
 type Need struct {
-	Entries, Descriptors, Points, Groups, Containers, Services int
+	Entries, Points, Groups, Containers, Services int
+	descriptorBytes                               int
 }
 
-// Bytes is the need in bytes, as the agent charges it.
+// Bytes is the need in bytes, including descriptors live and in one minute.
 func (n Need) Bytes() int {
-	return n.Entries*EntryBytes + 2*n.Descriptors*DescriptorBytes + MinuteSize(n.Points, n.Groups) + Working(n.Containers, n.Services)
+	return n.Entries*EntryBytes + 2*n.descriptorBytes + MinuteSize(n.Points, n.Groups) + Working(n.Containers, n.Services)
 }
 
 // MinuteSize is what a buffered minute of points in groups holds.
@@ -210,6 +210,39 @@ func MinuteSize(points, groups int) int { return groupBytes + groups*groupBytes 
 // replicas and the health it keeps for services.
 func Working(containers, services int) int {
 	return workingBase + containers*(BindingBytes+SampleBytes) + services*ServiceBytes
+}
+
+// HostInventory sizes the descriptors the agent builds from its sample. A
+// mount absent from the inventory sent at connect time can have any device
+// name up to the agent's cut, so charge the full length for that attribute.
+func HostInventory(stats *v.ServerStats, reported *v.ServerInventory) Inventory {
+	fs, disks, ifaces := stats.GetDisks(), stats.GetDiskIo(), stats.GetNetworkIo()
+	inv := Inventory{Filesystems: len(fs), Disks: len(disks), Interfaces: len(ifaces)}
+	for _, d := range fs[:min(len(fs), MaxFilesystems)] {
+		mount := d.GetMountPoint()
+		var device string
+		for _, disk := range reported.GetDisks() {
+			if disk.GetMountPoint() == mount && len(disk.GetDevice()) > len(device) {
+				device = disk.GetDevice()
+			}
+		}
+		attrs := [3][2]string{{"system.device", cut(device)}, {"system.filesystem.mountpoint", cut(mount)}, {"system.filesystem.state", "used"}}
+		unknownDeviceBytes := 0
+		if device == "" {
+			unknownDeviceBytes = maxMetricAttributeBytes
+		}
+		inv.hostDescriptorBytes += 2*max(DescriptorBytes, descriptorSize(attrs[:])+unknownDeviceBytes) +
+			max(DescriptorBytes, descriptorSize(attrs[:2])+unknownDeviceBytes)
+	}
+	for _, d := range disks[:min(len(disks), MaxDisks)] {
+		attrs := [2][2]string{{"system.device", cut(d.GetDevice())}, {"disk.io.direction", "write"}}
+		inv.hostDescriptorBytes += 4 * max(DescriptorBytes, descriptorSize(attrs[:]))
+	}
+	for _, n := range ifaces[:min(len(ifaces), MaxInterfaces)] {
+		attrs := [2][2]string{{"network.interface.name", cut(n.GetInterface())}, {"network.io.direction", "transmit"}}
+		inv.hostDescriptorBytes += 2 * max(DescriptorBytes, descriptorSize(attrs[:]))
+	}
+	return inv
 }
 
 // NeedOf is what a drain sending sources needs for an inventory, at the
@@ -232,7 +265,7 @@ func NeedOf(inv Inventory, sources []string) Need {
 		fs, disks, ifaces := min(inv.Filesystems, MaxFilesystems), min(inv.Disks, MaxDisks), min(inv.Interfaces, MaxInterfaces)
 		dynamic := 3*fs + 4*disks + 2*ifaces
 		n.Entries += 8 + dynamic
-		n.Descriptors += dynamic
+		n.descriptorBytes = max(dynamic*DescriptorBytes, inv.hostDescriptorBytes)
 	}
 	if slices.Contains(sources, SourceContainerMetrics) {
 		// Each service's health is four series, all or none. A drain past
@@ -256,8 +289,7 @@ func Room(share int, n Need) int {
 	if n.Entries == 0 {
 		return 0
 	}
-	per := n.Bytes() / n.Entries
-	return max(0, share/max(per, 1))
+	return int(int64(max(0, share)) * int64(n.Entries) / int64(n.Bytes()))
 }
 
 // Misfit is what keeps a server's drains from fitting its budget.
@@ -281,8 +313,8 @@ const (
 // given: none past MaxDrains, every fixed reservation within the budget, and
 // each metrics drain within MaxServices and its need within its share. For
 // TooManyServices it says which drain, and MaxServices; for TooManySeries,
-// which drain, and the series its share has room for. The planner and the agent use
-// the same figures, so what's admitted is what the agent holds.
+// which drain, and the series its share has room for. The planner covers the
+// agent's charges for the reported inventory.
 func Admit(shapes []Shape, needs []Need) (misfit Misfit, drain, room int) {
 	switch {
 	case !Admits(len(shapes)):
