@@ -401,7 +401,7 @@ func (e *Engine) guardCommit(ctx context.Context, c store.Change, items []item, 
 	})
 	// What a refusal or a commit records is written once the commit's own
 	// transaction is over.
-	kind, servers := refusalKind(plan), departing(items, nil)
+	kind, servers := refusalKind(plan), departing(items)
 	if refused != nil {
 		e.fleetRefused(ctx, c, refused, by, kind, servers)
 	} else if err == nil {

@@ -46,6 +46,8 @@ func changed(m protoreflect.Message, fd protoreflect.FieldDescriptor) {
 			return protoreflect.ValueOfFloat64(v.Float() + 1)
 		case protoreflect.BytesKind:
 			return protoreflect.ValueOfBytes(append(slices.Clone(v.Bytes()), 1))
+		case protoreflect.MessageKind, protoreflect.GroupKind:
+			// A message is changed by setting or clearing it, below.
 		}
 		return v
 	}

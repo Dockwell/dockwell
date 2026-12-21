@@ -229,31 +229,31 @@ func (e *Engine) wouldRefuse(ctx context.Context, edits []Edit) (*FleetOutage, e
 // source off. It's proposed and started only where the guard lets it through
 // now; otherwise the refusal is noted, under its own identity (the kind of
 // change, the domain, and the sources it takes off), and nothing is proposed, so
-// retrying leaves nothing behind. It says whether p started.
-func (e *Engine) takeOffReplaced(ctx context.Context, p Proposal, kind string, sources []string) (bool, error) {
+// retrying leaves nothing behind.
+func (e *Engine) takeOffReplaced(ctx context.Context, p Proposal, kind string, sources []string) error {
 	outage, err := e.wouldRefuse(ctx, p.Edits)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if outage.Refused() {
 		e.fleetRefused(ctx, store.Change{Summary: p.Summary, Actor: SystemActor}, outage, system, kind, sources)
-		return false, nil
+		return nil
 	}
 	plan, err := e.Propose(ctx, p)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if plan.FleetOutage.Refused() {
 		// The guard's evidence changed in between: nothing is kept of it.
 		_ = e.Discard(ctx, plan.Change, system)
 		e.fleetRefused(ctx, store.Change{ID: plan.Change, Summary: p.Summary, Actor: SystemActor}, plan.FleetOutage, system, kind, sources)
-		return false, nil
+		return nil
 	}
 	if err := e.Start(ctx, plan.Change, system); err != nil && !errors.Is(err, ErrPending) {
 		_ = e.Discard(ctx, plan.Change, system)
-		return false, err
+		return err
 	}
-	return true, nil
+	return nil
 }
 
 // finishDrains takes each drained replica off its source once its replacement is
@@ -293,7 +293,7 @@ func (e *Engine) finishDrains(ctx context.Context) error {
 		}); err != nil {
 			return err
 		}
-		_, err := e.takeOffReplaced(ctx, Proposal{
+		err := e.takeOffReplaced(ctx, Proposal{
 			Summary: fmt.Sprintf("Finish draining %s: take %s off it", source, r.Ref.Name), Actor: system.Actor, Via: system.Via,
 			Edits: []Edit{ed}, Drains: []string{r.Source},
 			Notes: []Note{{Reason: "drain_replaced", Ref: r.Ref, Names: []string{r.Ref.Name, source, target}, Message: fmt.Sprintf("%s's replica on %s comes off, as the one on %s is shown serving its domains", r.Ref.Name, source, target)}},
@@ -306,22 +306,14 @@ func (e *Engine) finishDrains(ctx context.Context) error {
 	return nil
 }
 
-// departing are the servers items take off a route or a service, or edits by
-// what they leave: what a refusal of them is about, with the domain and the kind
-// of change.
-func departing(items []item, edits []Edit) []string {
+// departing are the servers items take off a route or a service: what a
+// refusal of them is about, with the domain and the kind of change.
+func departing(items []item) []string {
 	var out []string
 	for i := range items {
 		it := &items[i]
 		for _, s := range it.placed {
 			if !slices.Contains(it.servers, s) && !slices.Contains(out, s) {
-				out = append(out, s)
-			}
-		}
-	}
-	for _, ed := range edits {
-		for _, s := range ed.Leaving {
-			if !slices.Contains(out, s) {
 				out = append(out, s)
 			}
 		}

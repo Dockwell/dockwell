@@ -521,7 +521,9 @@ func proveServer(d *domain, s string, f int, entryOwns bool, ev evidence, de dom
 	if entryOwns {
 		return ""
 	}
-	for _, k := range recordKeysOf(d, de, s, f, address) {
+	keys := recordKeysOf(d, de, s, f, address)
+	for i := range keys {
+		k := &keys[i]
 		r := ev.live[k.at]
 		if !slices.ContainsFunc(r.records, func(rec LiveRecord) bool { return k.heldBy(d, rec) }) {
 			return fmt.Sprintf("record_not_live:%s's %s record of %s isn't live at %s as Dockwell wrote it, or this change replaces it", server, k.typ, address, r.display)

@@ -236,7 +236,7 @@ func (e *Engine) checkFleetLoss(ctx context.Context, started time.Time) error {
 			// Its replacement runs already, beside the copy, as a refused recovery
 			// added it first: the copy goes once the guard lets it, and nothing is
 			// proposed until then (ADR 0147).
-			if _, err := e.takeOffReplaced(ctx, p, "loss", sources); err != nil && ctx.Err() == nil {
+			if err := e.takeOffReplaced(ctx, p, "loss", sources); err != nil && ctx.Err() == nil {
 				e.logger.WarnContext(ctx, "can't take a lost replica off yet", slog.String("service", c.move.Service.Name), slog.String("error", err.Error()))
 			}
 			continue

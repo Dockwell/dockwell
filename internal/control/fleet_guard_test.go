@@ -398,9 +398,9 @@ func changesSummed(t *testing.T, db *store.DB, prefix string) map[string]int {
 	out := map[string]int{}
 	if err := db.View(t.Context(), func(tx *store.Tx) error {
 		cs, err := tx.ListChanges(t.Context(), store.ChangePage{}, 200)
-		for _, c := range cs {
-			if strings.HasPrefix(c.Summary, prefix) {
-				out[string(c.State)]++
+		for i := range cs {
+			if strings.HasPrefix(cs[i].Summary, prefix) {
+				out[cs[i].State]++
 			}
 		}
 		return err
