@@ -89,6 +89,7 @@ type Records struct {
 	noRoutes bool
 	wake     chan struct{}
 	looks    map[lookKey]*looks
+	proofs   map[lookKey]*proof
 	holds    map[lookKey]*hold
 	troubles map[troubleKey]*Trouble
 	retry    map[retryKey]retryAt
@@ -357,8 +358,10 @@ func (r *Records) Look(ctx context.Context) error {
 	if r.looks == nil {
 		r.looks, r.holds, r.troubles, r.retry = map[lookKey]*looks{}, map[lookKey]*hold{}, map[troubleKey]*Trouble{}, map[retryKey]retryAt{}
 	}
+	looked := r.now()
 	for i, k := range pairs {
 		r.look(k, results[i].healthy, results[i].known)
+		r.prove(k, lookedAt(addresses[k.server], k.family), strings.Join(paths[k.domain], "\n"), results[i].healthy, results[i].known, looked)
 	}
 	r.mu.Unlock()
 	now := r.now()
@@ -742,11 +745,16 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 				h.row.State = store.CloudflarePublished
 				r.logger().InfoContext(ctx, "a server serves a fleet route's domain, so its record is in DNS", slog.String("server", h.server), slog.String("name", h.row.Name), slog.String("provider", k.provider))
 			}
+			// A sibling counts as live only once looks show it serves: one never
+			// looked at keeps a failing server's record in DNS. Where the control
+			// server has no IPv6, an AAAA's standing is borrowed from the IPv4 looks,
+			// and counts as main has it until a real IPv6 look replaces it (ADR 0147).
+			borrowed := familyOf(k.typ) == IPv6 && family == IPv4
 			live := 0
 			for _, h := range list {
 				healthy, known := standing(h)
 				// Only a published receipt can count as a live sibling.
-				if h.row.State == store.CloudflarePublished && (healthy || !known) {
+				if h.row.State == store.CloudflarePublished && (known && healthy || borrowed && !known) {
 					live++
 				}
 			}

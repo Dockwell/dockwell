@@ -2981,6 +2981,10 @@ message AlertRule {
     // failed cleanup, has waited an hour for an admin's review while it may cost
     // money (ADR 0146).
     CONDITION_CLOUD_NEEDS_REVIEW = 810;
+    // A change Dockwell proposed on its own has been refused for 30 minutes, as
+    // it would leave a fleet domain with no server shown to serve it in an
+    // address family (ADR 0147).
+    CONDITION_FLEET_UNPROVEN = 824;
   }
   // How much it matters, which a message says and a channel can choose by.
   enum Severity {

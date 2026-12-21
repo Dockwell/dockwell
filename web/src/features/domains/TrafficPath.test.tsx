@@ -270,6 +270,36 @@ describe("a fleet domain's traffic path", () => {
     expect(screen.queryByText("Each server sends to its own replicas")).not.toBeInTheDocument();
   });
 
+  it("says when each server was last shown to serve, by family, and why not (ADR 0147)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-21T09:00:10Z"));
+    try {
+      const shown = {
+        ...kept,
+        ingress: kept.ingress.map((i, n) =>
+          n === 0
+            ? {
+                ...i,
+                provenIpv4At: timestampFromDate(new Date("2026-12-21T09:00:06Z")),
+                unprovenReason: "Dockwell can't check IPv6 from the control server",
+              }
+            : i,
+        ),
+      };
+      renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+        domains: { getTrafficPath: () => ({ path: shown }) },
+      });
+      const ingress = await screen.findByRole("listitem", { name: "Ingress" });
+      expect(
+        within(ingress).getByText(
+          "Shown serving over IPv4 4 s ago · Not shown over IPv6, as Dockwell can't check IPv6 from the control server",
+        ),
+      ).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   describe("in a fleet with servers in every state", () => {
     const two = {
       ...kept,

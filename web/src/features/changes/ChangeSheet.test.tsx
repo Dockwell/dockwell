@@ -566,6 +566,51 @@ describe("the plan sheet", () => {
     await waitFor(() => expect(applies[0]?.fingerprint).toBe("a1b2c3d4e5f60718293a4b5c6d7e8f90"));
   });
 
+  it("offers a plan the fleet guard refused only as Stop serving anyway, with its outage and its code", async () => {
+    const user = userEvent.setup();
+    const applies: ApplyChangeRequest[] = [];
+    const refused = webPlanned();
+    if (!refused.plan) throw new Error("webPlanned has no plan");
+    refused.plan.fleetOutage = true;
+    refused.plan.notes = [
+      create(PlanNoteSchema, {
+        reason: "fleet_outage",
+        names: ["app.example.com", "IPv6", "ipv6_unchecked"],
+        message:
+          "Dockwell can't check IPv6 from the control server, so no server is shown to serve app.example.com over IPv6.",
+      }),
+      create(PlanNoteSchema, {
+        reason: "fleet_cache_window",
+        names: ["app.example.com", "web-2", "300"],
+        serverIds: ["srv_2"],
+      }),
+    ];
+    renderSheet(proposeWeb, {
+      changes: {
+        proposeChange: () => ({ change: refused }),
+        watchChange: feed<WatchChangeResponse>().stream,
+        applyChange: (req) => {
+          applies.push(req);
+          return { change: refused };
+        },
+      },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+    expect(within(sheet).getByRole("alert")).toHaveTextContent(
+      "This leaves app.example.com without a server on IPv6Dockwell can't check IPv6 from the control server.",
+    );
+    expect(sheet).toHaveTextContent(
+      "Visitors may still be sent to it until its record comes out, and for up to 5 minutes after as caches expire.",
+    );
+    const stop = await within(sheet).findByRole("button", { name: /Stop serving anyway/ });
+    expect(stop).toBeDisabled();
+    await user.type(within(sheet).getByLabelText("Type a1b2c3d4 to apply it"), "a1b2c3d4");
+    expect(stop).toBeEnabled();
+    await expectAccessible(document.body);
+    await user.click(stop);
+    await waitFor(() => expect(applies[0]?.acceptFleetOutage).toBe("a1b2c3d4"));
+  });
+
   it("shows the HTTPS line of an unverified DNS release and applies it without a typed code", async () => {
     const user = userEvent.setup();
     const applies: ApplyChangeRequest[] = [];

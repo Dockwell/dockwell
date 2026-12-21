@@ -393,6 +393,25 @@ func (ls *Leases) Commit(ctx context.Context, fn func(*store.Tx) error) error {
 	})
 }
 
+// Fence checks, in a transaction of the caller's, that every lease is still
+// this holder's and unexpired, and releases them as that transaction commits:
+// the rows stay locked until then, so the next holder reads what it wrote. It
+// lets a change outside the DNS writers, such as a revision the fleet guard
+// checked, commit under the leases it read DNS with (ADR 0147).
+func (ls *Leases) Fence(ctx context.Context, tx *store.Tx) error {
+	for _, l := range ls.rows {
+		if err := tx.FenceDNSLease(ctx, l, false); err != nil {
+			return err
+		}
+	}
+	for _, l := range ls.rows {
+		if err := tx.FenceDNSLease(ctx, l, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ActionResume records who released the restore hold.
 const ActionResume = "dns_provider.resume"
 

@@ -25,6 +25,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource/alert"
 	"github.com/dockwell/dockwell/internal/resource/backuppolicy"
 	"github.com/dockwell/dockwell/internal/resource/route"
+	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -119,6 +120,18 @@ func (s *signals) of(ctx context.Context, r rule) ([]finding, error) {
 		return s.cloudNeedsReview(ctx)
 	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
 		return nil, nil
+	case resourcev1.AlertRule_CONDITION_FLEET_UNPROVEN:
+		if s.e.FleetRefusals == nil {
+			return nil, nil
+		}
+		var out []finding
+		for _, r := range s.e.FleetRefusals() {
+			family := revision.FamilyName(r.Family)
+			out = append(out, finding{thing: "fleet-unproven:" + r.Summary + "/" + r.Domain + "/" + family, verdict: holds,
+				title:  r.Summary + " waits for a server that serves " + r.Domain + " over " + family,
+				detail: strings.TrimSuffix(r.Message, ".") + ". Open the plan to stop serving anyway.", subjectID: r.Domain, subjectName: r.Domain, path: trafficPathOf(r.Domain)})
+		}
+		return out, nil
 	case resourcev1.AlertRule_CONDITION_OWNER_DNS_STALE:
 		if s.e.OwnerDNS == nil {
 			return nil, nil

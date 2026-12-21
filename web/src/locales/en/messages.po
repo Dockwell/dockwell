@@ -913,6 +913,9 @@ msgstr "Added {name} to the tunnel {where}"
 msgid "Alert opened: {title}"
 msgstr "Alert opened: {title}"
 
+msgid "An automatic change waits for a server that serves {subject}"
+msgstr "An automatic change waits for a server that serves {subject}"
+
 msgid "An update of {subject} is out: {where}"
 msgstr "An update of {subject} is out: {where}"
 
@@ -2431,6 +2434,9 @@ msgstr "Add Dockwell's own catalog, following {branch}"
 
 msgid "Add a free test address to {name}"
 msgstr "Add a free test address to {name}"
+
+msgid "Add a replica of {name} beside its lost one"
+msgstr "Add a replica of {name} beside its lost one"
 
 msgid "Add a {engine} replica on {server}"
 msgstr "Add a {engine} replica on {server}"
@@ -4643,6 +4649,9 @@ msgstr "An app has an update"
 msgid "An app is down"
 msgstr "An app is down"
 
+msgid "An automatic change waits for a server to serve a domain"
+msgstr "An automatic change waits for a server to serve a domain"
+
 msgid "An uptime check fails"
 msgstr "An uptime check fails"
 
@@ -4913,6 +4922,9 @@ msgstr "Certificate renewal failed"
 
 msgid "Change failed"
 msgstr "Change failed"
+
+msgid "Change waits for a serving server"
+msgstr "Change waits for a serving server"
 
 msgid "Cloud server needs review"
 msgstr "Cloud server needs review"
@@ -14954,6 +14966,9 @@ msgstr "Stays on the server"
 msgid "Steps run one at a time on each server, servers side by side."
 msgstr "Steps run one at a time on each server, servers side by side."
 
+msgid "Stop serving anyway"
+msgstr "Stop serving anyway"
+
 msgid "Stopped {name} on {server}"
 msgstr "Stopped {name} on {server}"
 
@@ -17630,6 +17645,9 @@ msgstr "Client addresses are sent whole"
 msgid "Clients with their own settings need the new password."
 msgstr "Clients with their own settings need the new password."
 
+msgid "Cloudflare stops sending visitors to {server} once its record comes out."
+msgstr "Cloudflare stops sending visitors to {server} once its record comes out."
+
 msgid "Connect Cloudflare"
 msgstr "Connect Cloudflare"
 
@@ -17671,6 +17689,12 @@ msgstr "Developers can publish names in {zones} and prove the names they publish
 
 msgid "Docker cleanup permanently removes the selected Docker artifacts"
 msgstr "Docker cleanup permanently removes the selected Docker artifacts"
+
+msgid "Dockwell can't check IPv6 from the control server."
+msgstr "Dockwell can't check IPv6 from the control server."
+
+msgid "Dockwell can't tell whether its records are live, and no other server is shown to serve it."
+msgstr "Dockwell can't tell whether its records are live, and no other server is shown to serve it."
 
 msgid "Dockwell checks public DNS and proves the certificate by HTTP on every ingress."
 msgstr "Dockwell checks public DNS and proves the certificate by HTTP on every ingress."
@@ -18082,12 +18106,27 @@ msgstr "No committed writes are lost once the standby confirms synchronous repli
 msgid "No login or address limit found on the old proxy"
 msgstr "No login or address limit found on the old proxy"
 
+msgid "No other server has an address of that family."
+msgstr "No other server has an address of that family."
+
+msgid "No other server has passed two looks in a row in the last 15 s."
+msgstr "No other server has passed two looks in a row in the last 15 s."
+
+msgid "No other server reaches a replica this change keeps."
+msgstr "No other server reaches a replica this change keeps."
+
+msgid "No other server's record is live at its DNS provider."
+msgstr "No other server's record is live at its DNS provider."
+
 msgid "No pair has passed both relay tests yet."
 msgstr "No pair has passed both relay tests yet."
 
 #. placeholder {0}: server.serverName
 msgid "No rule allows the WireGuard tunnel {tunnels} on {0}"
 msgstr "No rule allows the WireGuard tunnel {tunnels} on {0}"
+
+msgid "No server would be left serving it."
+msgstr "No server would be left serving it."
 
 msgid "No tested path connects {firstServer} and {secondServer}"
 msgstr "No tested path connects {firstServer} and {secondServer}"
@@ -18197,6 +18236,9 @@ msgstr "Restores the distribution’s catch-up and delay settings"
 
 msgid "Revision {revision} ran different images of {image} on each server, so {name} runs what {image} is now"
 msgstr "Revision {revision} ran different images of {image} on each server, so {name} runs what {image} is now"
+
+msgid "Rolling it back would leave it with no server shown to serve it."
+msgstr "Rolling it back would leave it with no server shown to serve it."
 
 msgid "Rotate anyway gives it a new one, which cuts {apps} off until it's given that."
 msgstr "Rotate anyway gives it a new one, which cuts {apps} off until it's given that."
@@ -18514,6 +18556,9 @@ msgstr "This jail ignores every address on {0}, so it bans nobody"
 msgid "This jail never bans {never} on {0}"
 msgstr "This jail never bans {never} on {0}"
 
+msgid "This leaves {domain} without a server on {family}"
+msgstr "This leaves {domain} without a server on {family}"
+
 #. placeholder {0}: server.serverName
 msgid "This may cut off access to {0}"
 msgstr "This may cut off access to {0}"
@@ -18634,6 +18679,9 @@ msgstr "Visitors DNS sends to {ip} get no answer. Remove it from {domain}'s DNS 
 
 msgid "Visitors DNS still sends to {ip} get no answer."
 msgstr "Visitors DNS still sends to {ip} get no answer."
+
+msgid "Visitors may still be sent to it until its record comes out, and for up to {window} after as caches expire."
+msgstr "Visitors may still be sent to it until its record comes out, and for up to {window} after as caches expire."
 
 msgid "Volume data is deleted permanently and cannot be undone."
 msgstr "Volume data is deleted permanently and cannot be undone."
@@ -18760,6 +18808,14 @@ msgstr "the folder it runs from"
 msgid "the tag {0}"
 msgstr "the tag {0}"
 
+#. placeholder {0}: seconds / 3600
+msgid "{0, plural, one {# hour} other {# hours}}"
+msgstr "{0, plural, one {# hour} other {# hours}}"
+
+#. placeholder {0}: Math.ceil(seconds / 60)
+msgid "{0, plural, one {# minute} other {# minutes}}"
+msgstr "{0, plural, one {# minute} other {# minutes}}"
+
 #. placeholder {0}: all.length
 msgid "{0, plural, one {# resource} other {# resources}}"
 msgstr "{0, plural, one {# resource} other {# resources}}"
@@ -18865,6 +18921,9 @@ msgstr "{detail} for {path} isn't put back at {provider}"
 
 msgid "{domain} is served from {on}, each sending requests to the healthy replicas wherever they run."
 msgstr "{domain} is served from {on}, each sending requests to the healthy replicas wherever they run."
+
+msgid "{domain} keeps its servers as they are"
+msgstr "{domain} keeps its servers as they are"
 
 msgid "{domain} leaves Cloudflare's proxy for DNS-only records at {toProvider}"
 msgstr "{domain} leaves Cloudflare's proxy for DNS-only records at {toProvider}"
@@ -19144,6 +19203,9 @@ msgstr "{project} already runs {names}, and this deletes {deleted}"
 msgid "{role} on {db} ({value})"
 msgstr "{role} on {db} ({value})"
 
+msgid "{seconds, plural, one {# second} other {# seconds}}"
+msgstr "{seconds, plural, one {# second} other {# seconds}}"
+
 msgid "{serverShown} keeps {name}'s data for 7 days, then deletes it"
 msgstr "{serverShown} keeps {name}'s data for 7 days, then deletes it"
 
@@ -19179,6 +19241,9 @@ msgstr "{server} keeps serving {domain} until DNS stops pointing at it, then sto
 
 msgid "{server} may have held the administrator password for {database}"
 msgstr "{server} may have held the administrator password for {database}"
+
+msgid "{server} stops serving {domain} as this applies"
+msgstr "{server} stops serving {domain} as this applies"
 
 msgid "{server} waits for {domain}'s certificate."
 msgstr "{server} waits for {domain}'s certificate."
@@ -26769,6 +26834,12 @@ msgstr "Not serving yet"
 msgid "Not serving {domain} yet"
 msgstr "Not serving {domain} yet"
 
+msgid "Not shown over IPv6, as Dockwell can't check IPv6 from the control server"
+msgstr "Not shown over IPv6, as Dockwell can't check IPv6 from the control server"
+
+msgid "Not shown over every family: no two looks in a row in the last 15 s"
+msgstr "Not shown over every family: no two looks in a row in the last 15 s"
+
 msgid "Out while {name} is down"
 msgstr "Out while {name} is down"
 
@@ -26890,6 +26961,9 @@ msgstr "Shared certificate {siblingCertVisibleList} also covers names outside {s
 
 msgid "Shared certificate {siblingCertVisibleList} is still on {fromLabel} after {standaloneZone} switched to {toLabel}. Move zone {standaloneZone} or have an install admin update the certificate before finishing."
 msgstr "Shared certificate {siblingCertVisibleList} is still on {fromLabel} after {standaloneZone} switched to {toLabel}. Move zone {standaloneZone} or have an install admin update the certificate before finishing."
+
+msgid "Shown serving over {families} {seconds} s ago"
+msgstr "Shown serving over {families} {seconds} s ago"
 
 msgid "Switching {standaloneZone}'s nameservers now would take {siblingVisibleList} offline because they are still on {fromLabel}."
 msgstr "Switching {standaloneZone}'s nameservers now would take {siblingVisibleList} offline because they are still on {fromLabel}."

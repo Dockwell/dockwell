@@ -114,6 +114,8 @@ func many(r *resourcev1.AlertRule, alerts []store.Alert) string {
 		return fmt.Sprintf("%d databases had an automatic failover event", n)
 	case resourcev1.AlertRule_CONDITION_OWNER_DNS_STALE:
 		return fmt.Sprintf("%d domains need their DNS records checked", n)
+	case resourcev1.AlertRule_CONDITION_FLEET_UNPROVEN:
+		return fmt.Sprintf("%d automatic changes wait for a server to serve a domain", n)
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:
 		return fmt.Sprintf("%d DNS provider moves are waiting on someone", n)
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:

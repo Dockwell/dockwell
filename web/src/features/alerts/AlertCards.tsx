@@ -55,6 +55,7 @@ const MARK: Partial<Record<Condition, IconName>> = {
   [Condition.DNS_MOVE_STALLED]: "globe",
   [Condition.DNS_MOVE_COVERAGE]: "globe",
   [Condition.OWNER_DNS_STALE]: "globe",
+  [Condition.FLEET_UNPROVEN]: "globe",
   [Condition.DNS_MOVE_PARTIAL]: "globe",
   [Condition.DATABASE_FAILOVER]: "database",
 };

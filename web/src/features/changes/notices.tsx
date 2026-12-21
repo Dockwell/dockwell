@@ -1010,6 +1010,33 @@ export function useRisks(plan: Plan | undefined, applied = false, options?: Risk
     });
   }
 
+  // A fleet domain the plan leaves with no server shown to serve it in a family:
+  // it applies only as Stop serving anyway (ADR 0147).
+  if (!applied && plan.fleetOutage) {
+    for (const note of plan.notes) {
+      if (note.reason !== "fleet_outage") continue;
+      const [domain = "", family = "", why = ""] = note.names;
+      // Why, by the guard's reason, in the panel's words; its specifics, as the
+      // control plane says them, under How this works.
+      const words: Record<string, string> = {
+        ipv6_unchecked: t`Dockwell can't check IPv6 from the control server.`,
+        no_server: t`No server would be left serving it.`,
+        not_shown: t`No other server has passed two looks in a row in the last 15 s.`,
+        no_upstream: t`No other server reaches a replica this change keeps.`,
+        record_not_live: t`No other server's record is live at its DNS provider.`,
+        no_address: t`No other server has an address of that family.`,
+        uncertain: t`Dockwell can't tell whether its records are live, and no other server is shown to serve it.`,
+      };
+      const said = words[why];
+      out.push({
+        key: `fleet-outage-${domain}-${family}`,
+        title: t`This leaves ${domain} without a server on ${family}`,
+        detail: said ?? <MachineWords>{note.message}</MachineWords>,
+        ...(said ? { more: <MachineWords>{note.message}</MachineWords> } : {}),
+      });
+    }
+  }
+
   for (const server of plan.servers) {
     for (const step of server.steps) {
       const name = step.resource?.name ?? step.resourceId;
@@ -1272,6 +1299,8 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     // A redirect sent back is said in the cache line, and new checks in the asides.
     .filter((note) => !((note.reason === "drain_service" || note.reason === "drain_stop") && note.names.length >= 3))
     .filter((note) => note.reason !== "redirect_reversed" && note.reason !== "route_check")
+    // Said as a risk, at the top of the plan (ADR 0147).
+    .filter((note) => note.reason !== "fleet_outage")
     .filter((note) => (note.reason !== "volumes_stay" || rollingBack) && !namesItsManager(note))
     .sort((a, b) => Number(b.reason === "managed_elsewhere") - Number(a.reason === "managed_elsewhere"));
   const notes = worthWarning.map((note, i): Notice => {
@@ -1767,6 +1796,36 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
       case "owner_dns_remove": {
         const [domain, ip] = note.names;
         return { key, title: t`Remove ${ip} from ${domain}'s DNS first, or visitors sent there get no answer` };
+      }
+      // When visitors stop being sent to a server a change takes off a fleet
+      // domain, and a rollback that keeps a domain's servers (ADR 0147).
+      case "fleet_cache_window": {
+        const [domain = "", server = "", ttl = ""] = note.names;
+        if (!domain || !server) break;
+        const seconds = Number(ttl);
+        const window =
+          seconds >= 3600 && seconds % 3600 === 0
+            ? plural(seconds / 3600, { one: "# hour", other: "# hours" })
+            : seconds >= 60
+              ? plural(Math.ceil(seconds / 60), { one: "# minute", other: "# minutes" })
+              : plural(seconds, { one: "# second", other: "# seconds" });
+        return {
+          key,
+          title: t`${server} stops serving ${domain} as this applies`,
+          detail:
+            ttl === ""
+              ? t`Cloudflare stops sending visitors to ${server} once its record comes out.`
+              : t`Visitors may still be sent to it until its record comes out, and for up to ${window} after as caches expire.`,
+        };
+      }
+      case "fleet_rollback_kept": {
+        const [domain = ""] = note.names;
+        if (!domain) break;
+        return {
+          key,
+          title: t`${domain} keeps its servers as they are`,
+          detail: t`Rolling it back would leave it with no server shown to serve it.`,
+        };
       }
       case "owner_dns_departed": {
         const [domain, server] = note.names;

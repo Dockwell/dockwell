@@ -1084,6 +1084,7 @@ func Methods() []*apicli.Method {
 				{Path: "fingerprint", Help: "The fingerprint of the plan you reviewed. When set, the change applies only if its plan has it. A plan that destroys data, may cut off access, or lets two containers write to one place needs it."},
 				{Path: "proof", Help: "The proof from dockwell sessions finish-step-up, for applying this change. A plan that gives something as much as root on a server needs it, which is why no API token can apply one. Call without it first and use the action and target from StepUpNeeded. For a root change the target is \"chg_…:fingerprint\"."},
 				{Path: "acknowledge_stale_postgres", Help: "Type the first eight characters of the fingerprint to acknowledge a stale PostgreSQL standby."},
+				{Path: "accept_fleet_outage", Help: "Type the first eight characters of the fingerprint to accept the outage a plan with fleet_outage states: Stop serving anyway (ADR 0147)."},
 			},
 			Call: apicli.Unary[v1.ApplyChangeRequest, v1.ApplyChangeResponse](dockwellv1connect.ChangeServiceApplyChangeProcedure),
 		},

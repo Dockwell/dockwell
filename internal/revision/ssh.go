@@ -53,17 +53,15 @@ func (e *Engine) keepSSHRulePorts(ctx context.Context, c store.Change, server st
 			if err != nil {
 				return err
 			}
-			rev, err := tx.AddRevision(ctx, store.NewRevision{
+			// A firewall rule's port, on the server it's on: no route or service.
+			rev, err := writeRevision(ctx, keepsServing(tx), store.NewRevision{
 				ID: it.id, Kind: string(ref.Kind), Scope: ref.Scope, Name: ref.Name, Number: it.base + 1,
 				Spec: spec, Change: c.ID, Position: position, At: now,
-			})
+			}, true, []string{server}, now)
 			if err != nil {
 				return err
 			}
 			position++
-			if err := tx.PlaceRevision(ctx, rev.ID, rev.Revision, []string{server}, now); err != nil {
-				return err
-			}
 			if err := tx.SetDeploymentState(ctx, store.Deployment{
 				ResourceID: rev.ID, Revision: rev.Revision, Server: server, State: store.DeploymentLive, UpdatedAt: now,
 			}); err != nil {

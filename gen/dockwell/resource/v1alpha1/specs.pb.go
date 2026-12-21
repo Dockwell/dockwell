@@ -1777,6 +1777,10 @@ const (
 	// failed cleanup, has waited an hour for an admin's review while it may cost
 	// money (ADR 0146).
 	AlertRule_CONDITION_CLOUD_NEEDS_REVIEW AlertRule_Condition = 810
+	// A change Dockwell proposed on its own has been refused for 30 minutes, as
+	// it would leave a fleet domain with no server shown to serve it in an
+	// address family (ADR 0147).
+	AlertRule_CONDITION_FLEET_UNPROVEN AlertRule_Condition = 824
 )
 
 // Enum value maps for AlertRule_Condition.
@@ -1807,6 +1811,7 @@ var (
 		690: "CONDITION_DATABASE_FAILOVER",
 		770: "CONDITION_DRAIN_FAILING",
 		810: "CONDITION_CLOUD_NEEDS_REVIEW",
+		824: "CONDITION_FLEET_UNPROVEN",
 	}
 	AlertRule_Condition_value = map[string]int32{
 		"CONDITION_UNSPECIFIED":          0,
@@ -1834,6 +1839,7 @@ var (
 		"CONDITION_DATABASE_FAILOVER":    690,
 		"CONDITION_DRAIN_FAILING":        770,
 		"CONDITION_CLOUD_NEEDS_REVIEW":   810,
+		"CONDITION_FLEET_UNPROVEN":       824,
 	}
 )
 
@@ -19060,7 +19066,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\vTaskRequest\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x16\n" +
 	"\x06method\x18\x02 \x01(\tR\x06method\x12#\n" +
-	"\rexpect_status\x18\x03 \x01(\rR\fexpectStatus\"\xab\t\n" +
+	"\rexpect_status\x18\x03 \x01(\rR\fexpectStatus\"\xca\t\n" +
 	"\tAlertRule\x12M\n" +
 	"\tcondition\x18\x01 \x01(\x0e2/.dockwell.resource.v1alpha1.AlertRule.ConditionR\tcondition\x12\x1c\n" +
 	"\tthreshold\x18\x02 \x01(\rR\tthreshold\x12\x1a\n" +
@@ -19068,7 +19074,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\bseverity\x18\x04 \x01(\x0e2..dockwell.resource.v1alpha1.AlertRule.SeverityR\bseverity\x12\x1a\n" +
 	"\bchannels\x18\x05 \x03(\tR\bchannels\x12\x16\n" +
 	"\x06repeat\x18\x06 \x01(\tR\x06repeat\x12\x1a\n" +
-	"\bdisabled\x18\a \x01(\bR\bdisabled\"\xa5\x06\n" +
+	"\bdisabled\x18\a \x01(\bR\bdisabled\"\xc4\x06\n" +
 	"\tCondition\x12\x19\n" +
 	"\x15CONDITION_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x19CONDITION_OWNER_DNS_STALE\x10\x8c\x06\x12\x1a\n" +
@@ -19095,7 +19101,8 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x1eCONDITION_DATABASE_UNREACHABLE\x10\xa8\x05\x12 \n" +
 	"\x1bCONDITION_DATABASE_FAILOVER\x10\xb2\x05\x12\x1c\n" +
 	"\x17CONDITION_DRAIN_FAILING\x10\x82\x06\x12!\n" +
-	"\x1cCONDITION_CLOUD_NEEDS_REVIEW\x10\xaa\x06\"Q\n" +
+	"\x1cCONDITION_CLOUD_NEEDS_REVIEW\x10\xaa\x06\x12\x1d\n" +
+	"\x18CONDITION_FLEET_UNPROVEN\x10\xb8\x06\"Q\n" +
 	"\bSeverity\x12\x18\n" +
 	"\x14SEVERITY_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10SEVERITY_WARNING\x10\x01\x12\x15\n" +

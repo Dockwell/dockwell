@@ -14908,6 +14908,7 @@ components:
                         - CONDITION_DATABASE_FAILOVER
                         - CONDITION_DRAIN_FAILING
                         - CONDITION_CLOUD_NEEDS_REVIEW
+                        - CONDITION_FLEET_UNPROVEN
                     type: string
                     description: What the rule watches for, and how much it matters,
                         as it did when it fired.
@@ -15017,6 +15018,7 @@ components:
                         - CONDITION_DATABASE_FAILOVER
                         - CONDITION_DRAIN_FAILING
                         - CONDITION_CLOUD_NEEDS_REVIEW
+                        - CONDITION_FLEET_UNPROVEN
                     type: string
                     description: The built-in rule's condition, or unset for a rule
                         named by a person.
@@ -15523,6 +15525,7 @@ components:
                         - CONDITION_DATABASE_FAILOVER
                         - CONDITION_DRAIN_FAILING
                         - CONDITION_CLOUD_NEEDS_REVIEW
+                        - CONDITION_FLEET_UNPROVEN
                     type: string
                     description: What it watches for.
                     format: enum
@@ -15630,6 +15633,7 @@ components:
                         - CONDITION_DATABASE_FAILOVER
                         - CONDITION_DRAIN_FAILING
                         - CONDITION_CLOUD_NEEDS_REVIEW
+                        - CONDITION_FLEET_UNPROVEN
                     type: string
                     description: Message ID for the condition's title, independent
                         of the rule's name.
@@ -15739,6 +15743,11 @@ components:
                     type: string
                     description: Type the first eight characters of the fingerprint
                         to acknowledge a stale PostgreSQL standby.
+                acceptFleetOutage:
+                    type: string
+                    description: |-
+                        Type the first eight characters of the fingerprint to accept the outage a
+                         plan with fleet_outage states: Stop serving anyway (ADR 0147).
             description: ApplyChangeRequest names a planned change to apply.
         ApplyChangeResponse:
             type: object
@@ -28035,6 +28044,7 @@ components:
                         - CONDITION_DATABASE_FAILOVER
                         - CONDITION_DRAIN_FAILING
                         - CONDITION_CLOUD_NEEDS_REVIEW
+                        - CONDITION_FLEET_UNPROVEN
                     type: string
                     description: |-
                         What its title says, apart, for the panel to say in its own language: the
@@ -38064,6 +38074,12 @@ components:
                     description: |-
                         True when applying this plan arms or loosens automatic database failover,
                          requiring a fingerprint-bound passkey (ADR 0137, block 690 to 699).
+                fleetOutage:
+                    type: boolean
+                    description: |-
+                        True when applying it would leave a fleet domain with no server shown to
+                         serve it in an address family it serves now (ADR 0147). Its notes say what
+                         each such domain would lose. It applies only with accept_fleet_outage.
                 previewTeardown:
                     type: boolean
                     description: |-
@@ -50507,6 +50523,19 @@ components:
                 message:
                     type: string
                     description: For TRAFFIC_PROBLEM_INGRESS, what its agent says.
+                provenIpv4At:
+                    type: string
+                    description: |-
+                        When it was last shown to serve the domain over IPv4 and over IPv6, by two
+                         looks of that family in a row within 15 s (ADR 0147). Unset while it isn't.
+                    format: date-time
+                provenIpv6At:
+                    type: string
+                    format: date-time
+                unprovenReason:
+                    type: string
+                    description: Why it isn't shown to serve over a family it has
+                        an address of, in words.
             description: TrafficIngress is one ingress server for a fleet domain.
         TrafficLinkHold:
             type: object

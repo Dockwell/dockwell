@@ -742,6 +742,7 @@ func (h *Handler) buildTrafficPath(
 		ti.Problem, ti.Message = ingressProblem(srv, old, remotesClosed, known, healthy)
 		ti.Healthy = ti.Problem == dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_UNSPECIFIED ||
 			ti.Problem == dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_REMOTES_CLOSED && (!known || healthy)
+		h.provenOn(ti, plan.domain)
 		path.Ingress = append(path.Ingress, ti)
 	}
 	for iR := range plan.replicas {
@@ -1724,4 +1725,28 @@ func movable(pub *resourcev1.RoutePublish) bool {
 	}
 	way := pub.GetWay()
 	return pub.GetProvider() != "" && (way == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS || way == resourcev1.RouteWay_ROUTE_WAY_PROXY)
+}
+
+// provenOn says on ti when its server was last shown to serve domain over each
+// family it has an address of, as the fleet guard counts it, and why not where
+// it isn't (ADR 0147).
+func (h *Handler) provenOn(ti *dockwellv1.TrafficIngress, domain string) {
+	var has4, has6 bool
+	if h.Fleet != nil && h.Fleet.Records != nil && h.Fleet.Records.Addresses != nil {
+		for _, a := range h.Fleet.Records.Addresses()[ti.GetServerId()] {
+			has4, has6 = has4 || a.Unmap().Is4(), has6 || !a.Unmap().Is4()
+		}
+	}
+	if at, ok := h.Fleet.ShownAt(ti.GetServerId(), domain, fleetingress.IPv4); ok {
+		ti.ProvenIpv4At = timestamppb.New(at)
+	}
+	if at, ok := h.Fleet.ShownAt(ti.GetServerId(), domain, fleetingress.IPv6); ok {
+		ti.ProvenIpv6At = timestamppb.New(at)
+	}
+	switch {
+	case has6 && ti.ProvenIpv6At == nil && h.Fleet.IPv6Unchecked():
+		ti.UnprovenReason = "Dockwell can't check IPv6 from the control server"
+	case has4 && ti.ProvenIpv4At == nil || has6 && ti.ProvenIpv6At == nil:
+		ti.UnprovenReason = "It hasn't passed two looks in a row in the last 15 s"
+	}
 }

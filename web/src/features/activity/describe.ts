@@ -1582,6 +1582,8 @@ export function alertTitle(
       return i18n._(msg`${where} doesn't answer for ${subject}`);
     case AlertRule_Condition.OWNER_DNS_STALE:
       return i18n._(msg`${subject}'s DNS needs attention`);
+    case AlertRule_Condition.FLEET_UNPROVEN:
+      return i18n._(msg`An automatic change waits for a server that serves ${subject}`);
     case AlertRule_Condition.DNS_MOVE_PARTIAL:
       return server
         ? i18n._(msg`${where} doesn't answer for ${subject} on ${server}`)

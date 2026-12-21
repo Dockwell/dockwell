@@ -604,6 +604,7 @@ func New(cfg Config) (*Server, error) {
 	if cfg.fleetIngress != nil && cfg.publisher != nil {
 		cfg.fleetIngress.records.Recorder = cfg.publisher
 		cfg.fleetIngress.ownerDNS(&cfg)
+		cfg.fleetIngress.guard(&cfg)
 	}
 	var cloudManager *provision.Manager
 	if cfg.Store != nil && cfg.Secrets != nil && cfg.Changes != nil && cfg.Identity != nil && cfg.Fleet != nil && cfg.Agents != nil {
@@ -1299,6 +1300,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			if f.view.Owner != nil {
 				(*alertsOut).OwnerDNS = f.view.Owner.Problems
 			}
+			(*alertsOut).FleetRefusals = f.changes.FleetRefusals
 			(*alertsOut).FleetRecords = func(context.Context) []alerts.RecordsTrouble {
 				var out []alerts.RecordsTrouble
 				for _, t := range f.records.Troubles() {

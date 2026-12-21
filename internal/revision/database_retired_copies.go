@@ -239,10 +239,11 @@ func (e *Engine) RecordCloudServerDeletion(ctx context.Context, changeID, server
 			if slices.ContainsFunc(servers, func(server string) bool { return server != serverID }) {
 				continue
 			}
-			if _, err := tx.AddRevision(ctx, store.NewRevision{
+			// A retired volume's deletion: no route or service.
+			if _, err := writeRevision(ctx, keepsServing(tx), store.NewRevision{
 				Kind: row.Kind, Scope: row.Scope, Name: row.Name, ID: row.ID, Number: row.Revision + 1,
 				Change: changeID, At: e.now(),
-			}); err != nil {
+			}, false, nil, e.now()); err != nil {
 				return err
 			}
 		}

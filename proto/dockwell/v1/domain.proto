@@ -2164,6 +2164,12 @@ message TrafficIngress {
   bool stale = 7;
   // For TRAFFIC_PROBLEM_INGRESS, what its agent says.
   string message = 8;
+  // When it was last shown to serve the domain over IPv4 and over IPv6, by two
+  // looks of that family in a row within 15 s (ADR 0147). Unset while it isn't.
+  google.protobuf.Timestamp proven_ipv4_at = 821;
+  google.protobuf.Timestamp proven_ipv6_at = 822;
+  // Why it isn't shown to serve over a family it has an address of, in words.
+  string unproven_reason = 823;
 }
 
 // TrafficRoute is one route of a fleet domain.

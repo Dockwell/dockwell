@@ -555,6 +555,12 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
   [/^Clean up Docker artifacts$/, "", (_, i18n) => i18n._(msg`Clean up Docker artifacts`)],
   [/^Remove Docker build cache$/, "", (_, i18n) => i18n._(msg`Remove Docker build cache`)],
   [/^Replace lost replica of (\S+)$/, "k", ([, name = ""], i18n) => i18n._(msg`Replace lost replica of ${name}`)],
+  // Recovery's additive half, which the fleet guard lets go first (ADR 0147).
+  [
+    /^Add a replica of (\S+) beside its lost one$/,
+    "k",
+    ([, name = ""], i18n) => i18n._(msg`Add a replica of ${name} beside its lost one`),
+  ],
   [/^Disconnect Hetzner Cloud$/, "", (_, i18n) => i18n._(msg`Disconnect Hetzner Cloud`)],
   [
     /^Send (\S+) the certificate for (\S+)$/,

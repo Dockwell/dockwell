@@ -134,6 +134,15 @@ func (v *View) FamilyStanding(server, domain string, family Family) (healthy, kn
 	return v.Records.FamilyStanding(server, domain, family)
 }
 
+// ShownAt is when a server was last shown to serve a domain over family, for
+// the fleet guard's evidence on Traffic path (ADR 0147).
+func (v *View) ShownAt(server, domain string, family Family) (time.Time, bool) {
+	if v == nil || v.Records == nil {
+		return time.Time{}, false
+	}
+	return v.Records.ShownAt(server, domain, family)
+}
+
 // IPv6Unchecked says the control server checks no server's IPv6 address, as it
 // can't reach IPv6, so AAAA records follow the IPv4 check.
 func (v *View) IPv6Unchecked() bool {
