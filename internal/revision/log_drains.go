@@ -654,7 +654,11 @@ func admitServer(server string, list []placed) string {
 		return fmt.Sprintf("%s sends metrics for %d services on %s, and a drain sends them for at most %d. Choose fewer services, or turn off container metrics", list[which].name, list[which].need.Services, server, room)
 	case drain.TooManySeries:
 	}
-	return fmt.Sprintf("%s has room for about %d metric series a drain, and %s needs %d. Turn off container metrics, or choose fewer services", server, room, list[which].name, list[which].need.Entries)
+	fix := "Turn off container metrics, or choose fewer services"
+	if list[which].need.Services == 0 {
+		fix = "Turn off server metrics, or narrow this drain's servers"
+	}
+	return fmt.Sprintf("%s has room for about %d metric series a drain, and %s needs %d. %s", server, room, list[which].name, list[which].need.Entries, fix)
 }
 
 func boolRank(b bool) int {

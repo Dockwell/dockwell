@@ -446,6 +446,49 @@ func TestSeriesBounds(t *testing.T) {
 	}
 }
 
+func TestPlanFitsLongHostMetricNames(t *testing.T) {
+	st := hostStats(time.Hour, 4, 2, 2, 1)
+	st.Disks[0].MountPoint = "/" + strings.Repeat("界", 200)
+	st.DiskIo[0].Device = strings.Repeat("d", 200)
+	st.NetworkIo[0].Interface = strings.Repeat("n", 200)
+	devices := map[string]string{st.Disks[0].MountPoint: strings.Repeat("a", 300)}
+	for i, d := range st.Disks[1:] {
+		d.MountPoint = fmt.Sprintf("/%d/%s", i, strings.Repeat("m", 200))
+		devices[d.MountPoint] = strings.Repeat("b", 220)
+	}
+	// The other mounts appeared after the agent connected.
+	reported := &v.ServerInventory{Disks: []*v.Disk{{MountPoint: st.Disks[0].MountPoint, Device: devices[st.Disks[0].MountPoint]}}}
+	sources := []string{SourceHostMetrics}
+	need := NeedOf(HostInventory(st, reported), sources)
+	share := &Allowance{Cap: need.Bytes()}
+	f := Folder{Budget: share}
+	b := Buffer{Budget: share}
+	start := time.Unix(1800000000, 0)
+	var mono time.Duration
+	m := minute(t, &f, start, &mono, func(int) Sample {
+		return Sample{Host: st, Devices: devices, Own: []Own{{Source: SourceHostMetrics}}}
+	})
+	if m == nil || f.Refused {
+		t.Fatal("the folder refused series")
+	}
+	if lost, _ := b.Push(m); lost != 0 {
+		t.Fatal("the buffer lost the minute")
+	}
+	if total := share.Used() + Working(0, 0); total > need.Bytes() {
+		t.Fatalf("the plan needs %d bytes, the agent charged %d including working memory", need.Bytes(), total)
+	}
+	if room := Room(need.Bytes()-1, need); room >= need.Entries {
+		t.Fatalf("the smaller share reports room for %d of %d series", room, need.Entries)
+	}
+
+	short := hostStats(time.Hour, 1, 1, 1, 1)
+	reported = &v.ServerInventory{Disks: []*v.Disk{{MountPoint: short.Disks[0].MountPoint, Device: "/dev/sda"}}}
+	usual := NeedOf(Inventory{Filesystems: 1, Disks: 1, Interfaces: 1}, sources)
+	if got := NeedOf(HostInventory(short, reported), sources); got.Bytes() != usual.Bytes() {
+		t.Fatalf("short names need %d bytes, want the %d-byte minimum", got.Bytes(), usual.Bytes())
+	}
+}
+
 func TestBoundaryIntervalCounts(t *testing.T) {
 	// Samples at 30, 40, 50 and 60 s: the one at 60 s covers 50 to 60, in
 	// the first minute, which is then half covered and sent.

@@ -1452,7 +1452,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 					return drainexport.Inventory{}
 				}
 				st := srv.GetStats()
-				inv := drainexport.Inventory{Filesystems: len(st.GetDisks()), Disks: len(st.GetDiskIo()), Interfaces: len(st.GetNetworkIo())}
+				inv := drainexport.HostInventory(st, srv.GetInventory())
 				for _, id := range services {
 					replicas := 1
 					for _, u := range st.GetContainers() {

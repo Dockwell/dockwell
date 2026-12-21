@@ -722,8 +722,10 @@ func ratio(part, whole float64) float64 {
 	return part / whole
 }
 
+const maxMetricAttributeBytes = 256
+
 // cut bounds an attribute taken from the server, such as a mount point.
-func cut(s string) string { return s[:min(len(s), 256)] }
+func cut(s string) string { return s[:min(len(s), maxMetricAttributeBytes)] }
 
 // Buffer keeps a drain's closed minutes while they wait to be sent: at most
 // MinuteBuffer of them, each reserved from the drain's share as it's kept
@@ -785,7 +787,8 @@ func Lost(through, first int64) uint64 {
 type Inventory struct {
 	Filesystems, Disks, Interfaces int
 	// Replicas holds the replica count of each service the drain reads here.
-	Replicas []int
+	Replicas            []int
+	hostDescriptorBytes int
 }
 
 // Series counts what one server sends a drain each minute, as the agent
