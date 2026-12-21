@@ -217,7 +217,7 @@ func unprovenDelete(provider string) string {
 // server Dockwell recorded there (ADR 0146). The receipts keep the account
 // they were made under, so a disconnect and a reconnect can't move them to
 // another one.
-func (m *Manager) checkAccount(ctx context.Context, provider, token string, retiring []string) (Check, error) {
+func (m *Manager) checkAccount(ctx context.Context, provider, token string, retiring []*spec.CloudRetire) (Check, error) {
 	p := m.serversFor(provider, token)
 	check, err := p.Check(ctx)
 	if err != nil {
@@ -238,8 +238,9 @@ func (m *Manager) checkAccount(ctx context.Context, provider, token string, reti
 	if err != nil {
 		return Check{}, err
 	}
-	// What a plan retires binds nothing and needs no reading.
-	assets = slices.DeleteFunc(assets, func(a store.CloudAsset) bool { return slices.Contains(retiring, a.ResourceID) })
+	// What a plan retires binds nothing and needs no reading, while it's still
+	// as the plan read it: one that moved since is checked as any other.
+	assets = slices.DeleteFunc(assets, func(a store.CloudAsset) bool { return pinned(retiring, a) })
 	if check.Account.Binding == "" {
 		if err := unboundAccount(provider, assets); err != nil {
 			return Check{}, err
@@ -247,7 +248,7 @@ func (m *Manager) checkAccount(ctx context.Context, provider, token string, reti
 	}
 	for i := range assets {
 		a := &assets[i]
-		if a.State == stateClosed {
+		if settled(*a) {
 			continue
 		}
 		if a.Account != "" && a.Account != check.Account.Binding {
@@ -294,7 +295,7 @@ func (m *Manager) checkProjectCommitAt(ctx context.Context, provider string, s *
 			// a disconnect, that a later connection is the same account: its
 			// search is suspended rather than run under another (ADR 0146).
 			for i := range all {
-				if a := all[i]; providerOf(a) == provider && a.State == stateClosed && a.Account == "" {
+				if a := all[i]; providerOf(a) == provider && settled(a) && a.Account == "" {
 					a.Account = suspendedAccount
 					if err := tx.PutCloudAsset(ctx, a); err != nil {
 						return err
@@ -311,7 +312,39 @@ func (m *Manager) checkProjectCommitAt(ctx context.Context, provider string, s *
 	if s.GetAccountId() != check.Account.Binding {
 		return nil, fault.New(revision.ErrStale, "the token reaches another %s account than it did when the plan was made. Review a new plan", Title(provider))
 	}
-	return nil, nil
+	_, current, err := m.projectAt(ctx, provider, true)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	if check.Account.Binding != "" || current.GetApiToken() == s.GetApiToken() {
+		return nil, nil
+	}
+	return func(tx *store.Tx) error { return suspendUnproven(ctx, tx, provider, nil) }, nil
+}
+
+// suspendUnproven marks the retired receipts at a provider with no account ID
+// as of an unproven account when a new token reaches one nothing Dockwell
+// still holds there binds: what that token can't see isn't gone, so it never
+// closes them (ADR 0146).
+func suspendUnproven(ctx context.Context, tx *store.Tx, provider string, retiring []*spec.CloudRetire) error {
+	all, err := tx.CloudAssets(ctx, string(cloud.ServerKind))
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(all, func(a store.CloudAsset) bool {
+		return providerOf(a) == provider && a.ProviderKey != "" && !settled(a) && !pinned(retiring, a)
+	}) {
+		return nil
+	}
+	for i := range all {
+		if a := all[i]; providerOf(a) == provider && (a.State == stateRetired || pinned(retiring, a)) && a.Account == "" {
+			a.Account = suspendedAccount
+			if err := tx.PutCloudAsset(ctx, a); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // suspendedAccount marks a receipt whose account a disconnect left unproven:
@@ -329,6 +362,20 @@ func open(a store.CloudAsset) bool {
 		return true
 	}
 	return false
+}
+
+// settled reports a receipt Dockwell no longer acts on: closed, or retired
+// under a revoked key. Neither binds an account nor blocks a key (ADR 0146).
+func settled(a store.CloudAsset) bool {
+	return a.State == stateClosed || a.State == stateRetired
+}
+
+// pinned reports a receipt a retirement names, still at the version its plan
+// read.
+func pinned(retiring []*spec.CloudRetire, a store.CloudAsset) bool {
+	return slices.ContainsFunc(retiring, func(r *spec.CloudRetire) bool {
+		return r.GetReceipt() == a.ResourceID && r.GetVersion() == a.Version
+	})
 }
 
 // refuseWhileOpen refuses disconnecting a provider while a receipt there is
@@ -392,6 +439,8 @@ func (m *Manager) Accounts(ctx context.Context) (*api.ListCloudAccountsResponse,
 				summary.NeedsReview++
 			case a.State == stateUnsure || a.State == stateDeleting:
 				summary.NeedsReview++
+			case a.State == stateRetired:
+				summary.Retired++
 			}
 		}
 		out.Providers = append(out.Providers, summary)
@@ -701,7 +750,7 @@ func (m *Manager) receiptOf(ctx context.Context, serverID string) (store.CloudAs
 // account ID is unresolved and no server Dockwell recorded there binds the
 // account: nothing would tell which account the key reaches (ADR 0146).
 func unboundAccount(provider string, assets []store.CloudAsset) error {
-	if slices.ContainsFunc(assets, func(a store.CloudAsset) bool { return a.ProviderKey != "" && a.State != stateClosed }) {
+	if slices.ContainsFunc(assets, func(a store.CloudAsset) bool { return a.ProviderKey != "" && !settled(a) }) {
 		return nil
 	}
 	if i := slices.IndexFunc(assets, open); i >= 0 {
@@ -718,7 +767,7 @@ func (m *Manager) bound(ctx context.Context, provider string, check Check) bool 
 		return true
 	}
 	assets, err := m.assetsAt(ctx, provider)
-	return err == nil && slices.ContainsFunc(assets, func(a store.CloudAsset) bool { return a.ProviderKey != "" && a.State != stateClosed })
+	return err == nil && slices.ContainsFunc(assets, func(a store.CloudAsset) bool { return a.ProviderKey != "" && !settled(a) })
 }
 
 // connectWords are each provider's change summaries, as literals the panel
@@ -743,7 +792,7 @@ func (m *Manager) planRetire(ctx context.Context, req *api.PlanCloudProjectReque
 	if err != nil {
 		return nil, err
 	}
-	var retire []string
+	var retire []*spec.CloudRetire
 	var notes []revision.Note
 	ref, err := m.ref(ctx, cloud.ProjectKind, provider)
 	if err != nil {
@@ -754,7 +803,8 @@ func (m *Manager) planRetire(ctx context.Context, req *api.PlanCloudProjectReque
 		if !open(*a) {
 			continue
 		}
-		retire = append(retire, a.ResourceID)
+		// Each at the version read here, which the plan's fingerprint covers.
+		retire = append(retire, &spec.CloudRetire{Receipt: a.ResourceID, Version: a.Version})
 		what := "its create's outcome is unknown"
 		if known := union(ids(a.PendingDelete), []string{a.ProviderKey}); len(known) > 0 {
 			what = title + " server " + strings.Join(known, ", ")
@@ -801,23 +851,42 @@ func (m *Manager) checkRetireCommit(ctx context.Context, provider string, s *spe
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
-	if current.GetApiToken() != s.GetApiToken() {
-		if _, err := m.checkAccount(ctx, provider, s.GetApiToken(), s.GetRetire()); err != nil {
+	stale := func(a store.CloudAsset, err error, r *spec.CloudRetire) error {
+		if errors.Is(err, store.ErrNotFound) {
+			return fault.New(revision.ErrStale, "a receipt this retirement names is gone. Review a new plan")
+		}
+		if err != nil {
+			return err
+		}
+		if a.Version != r.GetVersion() || !open(a) {
+			return fault.New(revision.ErrStale, "%s at %s changed since review. Review a new plan", a.Name, Title(provider))
+		}
+		return nil
+	}
+	for _, r := range s.GetRetire() {
+		a, err := m.asset(ctx, r.GetReceipt())
+		if err := stale(a, err, r); err != nil {
 			return nil, err
 		}
 	}
+	// A new token proves the account only by an account ID, or by reading a
+	// server Dockwell recorded there that stays in its hands.
+	unproven := false
+	if current.GetApiToken() != s.GetApiToken() {
+		check, err := m.checkAccount(ctx, provider, s.GetApiToken(), s.GetRetire())
+		if err != nil {
+			return nil, err
+		}
+		unproven = check.Account.Binding == ""
+	}
 	return func(tx *store.Tx) error {
 		now := time.Now().UTC().Truncate(time.Millisecond)
-		for _, receipt := range s.GetRetire() {
-			a, err := tx.CloudAsset(ctx, receipt)
-			if errors.Is(err, store.ErrNotFound) {
-				continue
-			}
-			if err != nil {
+		for _, r := range s.GetRetire() {
+			// Each exactly as the plan read it, or the plan is stale: what moved
+			// since may be a server that became ready, which no retirement hides.
+			a, err := tx.CloudAsset(ctx, r.GetReceipt())
+			if err := stale(a, err, r); err != nil {
 				return err
-			}
-			if !open(a) {
-				continue
 			}
 			if a.TokenID != "" {
 				if err := tx.ExpireJoinToken(ctx, a.TokenID, now); err != nil && !errors.Is(err, store.ErrConflict) && !errors.Is(err, store.ErrNotFound) {
@@ -829,6 +898,9 @@ func (m *Manager) checkRetireCommit(ctx context.Context, provider string, s *spe
 			if err := tx.PutCloudAsset(ctx, a); err != nil {
 				return err
 			}
+		}
+		if unproven {
+			return suspendUnproven(ctx, tx, provider, nil)
 		}
 		return nil
 	}, nil

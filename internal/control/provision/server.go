@@ -494,14 +494,18 @@ func (m *Manager) cleanupWith(ctx context.Context, change store.Change, a *store
 		if deletion != nil && a.FailedAt.IsZero() {
 			a.FailedAt = time.Now().UTC().Truncate(time.Millisecond)
 		}
-		return errors.Join(revoke, deletion, m.record(keep, *a))
+		return errors.Join(revoke, deletion, m.recordRun(keep, *a))
 	}
 	if !forget {
 		return nil
 	}
+	// A cleanup that landed on a receipt retired meanwhile is recorded on it.
+	if done, err := m.closeIfRetired(keep, a.ResourceID, []string{a.ProviderKey}); err != nil || done {
+		return err
+	}
 	if err := m.forget(keep, a.ResourceID); err != nil {
 		a.State = stateCleanup
-		return errors.Join(err, m.record(keep, *a))
+		return errors.Join(err, m.recordRun(keep, *a))
 	}
 	return nil
 }

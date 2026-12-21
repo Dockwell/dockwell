@@ -62,6 +62,9 @@ type fakeDO struct {
 	// hold, when set, holds a create's answer until it's closed; searchHold
 	// holds a tag search's the same way.
 	hold, searchHold chan struct{}
+	// readHold and deleteHold hold Vultr's read of one instance, and its
+	// delete, once each sends on reached.
+	readHold, deleteHold, reached chan struct{}
 	// createStatus and deleteStatus answer creates and deletes with that status
 	// instead; limitOnce answers the first create with a 429 and Retry-After.
 	createStatus, deleteStatus int

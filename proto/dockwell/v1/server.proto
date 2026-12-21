@@ -1744,7 +1744,7 @@ message ListCloudAccountsResponse {
 // CloudProviderSummary is what anyone who sees the fleet may know of a
 // provider: whether it's connected and how many servers there are Dockwell's.
 message CloudProviderSummary {
-  // "hetzner" or "digitalocean".
+  // "hetzner", "digitalocean" or "vultr".
   string provider = 1;
   bool connected = 2;
   // Servers Dockwell made there that it still records.
@@ -1758,6 +1758,9 @@ message CloudProviderSummary {
   // The control server's addresses, which a key's API access control must
   // allow, as Vultr's does. An admin's alone (ADR 0146).
   repeated string allow_from = 6;
+  // Receipts retired under a revoked key, whose servers may still be billed
+  // there, connected or not (ADR 0146).
+  int32 retired = 7;
 }
 
 // ListCloudCatalogRequest names the connected provider to read.

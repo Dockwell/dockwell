@@ -179,6 +179,16 @@ func (f *fakeDO) serveVultr(w http.ResponseWriter, r *http.Request) {
 			out(http.StatusNotFound, map[string]any{"error": "Invalid instance-id.", "status": 404})
 			return
 		}
+		hold := f.readHold
+		if r.Method == http.MethodDelete {
+			hold = f.deleteHold
+		}
+		if hold != nil {
+			f.mu.Unlock()
+			f.reached <- struct{}{}
+			<-hold
+			f.mu.Lock()
+		}
 		switch r.Method {
 		case http.MethodGet:
 			d.gets++

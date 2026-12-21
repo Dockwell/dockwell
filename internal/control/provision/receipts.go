@@ -261,9 +261,9 @@ func (m *Manager) applyCloudAt(ctx context.Context, provider string, change stor
 		defer cancel()
 		var deletion error
 		if a.State == stateCleanup && a.TokenID != "" && a.ServerID == "" {
-			deletion = m.cleanupAt(ctx, p, change, &a, false)
+			deletion = m.cleanupAt(ctx, p, change, &a, false, true)
 		} else if deletion = m.heldAfterRestore(ctx, a); deletion == nil {
-			deletion = deleteRecorded(ctx, p, &a)
+			deletion = m.deleteRecorded(ctx, p, &a, true)
 		}
 		if deletion != nil {
 			if errors.Is(deletion, context.Canceled) {
@@ -275,7 +275,16 @@ func (m *Manager) applyCloudAt(ctx context.Context, provider string, change stor
 			}
 			keep, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer done()
-			return errors.Join(fmt.Errorf("%s is still at %s and may still be billed. Review its deletion on the Servers page: %w", a.Name, Title(provider), revision.ErrCloudCleanup), deletion, m.record(keep, a))
+			// Only over the receipt as it was read: a retirement since stands.
+			record := m.DB.Update(keep, func(tx *store.Tx) error {
+				_, err := tx.PutCloudAssetIf(keep, a)
+				return err
+			})
+			return errors.Join(fmt.Errorf("%s is still at %s and may still be billed. Review its deletion on the Servers page: %w", a.Name, Title(provider), revision.ErrCloudCleanup), deletion, record)
+		}
+		// A delete that landed on a receipt retired meanwhile is recorded on it.
+		if done, err := m.closeIfRetired(ctx, a.ResourceID, []string{a.ProviderKey}); err != nil || done {
+			return err
 		}
 		return m.complete(ctx, a, change, "cloud_server.delete", true)
 	default:
@@ -338,7 +347,7 @@ func (m *Manager) runAt(ctx context.Context, p Servers, provider string, connect
 		return errors.Join(fmt.Errorf("%w. %s made nothing, and Dockwell revoked the join ticket", err, at),
 			m.cleanupWith(clean, change, &a, true, func() error { return nil }))
 	}
-	if cleanup := m.cleanupAt(clean, p, change, &a, true); cleanup != nil {
+	if cleanup := m.cleanupAt(clean, p, change, &a, true, false); cleanup != nil {
 		return errors.Join(err, cleanupError(a), cleanup)
 	}
 	return fmt.Errorf("%w. Dockwell cleaned up the %s server and its join ticket", err, at)
@@ -354,7 +363,7 @@ func (m *Manager) unsure(ctx context.Context, a *store.CloudAsset) error {
 	a.State = stateUnsure
 	keep, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer done()
-	if err := m.record(keep, *a); err != nil {
+	if err := m.recordRun(keep, *a); err != nil {
 		return errors.Join(unsureError(*a), err)
 	}
 	return unsureError(*a)
@@ -391,7 +400,7 @@ func (m *Manager) startAt(ctx context.Context, p Servers, change store.Change, a
 			return err
 		}
 		a.TokenID, a.ExpiresAt, a.AttemptedAt = ticket.TokenID, ticket.ExpiresAt, time.Now().UTC().Truncate(time.Millisecond)
-		if err := m.record(ctx, *a); err != nil {
+		if err := m.recordRun(ctx, *a); err != nil {
 			return err
 		}
 		data := cloudInit(a.Name, install, m.Releases, m.Version, ticket.Value, s.GetSshPublicKey(), s.GetSshKey() != "")
@@ -410,7 +419,7 @@ func (m *Manager) startAt(ctx context.Context, p Servers, change store.Change, a
 		if node.ID != "" {
 			a.ProviderKey, a.ProviderClaim = node.ID, node.ID
 			a.ActionID, _ = strconv.ParseInt(action, 10, 64)
-			if rerr := m.record(context.WithoutCancel(ctx), *a); rerr != nil {
+			if rerr := m.recordRun(context.WithoutCancel(ctx), *a); rerr != nil {
 				return errors.Join(err, rerr)
 			}
 		}
@@ -443,7 +452,7 @@ func (m *Manager) startAt(ctx context.Context, p Servers, change store.Change, a
 			if a.IPv4 == "" && a.IPv6 == "" {
 				return fmt.Errorf("the %s server has no public address to join from", at)
 			}
-			return m.record(ctx, *a)
+			return m.recordRun(ctx, *a)
 		}
 		if node.Status != "new" && node.Status != "" {
 			return fmt.Errorf("the new %s server didn't start", at)
@@ -456,12 +465,14 @@ func (m *Manager) startAt(ctx context.Context, p Servers, change store.Change, a
 
 // cleanupAt revokes a failed server's ticket, or the server that used it, and
 // deletes it by its recorded ID alone.
-func (m *Manager) cleanupAt(ctx context.Context, p Servers, change store.Change, a *store.CloudAsset, forget bool) error {
+// Pinned, its delete is sent only while the receipt is at the version a was
+// read at; a run's own cleanup, which wrote it since, isn't.
+func (m *Manager) cleanupAt(ctx context.Context, p Servers, change store.Change, a *store.CloudAsset, forget, pinned bool) error {
 	return m.cleanupWith(ctx, change, a, forget, func() error {
 		if err := m.heldAfterRestore(ctx, *a); err != nil {
 			return err
 		}
-		return deleteRecorded(ctx, p, a)
+		return m.deleteRecorded(ctx, p, a, pinned)
 	})
 }
 
@@ -487,7 +498,7 @@ func (m *Manager) heldAfterRestore(ctx context.Context, a store.CloudAsset) erro
 // deleteRecorded deletes the server whose ID the create's answer gave, after
 // reading it again and finding the marker still on it. It never searches the
 // marker for another server, and never deletes by tag (ADR 0146).
-func deleteRecorded(ctx context.Context, p Servers, a *store.CloudAsset) error {
+func (m *Manager) deleteRecorded(ctx context.Context, p Servers, a *store.CloudAsset, pinned bool) error {
 	at := Title(providerOf(*a))
 	if a.ProviderKey == "" {
 		if a.State == stateUnsure || !a.AttemptedAt.IsZero() {
@@ -504,6 +515,9 @@ func deleteRecorded(ctx context.Context, p Servers, a *store.CloudAsset) error {
 	}
 	if !found.Marked(a.Marker) {
 		return fmt.Errorf("%s at %s no longer has Dockwell's tag, so Dockwell won't delete it. Delete it at %s if it's yours to remove", a.Name, at, at)
+	}
+	if err := m.stillAt(ctx, *a, pinned); err != nil {
+		return err
 	}
 	action, err := p.DeleteServer(ctx, a.ProviderKey)
 	if errors.Is(err, ErrMissing) {
@@ -809,8 +823,11 @@ func (m *Manager) applyResolve(ctx context.Context, p Servers, change store.Chan
 // failed, and the error says the fact, what it costs and what to do.
 func (m *Manager) deletePending(ctx context.Context, p Servers, a store.CloudAsset) error {
 	at := Title(providerOf(a))
-	if err := m.heldAfterRestore(ctx, a); err != nil {
-		return err
+	// A resolution that deletes nothing closes whatever the hold.
+	if a.PendingDelete != "" {
+		if err := m.heldAfterRestore(ctx, a); err != nil {
+			return err
+		}
 	}
 	left := ids(a.PendingDelete)
 	var failure error
@@ -833,11 +850,19 @@ func (m *Manager) deletePending(ctx context.Context, p Servers, a store.CloudAss
 		// The first failure stands until DigitalOcean confirms the server gone.
 		next.FailedAt = time.Now().UTC().Truncate(time.Millisecond)
 	}
-	if err := m.DB.Update(context.WithoutCancel(ctx), func(tx *store.Tx) error {
-		_, err := tx.PutCloudAssetIf(ctx, next)
+	var written bool
+	if err := m.DB.Update(context.WithoutCancel(ctx), func(tx *store.Tx) (err error) {
+		written, err = tx.PutCloudAssetIf(ctx, next)
 		return err
 	}); err != nil {
 		return errors.Join(failure, err)
+	}
+	if !written {
+		// Retired since it was read: what was deleted is recorded on it.
+		gone := slices.DeleteFunc(ids(a.PendingDelete), func(id string) bool { return slices.Contains(left, id) })
+		if _, err := m.closeIfRetired(context.WithoutCancel(ctx), a.ResourceID, gone); err != nil {
+			return errors.Join(failure, err)
+		}
 	}
 	if failure != nil {
 		return fmt.Errorf("%s didn't confirm deleting %s server %s, so it may still be billed. Let the token delete servers, or delete it at %s; Dockwell tries again every hour and keeps it on the Servers page until it's gone: %w",
@@ -859,6 +884,9 @@ func (m *Manager) deleteMarked(ctx context.Context, p Servers, a store.CloudAsse
 	}
 	if !found.Marked(a.Marker) {
 		return fmt.Errorf("%s server %s no longer has %s's tag, so Dockwell won't delete it. Delete it at %s if it's yours to remove", at, serverID, a.Name, at)
+	}
+	if err := m.stillAt(ctx, a, true); err != nil {
+		return err
 	}
 	action, err := p.DeleteServer(ctx, serverID)
 	if errors.Is(err, ErrMissing) {
@@ -946,6 +974,12 @@ func (m *Manager) reconcile(ctx context.Context, now time.Time) {
 				continue
 			}
 			switch {
+			case a.State == stateRetired:
+				// Only a token of the account it was made in can say it's gone.
+				if connect() && a.Account == account {
+					m.confirmGone(ctx, p, a)
+				}
+				continue
 			case a.State == stateDeleting:
 				if !held && connect() {
 					if err := m.deletePending(ctx, p, a); err != nil {
@@ -987,6 +1021,108 @@ func (m *Manager) reconcile(ctx context.Context, now time.Time) {
 				m.putIf(ctx, next)
 			}
 		}
+	}
+}
+
+// retiredError says a receipt was retired while Dockwell held it, so nothing
+// more is sent for it.
+func retiredError(a store.CloudAsset) error {
+	at := Title(providerOf(a))
+	return fmt.Errorf("%s was retired at %s, so Dockwell won't delete it or record more of it, and it may still be billed. Check it at %s: %w",
+		a.Name, at, at, revision.ErrCloudCleanup)
+}
+
+// stillAt reads a receipt again just before a delete is sent at its provider:
+// none goes to one retired since, and, pinned, none to one written since it
+// was read, as a retirement may have (ADR 0146).
+func (m *Manager) stillAt(ctx context.Context, a store.CloudAsset, pinned bool) error {
+	at := Title(providerOf(a))
+	current, err := m.asset(ctx, a.ResourceID)
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("%s's record is gone, so Dockwell won't delete it at %s", a.Name, at)
+	}
+	if err != nil {
+		return err
+	}
+	if current.State == stateRetired {
+		return retiredError(current)
+	}
+	if pinned && current.Version != a.Version {
+		return fmt.Errorf("%s changed since Dockwell read it, so its delete at %s waits for the next try: %w", a.Name, at, revision.ErrCloudCleanup)
+	}
+	return nil
+}
+
+// recordRun records what a create's run learned, unless its receipt was
+// retired meanwhile: that stands, with a server ID the run learned, and the
+// run stops (ADR 0146).
+func (m *Manager) recordRun(ctx context.Context, a store.CloudAsset) error {
+	var retired *store.CloudAsset
+	err := m.DB.Update(ctx, func(tx *store.Tx) error {
+		current, err := tx.CloudAsset(ctx, a.ResourceID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err == nil && current.Kind == string(cloud.ServerKind) && current.State == stateRetired {
+			retired = &current
+			if a.ProviderKey == "" || current.ProviderKey != "" {
+				return nil
+			}
+			current.ProviderKey, current.ProviderClaim = a.ProviderKey, a.ProviderClaim
+			return tx.PutCloudAsset(ctx, current)
+		}
+		return tx.PutCloudAsset(ctx, a)
+	})
+	if err == nil && retired != nil {
+		return retiredError(*retired)
+	}
+	return err
+}
+
+// closeIfRetired records servers a delete confirmed gone on a receipt retired
+// since the delete was sent, and reports whether it was retired. Once none it
+// knew of is left, it closes: it no longer reads as maybe billed.
+func (m *Manager) closeIfRetired(ctx context.Context, receipt string, gone []string) (bool, error) {
+	var retired bool
+	err := m.DB.Update(ctx, func(tx *store.Tx) error {
+		a, err := tx.CloudAsset(ctx, receipt)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil || a.Kind != string(cloud.ServerKind) || a.State != stateRetired {
+			return err
+		}
+		retired = true
+		left := slices.DeleteFunc(ids(a.PendingDelete), func(id string) bool { return slices.Contains(gone, id) })
+		a.PendingDelete = strings.Join(left, ",")
+		if len(left) == 0 && (a.ProviderKey == "" || slices.Contains(gone, a.ProviderKey)) {
+			a.State = stateClosed
+		}
+		return tx.PutCloudAsset(ctx, a)
+	})
+	return retired, err
+}
+
+// confirmGone closes a retired receipt once a token of its own account answers
+// that every server it knew of is gone, by its ID, and finds none with its
+// tag. One with no ID to read stays in view (ADR 0146).
+func (m *Manager) confirmGone(ctx context.Context, p Servers, a store.CloudAsset) {
+	known := union([]string{a.ProviderKey}, ids(a.PendingDelete), ids(a.Configured))
+	if len(known) == 0 {
+		return
+	}
+	for _, serverID := range known {
+		if _, err := p.Server(ctx, serverID); !errors.Is(err, ErrMissing) {
+			return
+		}
+	}
+	if found, err := p.FindServers(ctx, a.Marker); err != nil || len(found) > 0 {
+		return
+	}
+	next := a
+	next.State = stateClosed
+	if m.putIf(ctx, next) {
+		m.log().InfoContext(ctx, "a retired cloud server is gone at its provider", slog.String("server", a.Name))
 	}
 }
 

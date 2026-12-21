@@ -3599,9 +3599,17 @@ message CloudProject {
   // The account the token reached when it was checked, which a new token must
   // reach too: DigitalOcean's team UUID, or its user's (ADR 0146).
   string account_id = 810;
-  // The receipts this revision retires, by their resources' IDs: Dockwell no
-  // longer looks for or deletes what they may have made (ADR 0146).
-  repeated string retire = 811;
+  // The receipts this revision retires: Dockwell no longer looks for or
+  // deletes what they may have made (ADR 0146).
+  repeated CloudRetire retire = 811;
+}
+
+// CloudRetire is one receipt a retirement closes, at the version its plan
+// read: one that moved since refuses the plan as stale (ADR 0146).
+message CloudRetire {
+  // The receipt's resource ID.
+  string receipt = 1;
+  int64 version = 2;
 }
 
 // CloudServerSpec is the reviewed specification of a provider-created server.

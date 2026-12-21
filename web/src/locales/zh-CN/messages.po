@@ -30574,6 +30574,9 @@ msgstr "存在期间由 {title} 计费：每小时 {hourly}。"
 msgid "Billed by {title} while it exists: {monthly} a month."
 msgstr "存在期间由 {title} 计费：每月 {monthly}。"
 
+msgid "Check at {title}"
+msgstr "在 {title} 查看"
+
 msgid "Delete at {title}"
 msgstr "在 {title} 删除"
 
@@ -30598,6 +30601,9 @@ msgstr "尚未找到。"
 msgid "Resolve {name}'s create"
 msgstr "处理 {name} 的创建"
 
+msgid "Retired, may still be billed"
+msgstr "已停用，可能仍在计费"
+
 msgid "Review closing it"
 msgstr "查看关闭计划"
 
@@ -30621,6 +30627,9 @@ msgstr "{name} 仍在 {title}"
 
 msgid "{name} was retired at {title}"
 msgstr "{name} 已在 {title} 停用"
+
+msgid "{retired} at {title}"
+msgstr "{title} 上 {retired} 项"
 
 msgid "{title} didn't say whether it created {name}"
 msgstr "{title} 未告知是否创建了 {name}"

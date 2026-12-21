@@ -20237,7 +20237,7 @@ components:
             properties:
                 provider:
                     type: string
-                    description: '"hetzner" or "digitalocean".'
+                    description: '"hetzner", "digitalocean" or "vultr".'
                 connected:
                     type: boolean
                 servers:
@@ -20263,6 +20263,12 @@ components:
                     description: |-
                         The control server's addresses, which a key's API access control must
                          allow, as Vultr's does. An admin's alone (ADR 0146).
+                retired:
+                    type: integer
+                    description: |-
+                        Receipts retired under a revoked key, whose servers may still be billed
+                         there, connected or not (ADR 0146).
+                    format: int32
             description: |-
                 CloudProviderSummary is what anyone who sees the fleet may know of a
                  provider: whether it's connected and how many servers there are Dockwell's.

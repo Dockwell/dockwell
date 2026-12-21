@@ -124,7 +124,8 @@ An install admin connects each in **Integrations**, as Hetzner is (ADR 0125), wi
 - **Unresolved creates block it** where the account is unbound, as on a Vultr account with no recorded server: "A create at Vultr is unresolved, so Dockwell can't tell which account the new key reaches. Resolve it first." Where the account is bound, an unresolved create stays for the admin under the new token.
 - The same checks run again as the plan commits, and again when an account is connected after a disconnect while receipts from the earlier connection remain.
 - Disconnecting ends the token's use. The servers keep running and billing, and the plan says so.
-- **Retiring what a revoked token can't check.** When the old token is revoked, nothing can read its open receipts, so they would block a new token and a disconnect for good. An admin can plan retiring them, with or without a new token, as one passkey-approved change to the `cloud.project`. Its plan says, for each, that the server may still exist and be billed at the provider and that Dockwell stops looking for it. It never adopts a server under the new token's account. It closes each receipt as `retired`, with an alert for seven days, and the connection can then be replaced or disconnected.
+- **Retiring what a revoked token can't check.** When the old token is revoked, nothing can read its open receipts, so they would block a new token and a disconnect for good. An admin can plan retiring them, with or without a new token, as one passkey-approved change to the `cloud.project`. Its plan says, for each, that the server may still exist and be billed at the provider and that Dockwell stops looking for it. It never adopts a server under the new token's account. Each receipt is pinned at the version its plan read, and a receipt that moved since makes the plan stale. It closes each as `retired`, with an alert for seven days, and the connection can then be replaced or disconnected.
+- **A retired receipt** binds no account and blocks no token. No delete is sent for it: each delete at a provider reads its receipt again first. It stays on Servers, connected or not, until a token proven to reach its account answers that each server it knew of is gone; a new token that nothing binds, as at Vultr with no other server, never proves that.
 - **A disconnect ends account continuity.** Closed receipts from before it are marked as of a disconnected connection, so a later connection's discovery never reopens them under another account.
 
 **Never ambient credentials.** Each client reads only the token its `cloud.project` holds. It never reads environment variables, `doctl` or `vultr-cli` config files, or instance metadata, as ADR 0143's Route 53 clients never do. A test fails on any `os.Getenv` in `provision` outside its tests.
@@ -278,9 +279,10 @@ Fields added to existing messages, and values added to existing enums, take 810 
   - `ListHetznerOptions` stays as it is: an admin's, with entry prices.
   - `CloudServer.hourly` 810 and `CloudServer.monthly` 811, the cost recorded at its plan.
   - `CloudServer.retired` 813, a receipt retired under a revoked token.
+  - `CloudProviderSummary.retired` 7, the count of retired receipts there.
 - `specs.proto`:
   - `CloudProject.account_id` 810, the account the token reached, which a rotation must match.
-  - `CloudProject.retire` 811, the receipts a retirement closes.
+  - `CloudProject.retire` 811, the receipts a retirement closes, each a `CloudRetire` (`receipt` 1, `version` 2).
   - `AlertRule.Condition.CONDITION_CLOUD_NEEDS_REVIEW` 810.
 - Migration `0096_cloud_providers.sql`: `cloud_assets.provider`, `provider_key`, `provider_claim` and `attempted_at`, and the unique index on server claims. It's next after main's 0095, and no open branch holds 0096; it takes main's next number if main moves first.
 - Roles: `PlanCloudProject`, `PlanResolveCloudCreate`, `ListCloudCatalog` and `ListCloudReview` are an install admin's, `ListCloudAccounts` a viewer's. All five go in `internal/control/testdata/roles.txt` and `web/src/features/auth/methods.ts`, and a role test pins that a viewer's answer holds no candidate, address, tag or cost.

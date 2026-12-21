@@ -30579,6 +30579,9 @@ msgstr "Billed by {title} while it exists: {hourly} an hour."
 msgid "Billed by {title} while it exists: {monthly} a month."
 msgstr "Billed by {title} while it exists: {monthly} a month."
 
+msgid "Check at {title}"
+msgstr "Check at {title}"
+
 msgid "Delete at {title}"
 msgstr "Delete at {title}"
 
@@ -30603,6 +30606,9 @@ msgstr "None found yet."
 msgid "Resolve {name}'s create"
 msgstr "Resolve {name}'s create"
 
+msgid "Retired, may still be billed"
+msgstr "Retired, may still be billed"
+
 msgid "Review closing it"
 msgstr "Review closing it"
 
@@ -30626,6 +30632,9 @@ msgstr "{name} is still at {title}"
 
 msgid "{name} was retired at {title}"
 msgstr "{name} was retired at {title}"
+
+msgid "{retired} at {title}"
+msgstr "{retired} at {title}"
 
 msgid "{title} didn't say whether it created {name}"
 msgstr "{title} didn't say whether it created {name}"

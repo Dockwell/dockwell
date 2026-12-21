@@ -7398,7 +7398,7 @@ func (x *ListCloudAccountsResponse) GetProviders() []*CloudProviderSummary {
 // provider: whether it's connected and how many servers there are Dockwell's.
 type CloudProviderSummary struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// "hetzner" or "digitalocean".
+	// "hetzner", "digitalocean" or "vultr".
 	Provider  string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
 	Connected bool   `protobuf:"varint,2,opt,name=connected,proto3" json:"connected,omitempty"`
 	// Servers Dockwell made there that it still records.
@@ -7411,7 +7411,10 @@ type CloudProviderSummary struct {
 	Kept int32 `protobuf:"varint,5,opt,name=kept,proto3" json:"kept,omitempty"`
 	// The control server's addresses, which a key's API access control must
 	// allow, as Vultr's does. An admin's alone (ADR 0146).
-	AllowFrom     []string `protobuf:"bytes,6,rep,name=allow_from,json=allowFrom,proto3" json:"allow_from,omitempty"`
+	AllowFrom []string `protobuf:"bytes,6,rep,name=allow_from,json=allowFrom,proto3" json:"allow_from,omitempty"`
+	// Receipts retired under a revoked key, whose servers may still be billed
+	// there, connected or not (ADR 0146).
+	Retired       int32 `protobuf:"varint,7,opt,name=retired,proto3" json:"retired,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7486,6 +7489,13 @@ func (x *CloudProviderSummary) GetAllowFrom() []string {
 		return x.AllowFrom
 	}
 	return nil
+}
+
+func (x *CloudProviderSummary) GetRetired() int32 {
+	if x != nil {
+		return x.Retired
+	}
+	return 0
 }
 
 // ListCloudCatalogRequest names the connected provider to read.
@@ -8919,7 +8929,7 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\aretired\x18\xad\x06 \x01(\bR\aretired\"\x1a\n" +
 	"\x18ListCloudAccountsRequest\"\\\n" +
 	"\x19ListCloudAccountsResponse\x12?\n" +
-	"\tproviders\x18\x01 \x03(\v2!.dockwell.v1.CloudProviderSummaryR\tproviders\"\xc0\x01\n" +
+	"\tproviders\x18\x01 \x03(\v2!.dockwell.v1.CloudProviderSummaryR\tproviders\"\xda\x01\n" +
 	"\x14CloudProviderSummary\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x1c\n" +
 	"\tconnected\x18\x02 \x01(\bR\tconnected\x12\x18\n" +
@@ -8927,7 +8937,8 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\fneeds_review\x18\x04 \x01(\x05R\vneedsReview\x12\x12\n" +
 	"\x04kept\x18\x05 \x01(\x05R\x04kept\x12\x1d\n" +
 	"\n" +
-	"allow_from\x18\x06 \x03(\tR\tallowFrom\"5\n" +
+	"allow_from\x18\x06 \x03(\tR\tallowFrom\x12\x18\n" +
+	"\aretired\x18\a \x01(\x05R\aretired\"5\n" +
 	"\x17ListCloudCatalogRequest\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\"\xcc\x02\n" +
 	"\x18ListCloudCatalogResponse\x12\x1a\n" +

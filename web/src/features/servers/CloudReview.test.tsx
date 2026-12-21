@@ -245,6 +245,40 @@ describe("a revoked key's open receipts can be retired (ADR 0146)", () => {
     expect(within(sheet).queryByRole("checkbox")).toBeNull();
   });
 
+  it("keeps a retired server on Servers when its provider is disconnected and nothing needs review, with where to check it", async () => {
+    const watch = feed<WatchServersResponse>();
+    watch.push(changed(aServer({ id: "srv_1", name: "hz-1" })), snapshotComplete);
+    renderAt("/servers", {
+      servers: {
+        watchServers: watch.stream,
+        listCloudAccounts: () => ({ providers: [{ provider: "vultr", connected: false, needsReview: 0, retired: 1 }] }),
+        listCloudReview: () => ({
+          servers: [{ provider: "vultr", name: "web-8", providerId: "inst-8", retired: true }],
+        }),
+        listHetznerOptions: () => ({ connected: false }),
+      },
+    });
+    await screen.findByText("web-8 was retired at Vultr");
+    expect(
+      screen.getByText("It may still exist at Vultr and be billed. Delete it there if you don't want it."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Check at Vultr" })).toHaveAttribute("href", "https://my.vultr.com/");
+  });
+
+  it("tells someone below an admin how many retired servers may still be billed, disconnected or not", async () => {
+    const watch = feed<WatchServersResponse>();
+    watch.push(changed(aServer({ id: "srv_1", name: "hz-1" })), snapshotComplete);
+    renderAt("/servers", {
+      auth: { getAuthState: () => authState({ user: create(UserSchema, { ...mira, role: Role.VIEWER }) }) },
+      servers: {
+        watchServers: watch.stream,
+        listCloudAccounts: () => ({ providers: [{ provider: "digitalocean", connected: false, retired: 2 }] }),
+      },
+    });
+    await screen.findByText("Retired, may still be billed");
+    expect(screen.getByText("2 at DigitalOcean")).toBeInTheDocument();
+  });
+
   it("shows a retired server apart, as maybe still billed, with no way to delete it from here", async () => {
     renderAt("/servers", {
       servers: {
