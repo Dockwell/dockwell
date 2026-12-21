@@ -4,17 +4,22 @@
 // what a change would cost each fleet domain it touches, from what's shown to
 // serve, what each ingress reaches, and what DNS holds, read live.
 //
-// It's conservative by construction. Whatever it can't show counts against the
-// change: a family it can't show is gone stays protected, a server it can't show
-// serves through what survives the change isn't proven, and a read that fails or
-// is too old proves nothing.
+// It's conservative by construction, and in two halves. Gathering reads: the
+// store's snapshot of what the change touches, and the evidence, each piece of
+// it keyed exactly (a look of one server's one address over one family at the
+// route paths it went to, an ingress's status as it read, a provider's records
+// at one zone). Deciding is one pure function of the two and the time, decide,
+// which matches each key a surviving server must hold exactly; whatever is
+// missing, unreadable, unresolved or out of date is unknown, and unknown
+// refuses. Planning and committing run the same decision; committing reads the
+// snapshot again from its own transaction, under the leases, and judges the
+// time as of then.
 package fleetguard
 
 import (
 	"cmp"
 	"context"
-	"fmt"
-	"net/netip"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -24,6 +29,8 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/control/fleetingress"
+	"github.com/dockwell/dockwell/internal/fault"
+	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
@@ -36,6 +43,14 @@ type DNSScope struct {
 	// Display is the provider's name as the product says it.
 	Display string
 }
+
+// zone is where a record is, whichever connection reads it: two connections to
+// one zone at one provider read the same records.
+func (s DNSScope) zone() zoneKey { return zoneKey{s.Kind, s.ZoneID} }
+
+type zoneKey struct{ kind, zoneID string }
+
+func (z zoneKey) String() string { return z.kind + "/" + z.zoneID }
 
 // LiveRecord is an A or AAAA record as its provider holds it now. ID is the
 // provider's own ID for it, where the provider has one.
@@ -51,21 +66,33 @@ type LiveDNS interface {
 	ScopeOf(ctx context.Context, provider, name string) (DNSScope, error)
 	// Read reads every A and AAAA record at name in scope, live.
 	Read(ctx context.Context, scope DNSScope, name string) ([]LiveRecord, error)
-	// Hold takes the leases of A and AAAA at name in each scope, in order, and runs
-	// fn with a fence that a commit's transaction calls: it fails once any lease is
-	// no longer the holder's, and releases them as the transaction commits.
+	// Hold takes the leases of A and AAAA at name in each scope, each lease once,
+	// in order, and runs fn with a fence that a commit's transaction calls: it
+	// fails once any lease is no longer the holder's, and releases them as the
+	// transaction commits.
 	Hold(ctx context.Context, name string, scopes []DNSScope, fn func(ctx context.Context, fence func(context.Context, *store.Tx) error) error) error
+}
+
+// Entry is a domain's Hetzner Cloud entry (ADR 0125), as the guard reads it: the
+// families it owns, and the servers eligible to be its targets now. Known is
+// false where the entry's targets can't be read.
+type Entry struct {
+	IPv4, IPv6 bool
+	Eligible   []string
+	Known      bool
 }
 
 // Guard is a revision.FleetProver.
 type Guard struct {
 	DB      *store.DB
 	Decoder fleetingress.Decoder
-	// Records holds each server's evidence, and its addresses and entries.
+	// Records holds each server's looks, and its addresses.
 	Records *fleetingress.Records
-	// Status reads an ingress server's fleet status, no older than the bound.
+	// Status reads an ingress server's fleet status, and when it read.
 	Status func(ctx context.Context, server string) (*agentv1.FleetStatusResult, time.Time, error)
 	DNS    LiveDNS
+	// Entry reads a domain's Hetzner entry; nil, or ok false, where it has none.
+	Entry func(ctx context.Context, domain string) (e Entry, ok bool, err error)
 	// Names are each server's name, by ID.
 	Names func() map[string]string
 	Now   func() time.Time
@@ -80,108 +107,212 @@ func (g *Guard) now() time.Time {
 	return time.Now()
 }
 
-func (g *Guard) name(id string) string {
+func (g *Guard) names() map[string]string {
 	if g.Names != nil {
-		if n := g.Names()[id]; n != "" {
-			return n
-		}
+		return g.Names()
 	}
-	return id
-}
-
-// route is one route of a fleet domain, before and after the change.
-type route struct {
-	id, environment, name string
-	before, after         *resourcev1.Route
-	placed, servers       []string
-}
-
-// domain is a fleet domain the change touches.
-type domain struct {
-	name   string
-	routes []*route
-	// receipts are what Dockwell wrote for its routes.
-	receipts []store.CloudflareRecord
-	// replicas are each route's service's servers before and after, by route ID.
-	replicasBefore, replicasAfter map[string][]string
+	return nil
 }
 
 // Outage is what the edits would cost each fleet domain they touch, read live
 // under no lease, as planning asks.
 func (g *Guard) Outage(ctx context.Context, edits []revision.FleetEdit) (*revision.FleetOutage, error) {
-	domains, err := g.touched(ctx, edits)
-	if err != nil || len(domains) == 0 {
+	var snap snapshot
+	err := g.DB.View(ctx, func(tx *store.Tx) (err error) {
+		snap, err = g.snapshot(ctx, tx, edits)
+		return err
+	})
+	if err != nil || len(snap.domains) == 0 {
 		return nil, err
 	}
-	out := &revision.FleetOutage{}
-	for _, d := range domains {
-		scopes := g.scopes(ctx, d)
-		live := map[DNSScope]liveRead{}
-		for _, sc := range scopes.all {
-			recs, err := g.DNS.Read(ctx, sc, d.name)
-			live[sc] = liveRead{records: recs, err: err}
-		}
-		g.judge(ctx, d, scopes, live, out)
-	}
-	return out, nil
+	ev := g.gather(ctx, snap)
+	g.observe(&ev)
+	return decide(snap, ev, g.now(), g.names()), nil
 }
 
 // Hold takes the leases of every record set the edits touch, reads each live,
-// and runs commit with what the change would cost.
-func (g *Guard) Hold(ctx context.Context, edits []revision.FleetEdit, commit func(ctx context.Context, outage *revision.FleetOutage, fence func(context.Context, *store.Tx) error) error) error {
-	domains, err := g.touched(ctx, edits)
-	if err != nil {
+// and runs commit with the judge its transaction calls.
+func (g *Guard) Hold(ctx context.Context, edits []revision.FleetEdit, commit func(ctx context.Context, judge func(context.Context, *store.Tx) (*revision.FleetOutage, error)) error) error {
+	var snap snapshot
+	if err := g.DB.View(ctx, func(tx *store.Tx) (err error) {
+		snap, err = g.snapshot(ctx, tx, edits)
+		return err
+	}); err != nil {
 		return err
 	}
-	if len(domains) == 0 {
-		return commit(ctx, nil, func(context.Context, *store.Tx) error { return nil })
+	if len(snap.domains) == 0 {
+		return commit(ctx, func(context.Context, *store.Tx) (*revision.FleetOutage, error) { return nil, nil })
 	}
-	slices.SortFunc(domains, func(a, b *domain) int { return strings.Compare(a.name, b.name) })
-	outage := &revision.FleetOutage{}
+	// Every scope a domain is read at is held: its receipts' and those it's
+	// published at after the change.
+	held := map[string][]DNSScope{}
+	for _, d := range snap.domains {
+		held[d.name] = g.leaseScopes(ctx, d)
+	}
+	names := make([]string, 0, len(snap.domains))
+	for _, d := range snap.domains {
+		names = append(names, d.name)
+	}
+	slices.Sort(names)
 	var fences []func(context.Context, *store.Tx) error
 	var hold func(ctx context.Context, i int) error
 	hold = func(ctx context.Context, i int) error {
-		if i == len(domains) {
-			return commit(ctx, outage, func(ctx context.Context, tx *store.Tx) error {
-				for _, f := range fences {
-					if err := f(ctx, tx); err != nil {
-						return err
-					}
-				}
-				return nil
+		if i < len(names) {
+			if len(held[names[i]]) == 0 {
+				return hold(ctx, i+1)
+			}
+			return g.DNS.Hold(ctx, names[i], held[names[i]], func(ctx context.Context, fence func(context.Context, *store.Tx) error) error {
+				fences = append(fences, fence)
+				return hold(ctx, i+1)
 			})
 		}
-		d := domains[i]
-		scopes := g.scopes(ctx, d)
-		read := func(ctx context.Context) {
-			live := map[DNSScope]liveRead{}
-			for _, sc := range scopes.all {
-				recs, err := g.DNS.Read(ctx, sc, d.name)
-				live[sc] = liveRead{records: recs, err: err}
+		// Under every lease: DNS and the ingresses read now.
+		ev := g.gather(ctx, snap)
+		return commit(ctx, func(ctx context.Context, tx *store.Tx) (*revision.FleetOutage, error) {
+			for _, f := range fences {
+				if err := f(ctx, tx); err != nil {
+					return nil, err
+				}
 			}
-			g.judge(ctx, d, scopes, live, outage)
-		}
-		if len(scopes.all) == 0 {
-			read(ctx)
-			return hold(ctx, i+1)
-		}
-		return g.DNS.Hold(ctx, d.name, scopes.all, func(ctx context.Context, fence func(context.Context, *store.Tx) error) error {
-			read(ctx)
-			fences = append(fences, fence)
-			return hold(ctx, i+1)
+			// What the change touches, read again in its own transaction.
+			again, err := g.snapshot(ctx, tx, edits)
+			if err != nil {
+				return nil, err
+			}
+			for _, d := range again.domains {
+				want, ok := held[d.name]
+				if !ok || slices.ContainsFunc(g.receiptScopes(d), func(sc DNSScope) bool {
+					return !slices.ContainsFunc(want, func(h DNSScope) bool { return h.zone() == sc.zone() })
+				}) {
+					return nil, fault.New(revision.ErrStale, "%s's DNS changed while this change was checked, so nothing changed. Apply it again", d.name)
+				}
+			}
+			now := ev
+			g.observe(&now)
+			return decide(again, now, g.now(), g.names()), nil
 		})
 	}
 	return hold(ctx, 0)
 }
 
-// touched reads the fleet domains the edits touch: one whose serving set shrinks,
-// through a route's servers or its service's, or whose publishing changes. Slice
-// 1 guards domains whose records Dockwell keeps; records you keep, and records
-// Dockwell doesn't keep, are slice 2's.
-func (g *Guard) touched(ctx context.Context, edits []revision.FleetEdit) ([]*domain, error) {
+// observe takes what the record keeper holds now: each server's looks, and its
+// addresses. It's in memory, so it's read last, as the decision is made.
+func (g *Guard) observe(ev *evidence) {
+	ev.looks = nil
+	if g.Records == nil {
+		return
+	}
+	for name := range ev.domains {
+		ev.looks = append(ev.looks, g.Records.Proofs(name)...)
+	}
+	if g.Records.Addresses != nil {
+		ev.addresses = g.Records.Addresses()
+	}
+	ev.noIPv6 = g.Records.IPv6Unchecked()
+}
+
+// receiptScopes are where Dockwell wrote d's records.
+func (g *Guard) receiptScopes(d *domain) []DNSScope {
+	var out []DNSScope
+	for i := range d.receipts {
+		row := &d.receipts[i]
+		if row.State == store.CloudflareGone {
+			continue
+		}
+		kind := cmp.Or(row.ProviderKind, dnsprovider.Cloudflare)
+		sc := DNSScope{Provider: row.Provider, Kind: kind, ZoneID: row.ZoneID, Display: dnsprovider.DisplayName(kind)}
+		if !slices.Contains(out, sc) {
+			out = append(out, sc)
+		}
+	}
+	return out
+}
+
+// leaseScopes are every connection and zone d is written at, now or after the
+// change, so the writers of each are fenced.
+func (g *Guard) leaseScopes(ctx context.Context, d *domain) []DNSScope {
+	out := g.receiptScopes(d)
+	for _, provider := range d.publishers {
+		if sc, err := g.DNS.ScopeOf(ctx, provider, d.name); err == nil && !slices.Contains(out, sc) {
+			out = append(out, sc)
+		}
+	}
+	return out
+}
+
+// gather reads the evidence the decision needs, but for what the record keeper
+// holds in memory, which observe reads as the decision is made.
+func (g *Guard) gather(ctx context.Context, snap snapshot) evidence {
+	ev := evidence{
+		domains:  map[string]domainEvidence{},
+		statuses: map[string]statusRead{},
+		live:     map[zoneKey]liveRead{},
+	}
+	servers := map[string]bool{}
+	for _, d := range snap.domains {
+		de := domainEvidence{after: map[zoneKey]bool{}}
+		read := map[zoneKey]DNSScope{}
+		for _, sc := range g.receiptScopes(d) {
+			if _, ok := read[sc.zone()]; !ok {
+				read[sc.zone()] = sc
+			}
+		}
+		for _, provider := range d.publishers {
+			sc, err := g.DNS.ScopeOf(ctx, provider, d.name)
+			if err != nil {
+				de.failed = append(de.failed, provider)
+				continue
+			}
+			de.after[sc.zone()] = true
+			read[sc.zone()] = sc
+		}
+		for z, sc := range read {
+			de.zones = append(de.zones, z)
+			if _, ok := ev.live[z]; ok {
+				continue
+			}
+			recs, err := g.DNS.Read(ctx, sc, d.name)
+			ev.live[z] = liveRead{records: recs, err: err, display: sc.Display}
+		}
+		slices.SortFunc(de.zones, func(a, b zoneKey) int { return strings.Compare(a.String(), b.String()) })
+		if g.Entry != nil {
+			e, ok, err := g.Entry(ctx, d.name)
+			switch {
+			case err != nil:
+				de.entry, de.hasEntry = Entry{IPv4: true, IPv6: true}, true
+			case ok:
+				de.entry, de.hasEntry = e, true
+			}
+		}
+		ev.domains[d.name] = de
+		for _, s := range d.serving(true) {
+			servers[s] = true
+		}
+	}
+	for s := range servers {
+		if g.Status == nil {
+			ev.statuses[s] = statusRead{err: errors.New("no fleet status")}
+			continue
+		}
+		res, at, err := g.Status(ctx, s)
+		ev.statuses[s] = statusRead{result: res, at: at, err: err}
+	}
+	return ev
+}
+
+// snapshot reads, in tx, the fleet domains the edits touch and what they hold:
+// their routes before and after, the receipts of what Dockwell wrote for them,
+// the writes it began and hasn't settled, and each route's service's servers
+// before and after. A domain is touched when its serving set shrinks, through a
+// route's servers or spec, its service's placement or run intent, or a cordon
+// of a server its entry sends to; or when where or how it's published changes.
+// Slice 1 guards a domain whose records Dockwell keeps before the change, the
+// change that releases them included.
+func (g *Guard) snapshot(ctx context.Context, tx *store.Tx, edits []revision.FleetEdit) (snapshot, error) {
 	byRoute := map[string]*revision.FleetEdit{}
 	type svcKey struct{ env, name string }
 	bySvc := map[svcKey]*revision.FleetEdit{}
+	cordoned := map[string]bool{}
 	for i := range edits {
 		ed := &edits[i]
 		switch ed.Ref.Kind {
@@ -189,146 +320,151 @@ func (g *Guard) touched(ctx context.Context, edits []revision.FleetEdit) ([]*dom
 			byRoute[ed.ID] = ed
 		case "service":
 			bySvc[svcKey{ed.Ref.Scope, ed.Ref.Name}] = ed
+		case "server.host":
+			cordoned[ed.Ref.Scope] = true
 		}
 	}
 	all := map[string]*domain{}
-	shrinks := map[string]bool{}
-	err := g.DB.View(ctx, func(tx *store.Tx) error {
-		stored, err := tx.ListKind(ctx, "route")
-		if err != nil {
-			return err
+	add := func(r *route) {
+		name := strings.ToLower(cmp.Or(r.before.GetDomain(), r.after.GetDomain()))
+		if name == "" {
+			return
 		}
-		seen := map[string]bool{}
-		add := func(r *route) {
-			name := strings.ToLower(routeDomainOf(r))
-			if name == "" {
-				return
-			}
-			d := all[name]
-			if d == nil {
-				d = &domain{name: name, replicasBefore: map[string][]string{}, replicasAfter: map[string][]string{}}
-				all[name] = d
-			}
-			d.routes = append(d.routes, r)
+		d := all[name]
+		if d == nil {
+			d = &domain{name: name, replicasBefore: map[string][]string{}, replicasAfter: map[string][]string{}, cordoned: cordoned}
+			all[name] = d
 		}
-		for i := range stored {
-			s := &stored[i]
-			seen[s.ID] = true
-			var before *resourcev1.Route
-			var placed []string
-			if s.Spec != nil {
-				spec, err := g.Decoder.Decode(ctx, tx, store.InRevision(s.ID, s.Kind, s.Revision), s.Spec)
-				if err != nil {
-					return err
-				}
-				before, _ = spec.(*resourcev1.Route)
-				if placed, err = tx.Placement(ctx, s.ID, s.Revision); err != nil {
-					return err
-				}
+		d.routes = append(d.routes, r)
+	}
+	stored, err := tx.ListKind(ctx, "route")
+	if err != nil {
+		return snapshot{}, err
+	}
+	seen := map[string]bool{}
+	for i := range stored {
+		s := &stored[i]
+		seen[s.ID] = true
+		var before *resourcev1.Route
+		var placed []string
+		if s.Spec != nil {
+			spec, err := g.Decoder.Decode(ctx, tx, store.InRevision(s.ID, s.Kind, s.Revision), s.Spec)
+			if err != nil {
+				return snapshot{}, err
 			}
-			r := &route{id: s.ID, environment: s.Scope, name: s.Name, before: before, after: before, placed: placed, servers: placed}
-			if ed, ok := byRoute[s.ID]; ok {
-				r.after, _ = ed.After.(*resourcev1.Route)
-				r.servers = ed.Servers
+			before, _ = spec.(*resourcev1.Route)
+			if placed, err = tx.Placement(ctx, s.ID, s.Revision); err != nil {
+				return snapshot{}, err
 			}
-			if r.before == nil && r.after == nil {
-				continue
-			}
+		}
+		r := &route{id: s.ID, environment: s.Scope, name: s.Name, before: before, after: before, placed: placed, servers: placed}
+		if ed, ok := byRoute[s.ID]; ok {
+			r.after, _ = ed.After.(*resourcev1.Route)
+			r.servers = ed.Servers
+		}
+		if r.before != nil || r.after != nil {
 			add(r)
 		}
-		for id, ed := range byRoute {
-			if seen[id] {
-				continue
-			}
-			after, _ := ed.After.(*resourcev1.Route)
-			if after != nil {
-				add(&route{id: id, environment: ed.Ref.Scope, name: ed.Ref.Name, after: after, servers: ed.Servers})
-			}
-		}
-		for name, d := range all {
-			fleet := false
-			for _, r := range d.routes {
-				fleet = fleet || r.before.GetFleet() != nil
-			}
-			if !fleet {
-				delete(all, name)
-				continue
-			}
-			for _, r := range d.routes {
-				svc := cmp.Or(r.before.GetService(), r.after.GetService())
-				var before []string
-				if row, err := tx.GetResource(ctx, "service", r.environment, svc); err == nil && row.Spec != nil {
-					if before, err = tx.Placement(ctx, row.ID, row.Revision); err != nil {
-						return err
-					}
-				}
-				after := before
-				if ed, ok := bySvc[svcKey{r.environment, svc}]; ok {
-					after = ed.Servers
-					if ed.After == nil {
-						after = nil
-					}
-				}
-				d.replicasBefore[r.id], d.replicasAfter[r.id] = before, after
-				if r.after.GetService() != r.before.GetService() && r.before != nil && r.after != nil {
-					d.replicasAfter[r.id] = nil
-					if row, err := tx.GetResource(ctx, "service", r.environment, r.after.GetService()); err == nil && row.Spec != nil {
-						if d.replicasAfter[r.id], err = tx.Placement(ctx, row.ID, row.Revision); err != nil {
-							return err
-						}
-					}
-				}
-				if shrinksRoute(r) || lost(before, d.replicasAfter[r.id]) {
-					shrinks[name] = true
-				}
-				rows, err := tx.CloudflareRecordsOf(ctx, r.id)
-				if err != nil {
-					return err
-				}
-				for i := range rows {
-					if row := &rows[i]; (row.Type == "A" || row.Type == "AAAA") && strings.EqualFold(row.Name, d.name) {
-						d.receipts = append(d.receipts, *row)
-					}
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
-	var out []*domain
-	for name, d := range all {
-		if !shrinks[name] || ownerKept(d) {
+	for id, ed := range byRoute {
+		if after, _ := ed.After.(*resourcev1.Route); !seen[id] && after != nil {
+			add(&route{id: id, environment: ed.Ref.Scope, name: ed.Ref.Name, after: after, servers: ed.Servers})
+		}
+	}
+	var out snapshot
+	for _, d := range all {
+		if !d.keptByDockwell() {
 			continue
 		}
-		// A change after which no route publishes the domain at all isn't a
+		shrinks, byCordon := false, false
+		for _, r := range d.routes {
+			svcBefore, svcAfter := r.before.GetService(), r.after.GetService()
+			before, err := placementOf(ctx, tx, r.environment, cmp.Or(svcBefore, svcAfter))
+			if err != nil {
+				return snapshot{}, err
+			}
+			after := before
+			if ed, ok := bySvc[svcKey{r.environment, cmp.Or(svcAfter, svcBefore)}]; ok {
+				after = ed.Servers
+				if ed.After == nil || !asksToRun(ed.After) {
+					after = nil
+				}
+			}
+			if svcAfter != "" && svcAfter != svcBefore && r.before != nil {
+				if after, err = placementOf(ctx, tx, r.environment, svcAfter); err != nil {
+					return snapshot{}, err
+				}
+			}
+			d.replicasBefore[r.id], d.replicasAfter[r.id] = before, after
+			if shrinksRoute(r) || lost(before, after) {
+				shrinks = true
+			} else if slices.ContainsFunc(r.placed, func(s string) bool { return cordoned[s] }) {
+				byCordon = true
+			}
+			rows, err := tx.CloudflareRecordsOf(ctx, r.id)
+			if err != nil {
+				return snapshot{}, err
+			}
+			for i := range rows {
+				if row := &rows[i]; (row.Type == "A" || row.Type == "AAAA") && strings.EqualFold(row.Name, d.name) {
+					d.receipts = append(d.receipts, *row)
+				}
+			}
+			n, err := tx.RouteDNSIntents(ctx, r.id)
+			if err != nil {
+				return snapshot{}, err
+			}
+			d.intents += n
+		}
+		if !shrinks && !byCordon {
+			continue
+		}
+		d.byCordon = !shrinks
+		// A change after which no route answers for the domain at all isn't a
 		// departure: the domain stops being served, as its plan says.
-		if !slices.ContainsFunc(d.routes, func(r *route) bool { return r.after != nil && strings.EqualFold(r.after.GetDomain(), d.name) }) {
+		if !slices.ContainsFunc(d.routes, func(r *route) bool { return r.publishes(d.name) }) {
 			continue
 		}
-		out = append(out, d)
+		for _, r := range d.routes {
+			if !r.publishes(d.name) {
+				continue
+			}
+			pub := r.after.GetPublish()
+			for _, p := range []string{pub.GetProvider(), pub.GetMove().GetProvider()} {
+				if p != "" && !slices.Contains(d.publishers, p) {
+					d.publishers = append(d.publishers, p)
+				}
+			}
+		}
+		out.domains = append(out.domains, d)
 	}
+	slices.SortFunc(out.domains, func(a, b *domain) int { return strings.Compare(a.name, b.name) })
 	return out, nil
 }
 
-func routeDomainOf(r *route) string {
-	if r.before != nil {
-		return r.before.GetDomain()
+// placementOf is where a service is placed now, or nowhere.
+func placementOf(ctx context.Context, tx *store.Tx, environment, service string) ([]string, error) {
+	if service == "" {
+		return nil, nil
 	}
-	return r.after.GetDomain()
+	row, err := tx.GetResource(ctx, "service", environment, service)
+	if errors.Is(err, store.ErrNotFound) || err == nil && row.Spec == nil {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return tx.Placement(ctx, row.ID, row.Revision)
 }
 
-// ownerKept says the domain's records are the owner's, kept by hand or by you:
-// slice 2 guards those.
-func ownerKept(d *domain) bool {
-	for _, r := range d.routes {
-		rt := cmp.Or(r.after, r.before)
-		if rt.GetFleet().GetOwnerDns() || rt.GetPublish().GetProvider() == "" {
-			return true
-		}
+// asksToRun says a workload's spec asks for it to run.
+func asksToRun(m proto.Message) bool {
+	switch resource.RunIntent(m) {
+	case resourcev1.DesiredRunState_DESIRED_RUN_STATE_UNSPECIFIED, resourcev1.DesiredRunState_DESIRED_RUN_STATE_RUNNING:
+		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // shrinksRoute says a route edit takes a server off it, or changes where or how
@@ -340,7 +476,8 @@ func shrinksRoute(r *route) bool {
 	if lost(r.placed, r.servers) {
 		return true
 	}
-	if !strings.EqualFold(r.before.GetDomain(), r.after.GetDomain()) || (r.before.GetFleet() == nil) != (r.after.GetFleet() == nil) {
+	if !strings.EqualFold(r.before.GetDomain(), r.after.GetDomain()) || (r.before.GetFleet() == nil) != (r.after.GetFleet() == nil) ||
+		r.before.GetService() != r.after.GetService() || r.before.GetPath() != r.after.GetPath() {
 		return true
 	}
 	before, after := r.before.GetPublish(), r.after.GetPublish()
@@ -352,9 +489,9 @@ func shrinksRoute(r *route) bool {
 
 // onlyAdds says a publishing change keeps where and how the domain is published,
 // and only adds a provider, as a move's Start does, publishing at its destination
-// beside its source: it takes nothing away.
+// beside its source, which keeps serving: it takes nothing away.
 func onlyAdds(before, after *resourcev1.RoutePublish) bool {
-	if before.GetProvider() != after.GetProvider() || before.GetWay() != after.GetWay() || before.GetTunnel() != after.GetTunnel() ||
+	if before.GetProvider() == "" || before.GetProvider() != after.GetProvider() || before.GetWay() != after.GetWay() || before.GetTunnel() != after.GetTunnel() ||
 		after.GetReleasePrevious() || after.GetReleaseMove() || after.GetFinishDnsMove() || after.GetCancelDnsMove() || after.GetReleaseDnsMove() ||
 		len(after.GetTakesOver()) > 0 {
 		return false
@@ -365,342 +502,4 @@ func onlyAdds(before, after *resourcev1.RoutePublish) bool {
 // lost says some server of before isn't in after.
 func lost(before, after []string) bool {
 	return slices.ContainsFunc(before, func(s string) bool { return !slices.Contains(after, s) })
-}
-
-// scopeSet is where a domain is published, now and after the change.
-type scopeSet struct {
-	all, after []DNSScope
-	// failed are the providers whose scope couldn't be read, in words.
-	failed []string
-}
-
-func (g *Guard) scopes(ctx context.Context, d *domain) scopeSet {
-	var s scopeSet
-	addTo := func(list *[]DNSScope, sc DNSScope) {
-		if !slices.Contains(*list, sc) {
-			*list = append(*list, sc)
-		}
-	}
-	for i := range d.receipts {
-		row := &d.receipts[i]
-		if row.State == store.CloudflareGone {
-			continue
-		}
-		sc := DNSScope{Provider: row.Provider, Kind: cmp.Or(row.ProviderKind, dnsprovider.Cloudflare), ZoneID: row.ZoneID, Display: dnsprovider.DisplayName(cmp.Or(row.ProviderKind, dnsprovider.Cloudflare))}
-		addTo(&s.all, sc)
-	}
-	for _, r := range d.routes {
-		if r.after == nil || !strings.EqualFold(r.after.GetDomain(), d.name) {
-			continue
-		}
-		pub := r.after.GetPublish()
-		for _, provider := range []string{pub.GetProvider(), pub.GetMove().GetProvider()} {
-			if provider == "" {
-				continue
-			}
-			sc, err := g.DNS.ScopeOf(ctx, provider, d.name)
-			if err != nil {
-				s.failed = append(s.failed, provider)
-				continue
-			}
-			addTo(&s.all, sc)
-			addTo(&s.after, sc)
-		}
-	}
-	slices.SortFunc(s.all, func(a, b DNSScope) int { return strings.Compare(a.Kind+a.ZoneID, b.Kind+b.ZoneID) })
-	return s
-}
-
-type liveRead struct {
-	records []LiveRecord
-	err     error
-}
-
-// judge works out what the change costs d, and adds it to out.
-func (g *Guard) judge(ctx context.Context, d *domain, scopes scopeSet, live map[DNSScope]liveRead, out *revision.FleetOutage) {
-	beforeSet, afterSet := servingSets(d)
-	addresses := map[string][]netip.Addr{}
-	if g.Records != nil && g.Records.Addresses != nil {
-		addresses = g.Records.Addresses()
-	}
-	var entry4, entry6 bool
-	if g.Records != nil && g.Records.External != nil {
-		entry4, entry6, _ = g.Records.External(ctx, d.name)
-	}
-	paths := pathsOf(d)
-	// The families it must protect, and those it protects only as it can't tell.
-	protect := map[int]bool{}
-	uncertain := map[int]string{}
-	for i := range d.receipts {
-		row := &d.receipts[i]
-		f := familyOfType(row.Type)
-		switch row.State {
-		case store.CloudflarePublished:
-			protect[f] = true
-		case store.DNSWriting, store.DNSUnsure, store.CloudflareWithdrawing, store.CloudflareUnreadable, store.CloudflareChanged:
-			protect[f] = true
-			if uncertain[f] == "" {
-				uncertain[f] = fmt.Sprintf("Dockwell can't tell whether %s's %s record for %s at %s is live", d.name, row.Type, g.name(row.ServerID), dnsprovider.DisplayName(row.ProviderKind))
-			}
-		}
-	}
-	for sc, r := range live {
-		if r.err != nil {
-			for _, f := range []int{4, 6} {
-				protect[f] = true
-				if uncertain[f] == "" {
-					uncertain[f] = fmt.Sprintf("Dockwell can't read %s's records at %s", d.name, sc.Display)
-				}
-			}
-			continue
-		}
-		for _, rec := range r.records {
-			protect[familyOfType(rec.Type)] = true
-		}
-	}
-	for _, p := range scopes.failed {
-		for _, f := range []int{4, 6} {
-			protect[f] = true
-			if uncertain[f] == "" {
-				uncertain[f] = fmt.Sprintf("Dockwell can't reach %s, which publishes %s", p, d.name)
-			}
-		}
-	}
-	if entry4 {
-		protect[4] = true
-	}
-	if entry6 {
-		protect[6] = true
-	}
-	for _, f := range []int{4, 6} {
-		if !protect[f] {
-			continue
-		}
-		entryOwns := f == 4 && entry4 || f == 6 && entry6
-		var why []string
-		proven := false
-		for _, s := range afterSet {
-			reason := g.provenServer(ctx, d, s, f, entryOwns, scopes, live, addresses, paths)
-			if reason == "" {
-				proven = true
-				break
-			}
-			why = append(why, reason)
-		}
-		if proven {
-			continue
-		}
-		gap := revision.FleetGap{Domain: d.name, Family: f}
-		family := revision.FamilyName(f)
-		switch {
-		case len(afterSet) == 0:
-			gap.Reason, gap.Message = "no_server", fmt.Sprintf("No server would be left serving %s.", d.name)
-		case f == 6 && g.Records != nil && g.Records.IPv6Unchecked():
-			gap.Reason, gap.Message = "ipv6_unchecked", fmt.Sprintf("Dockwell can't check IPv6 from the control server, so no server is shown to serve %s over IPv6.", d.name)
-		default:
-			gap.Reason = reasonOf(why[0])
-			gap.Message = fmt.Sprintf("No other server is shown to serve %s over %s: %s.", d.name, family, strings.TrimPrefix(why[0], gap.Reason+":"))
-		}
-		if u := uncertain[f]; u != "" {
-			gap.Reason = "uncertain"
-			gap.Message = fmt.Sprintf("%s, and no other server is shown to serve it over %s.", u, family)
-		}
-		out.Gaps = append(out.Gaps, gap)
-	}
-	// Each leaving server's records, and how long caches may keep them.
-	for _, s := range beforeSet {
-		if slices.Contains(afterSet, s) {
-			continue
-		}
-		for sc, r := range live {
-			for _, rec := range r.records {
-				row := receiptOf(d, sc, s, rec)
-				if row == nil {
-					continue
-				}
-				l := revision.FleetLeaving{Domain: d.name, Family: familyOfType(rec.Type), Server: s, ServerName: g.name(s), Address: rec.Content, TTL: rec.TTL, Proxied: rec.Proxied}
-				if rec.Proxied {
-					l.TTL = 0
-				}
-				out.Leaving = append(out.Leaving, l)
-			}
-		}
-	}
-}
-
-// reasonOf is a reason's code, before its colon.
-func reasonOf(why string) string {
-	code, _, _ := strings.Cut(why, ":")
-	return code
-}
-
-// provenServer says why s isn't shown to serve d over family f after the change,
-// as "code:words", or "" where it is.
-func (g *Guard) provenServer(ctx context.Context, d *domain, s string, f int, entryOwns bool, scopes scopeSet, live map[DNSScope]liveRead, addresses map[string][]netip.Addr, paths []string) string {
-	name := g.name(s)
-	family := fleetingress.IPv4
-	if f == 6 {
-		family = fleetingress.IPv6
-	}
-	var address netip.Addr
-	for _, a := range addresses[s] {
-		if a.Unmap().Is4() == (f == 4) {
-			address = a.Unmap()
-			break
-		}
-	}
-	if !address.IsValid() {
-		return fmt.Sprintf("no_address:%s has no %s address", name, revision.FamilyName(f))
-	}
-	if g.Records == nil {
-		return fmt.Sprintf("not_shown:%s hasn't been looked at", name)
-	}
-	if _, ok := g.Records.Proven(s, d.name, family, address, paths); !ok {
-		return fmt.Sprintf("not_shown:%s hasn't passed two looks over %s in the last %d s", name, revision.FamilyName(f), int(fleetingress.ProvenFor/time.Second))
-	}
-	if why := g.upstreams(ctx, d, s); why != "" {
-		return why
-	}
-	if entryOwns {
-		return ""
-	}
-	for _, sc := range scopes.after {
-		r := live[sc]
-		if r.err != nil {
-			return fmt.Sprintf("record_not_live:Dockwell can't read %s's records at %s", d.name, sc.Display)
-		}
-		if !slices.ContainsFunc(r.records, func(rec LiveRecord) bool {
-			row := receiptOf(d, sc, s, rec)
-			return row != nil && row.State == store.CloudflarePublished
-		}) {
-			return fmt.Sprintf("record_not_live:%s's %s record isn't live at %s", name, recordType(f), sc.Display)
-		}
-	}
-	return ""
-}
-
-// upstreams says why s has no verified upstream, after the change, for some route
-// of d, as "no_upstream:words", or "" where it has one for each. An upstream is
-// verified when s's own fleet status, read within ProvenFor, lists it healthy,
-// not draining, and reachable, on a replica the change keeps.
-func (g *Guard) upstreams(ctx context.Context, d *domain, s string) string {
-	name := g.name(s)
-	if g.Status == nil {
-		return fmt.Sprintf("no_upstream:%s's fleet status can't be read", name)
-	}
-	status, at, err := g.Status(ctx, s)
-	if err != nil || status == nil || g.now().Sub(at) > fleetingress.ProvenFor {
-		return fmt.Sprintf("no_upstream:%s's fleet status can't be read now", name)
-	}
-	for _, r := range d.routes {
-		if r.after == nil || !strings.EqualFold(r.after.GetDomain(), d.name) {
-			continue
-		}
-		kept := func(server string) bool {
-			return slices.Contains(d.replicasBefore[r.id], server) && slices.Contains(d.replicasAfter[r.id], server)
-		}
-		fleet := r.after.GetFleet() != nil
-		ok := slices.ContainsFunc(status.GetUpstreams(), func(u *agentv1.FleetUpstreamStatus) bool {
-			if u.GetEnvironment() != r.environment || u.GetName() != r.name || !u.GetHealthy() || u.GetDraining() {
-				return false
-			}
-			at := cmp.Or(u.GetServerId(), s)
-			if at != s && (!fleet || u.GetAddress() == "" && !u.GetFleetAddressReady()) {
-				return false
-			}
-			return kept(at)
-		})
-		if !ok {
-			return fmt.Sprintf("no_upstream:%s reaches no replica of %s that this change keeps", name, cmp.Or(r.after.GetService(), r.name))
-		}
-	}
-	return ""
-}
-
-// servingSets are the servers on every route of d that publishes it, before and
-// after the change.
-func servingSets(d *domain) (before, after []string) {
-	first := [2]bool{true, true}
-	for _, r := range d.routes {
-		if r.before != nil && strings.EqualFold(r.before.GetDomain(), d.name) {
-			before = intersect(before, r.placed, &first[0])
-		}
-		if r.after != nil && strings.EqualFold(r.after.GetDomain(), d.name) {
-			after = intersect(after, r.servers, &first[1])
-		}
-	}
-	return before, after
-}
-
-func intersect(acc, with []string, first *bool) []string {
-	if *first {
-		*first = false
-		out := slices.Clone(with)
-		slices.Sort(out)
-		return slices.Compact(out)
-	}
-	return slices.DeleteFunc(acc, func(s string) bool { return !slices.Contains(with, s) })
-}
-
-// pathsOf are the paths of d's fleet routes as they are, as its looks GET them.
-func pathsOf(d *domain) []string {
-	var out []string
-	for _, r := range d.routes {
-		if r.before.GetFleet() != nil && strings.EqualFold(r.before.GetDomain(), d.name) && !slices.Contains(out, r.before.GetPath()) {
-			out = append(out, r.before.GetPath())
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
-// receiptOf is s's receipt in sc that rec is, by its provider's identity: the
-// provider's own ID where it keeps one, the value, the TTL, and Cloudflare's
-// proxied flag. A receipt alone proves nothing: only one that matches a record
-// read live counts.
-func receiptOf(d *domain, sc DNSScope, s string, rec LiveRecord) *store.CloudflareRecord {
-	for i := range d.receipts {
-		row := &d.receipts[i]
-		if row.ServerID != s || row.Type != rec.Type || row.ZoneID != sc.ZoneID || cmp.Or(row.ProviderKind, dnsprovider.Cloudflare) != sc.Kind {
-			continue
-		}
-		if row.State != store.CloudflarePublished {
-			continue
-		}
-		id := row.ID
-		if dnsprovider.IsGuarded(sc.Kind) {
-			id = row.ProviderRecordID
-		}
-		if id != rec.ID || row.TTL != rec.TTL || !sameAddress(row.Content, rec.Content) {
-			continue
-		}
-		if sc.Kind == dnsprovider.Cloudflare && row.Proxied != rec.Proxied {
-			continue
-		}
-		return row
-	}
-	return nil
-}
-
-func sameAddress(a, b string) bool {
-	x, err1 := netip.ParseAddr(a)
-	y, err2 := netip.ParseAddr(b)
-	if err1 != nil || err2 != nil {
-		return a == b
-	}
-	return x.Unmap() == y.Unmap()
-}
-
-func familyOfType(t string) int {
-	if t == "AAAA" {
-		return 6
-	}
-	return 4
-}
-
-func recordType(f int) string {
-	if f == 6 {
-		return "AAAA"
-	}
-	return "A"
 }

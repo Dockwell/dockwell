@@ -670,6 +670,7 @@ export function TrafficPathView({
             </span>
             <Trans>Ingress</Trans>
           </h3>
+          <RefusedChange path={path} />
           <p className="traffic-step-sub">
             {path.oneServer ? (
               server ? (
@@ -2157,6 +2158,50 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
         </span>
       ) : null}
     </li>
+  );
+}
+
+/**
+ * A change the fleet guard refused for this domain, and why (ADR 0147). Where
+ * it left servers on the domain, as a refused rollback does, taking them off
+ * again is one fresh plan away.
+ */
+function RefusedChange({ path }: { path: Path }) {
+  const { t, i18n } = useLingui();
+  const sheet = useChangeSheet();
+  const transport = useTransport();
+  const may = useMay()(
+    DomainService.method.planFleetDomain,
+    path.environmentId ? { environment: path.environmentId } : undefined,
+  ).allowed;
+  if (!path.refusedChange) return null;
+  const off = path.refusedServerIds;
+  const keep = path.ingress.map((i) => i.serverId).filter((id) => !off.includes(id));
+  const names = new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(
+    path.ingress.filter((i) => off.includes(i.serverId)).map((i) => i.serverName),
+  );
+  const change = path.refusedChange;
+  return (
+    <Callout tone="warning" title={t`Refused: ${change}`}>
+      <p>{path.refusedReason}</p>
+      {may && names && keep.length > 0 ? (
+        <Button
+          onClick={() =>
+            sheet.open({
+              kind: "plan",
+              make: () =>
+                createClient(DomainService, transport).planFleetDomain({
+                  domain: path.domain,
+                  fleet: true,
+                  serverIds: keep,
+                }),
+            })
+          }
+        >
+          {t`Take ${names} off again`}
+        </Button>
+      ) : null}
+    </Callout>
   );
 }
 

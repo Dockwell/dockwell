@@ -4,7 +4,11 @@ package revision
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,8 +30,8 @@ import (
 // which leases fence it. Whatever the prover can't show counts against the
 // change, and accepting the stated outage is the only way through.
 
-// FleetEdit is an edit of a change as the fleet guard reads it: a route's or a
-// service's spec and servers, before and after.
+// FleetEdit is an edit of a change as the fleet guard reads it: a route's, a
+// service's or a server host's spec and servers, before and after.
 type FleetEdit struct {
 	Ref             resource.Ref
 	ID              string
@@ -55,10 +59,21 @@ type FleetLeaving struct {
 	Server     string
 	ServerName string `json:",omitempty"`
 	Address    string
+	// Scope is the provider and zone the record is at, as "kind/zone", so a
+	// domain published at two providers has a record at each.
+	Scope string `json:",omitempty"`
 	// TTL is the record's, as read live at its provider, in seconds; 0 where
 	// Proxied, as caches hold the provider's addresses, not the server's.
 	TTL     int  `json:",omitempty"`
 	Proxied bool `json:",omitempty"`
+}
+
+// window is how long caches may send visitors to the record once it's out.
+func (l FleetLeaving) window() int {
+	if l.Proxied {
+		return 0
+	}
+	return l.TTL
 }
 
 // FleetOutage is what a change would cost fleet domains: each family left with
@@ -66,6 +81,9 @@ type FleetLeaving struct {
 type FleetOutage struct {
 	Gaps    []FleetGap     `json:",omitempty"`
 	Leaving []FleetLeaving `json:",omitempty"`
+	// Touched are the fleet domains the guard read for the change, whether or
+	// not they lose anything.
+	Touched []string `json:",omitempty"`
 }
 
 // Refused says the guard refuses the change unless its outage is accepted.
@@ -74,26 +92,67 @@ func (o *FleetOutage) Refused() bool { return o != nil && len(o.Gaps) > 0 }
 // Empty says the change costs no fleet domain anything.
 func (o *FleetOutage) Empty() bool { return o == nil || len(o.Gaps) == 0 && len(o.Leaving) == 0 }
 
-// GrewFrom says o holds something reviewed doesn't: a family more without a
-// server shown to serve it, a leaving record more, or a longer cache window.
+// GrewFrom says o exposes something reviewed doesn't, whatever gaps remain: a
+// family more without a server shown to serve it, one now uncertain that wasn't,
+// a leaving record more, or a longer cache window. Records compare as a multiset,
+// so a domain at two providers has each of its records matched once.
 func (o *FleetOutage) GrewFrom(reviewed *FleetOutage) bool {
+	return o.grownGap(reviewed) != nil || o.grownLeaving(reviewed)
+}
+
+// grownGap is a gap o has that reviewed doesn't cover, or nil.
+func (o *FleetOutage) grownGap(reviewed *FleetOutage) *FleetGap {
+	if o == nil {
+		return nil
+	}
+	var was []FleetGap
+	if reviewed != nil {
+		was = reviewed.Gaps
+	}
+	for i := range o.Gaps {
+		g := &o.Gaps[i]
+		if !slices.ContainsFunc(was, func(r FleetGap) bool {
+			return strings.EqualFold(r.Domain, g.Domain) && r.Family == g.Family && (g.Reason != "uncertain" || r.Reason == "uncertain")
+		}) {
+			return g
+		}
+	}
+	return nil
+}
+
+func (o *FleetOutage) grownLeaving(reviewed *FleetOutage) bool {
 	if o == nil {
 		return false
 	}
-	if reviewed == nil {
-		reviewed = &FleetOutage{}
+	type key struct {
+		domain, server, address, scope string
+		family                         int
 	}
-	for _, g := range o.Gaps {
-		if !slices.ContainsFunc(reviewed.Gaps, func(r FleetGap) bool { return strings.EqualFold(r.Domain, g.Domain) && r.Family == g.Family }) {
-			return true
+	keyOf := func(l FleetLeaving) key {
+		return key{strings.ToLower(l.Domain), l.Server, l.Address, l.Scope, l.Family}
+	}
+	was := map[key][]int{}
+	if reviewed != nil {
+		for _, l := range reviewed.Leaving {
+			was[keyOf(l)] = append(was[keyOf(l)], l.window())
 		}
 	}
+	now := map[key][]int{}
 	for _, l := range o.Leaving {
-		i := slices.IndexFunc(reviewed.Leaving, func(r FleetLeaving) bool {
-			return strings.EqualFold(r.Domain, l.Domain) && r.Family == l.Family && r.Server == l.Server && r.Address == l.Address
-		})
-		if i < 0 || l.TTL > reviewed.Leaving[i].TTL || !l.Proxied && reviewed.Leaving[i].Proxied {
+		now[keyOf(l)] = append(now[keyOf(l)], l.window())
+	}
+	for k, windows := range now {
+		prior := was[k]
+		if len(windows) > len(prior) {
 			return true
+		}
+		slices.Sort(windows)
+		slices.Sort(prior)
+		// The longest now against the longest reviewed, and so on down.
+		for i := range windows {
+			if windows[len(windows)-1-i] > prior[len(prior)-1-i] {
+				return true
+			}
 		}
 	}
 	return false
@@ -130,7 +189,7 @@ func (o *FleetOutage) notes() []Note {
 		proxied := true
 		for _, m := range o.Leaving {
 			if strings.EqualFold(m.Domain, l.Domain) && m.Server == l.Server {
-				ttl = max(ttl, m.TTL)
+				ttl = max(ttl, m.window())
 				proxied = proxied && m.Proxied
 			}
 		}
@@ -167,33 +226,61 @@ func cacheWords(ttl int) string {
 	}
 }
 
-// FleetProver is the control plane's side of the fleet guard.
+// FleetProver is the control plane's side of the fleet guard. Planning and
+// committing ask it the same question, of the same pure decision: only where
+// the evidence comes from differs.
 type FleetProver interface {
 	// Outage reads what a change's edits would cost fleet domains, as planning
 	// asks: it reads DNS live, under no lease.
 	Outage(ctx context.Context, edits []FleetEdit) (*FleetOutage, error)
 	// Hold takes the lease of every record set of every fleet domain the edits
-	// touch, reads each live under it, works out what the change would cost, and
-	// runs commit with that and a fence. The commit's transaction calls the fence
-	// before it writes, which fails once any lease is no longer the holder's.
-	Hold(ctx context.Context, edits []FleetEdit, commit func(ctx context.Context, outage *FleetOutage, fence func(context.Context, *store.Tx) error) error) error
+	// touch, reads each live under it, and runs commit with judge. The commit's
+	// transaction calls judge before it writes: it fails once any lease is no
+	// longer the holder's, reads what the change touches again from that
+	// transaction, and decides, as of then, what the change would cost.
+	Hold(ctx context.Context, edits []FleetEdit, commit func(ctx context.Context, judge func(context.Context, *store.Tx) (*FleetOutage, error)) error) error
 }
 
 // SetFleetProver has the engine guard fleet domains with p (ADR 0147). Nil, as
 // tests that serve no fleet domain leave it, guards nothing.
 func (e *Engine) SetFleetProver(p FleetProver) { e.fleetProver = p }
 
+// asksToRun says a workload's spec asks for it to run.
+func asksToRun(m proto.Message) bool {
+	switch resource.RunIntent(m) {
+	case resourcev1.DesiredRunState_DESIRED_RUN_STATE_UNSPECIFIED, resourcev1.DesiredRunState_DESIRED_RUN_STATE_RUNNING:
+		return true
+	default:
+		return false
+	}
+}
+
 // fleetEdits are the edits of items the fleet guard reads: each route the change
-// changes, and each service it takes off a server or deletes. A service's edit that
-// keeps every server it's on, as a deploy, can't shrink what serves a domain.
+// changes; each service it takes off a server, deletes, or stops or pauses where
+// it ran; and each server host it cordons. A service's edit that keeps every
+// server it's on running, as a deploy, can't shrink what serves a domain.
 func fleetEdits(items []item) []FleetEdit {
 	var out []FleetEdit
 	for i := range items {
 		it := &items[i]
-		if (it.ref.Kind != routeKind && it.ref.Kind != serviceKind) || !it.changes() {
+		if !it.changes() {
 			continue
 		}
-		if it.ref.Kind == serviceKind && it.spec != nil && !slices.ContainsFunc(it.placed, func(s string) bool { return !slices.Contains(it.servers, s) }) {
+		switch it.ref.Kind {
+		case routeKind:
+		case serviceKind:
+			leaves := slices.ContainsFunc(it.placed, func(s string) bool { return !slices.Contains(it.servers, s) })
+			stops := it.spec != nil && it.current != nil && asksToRun(it.current) && !asksToRun(it.spec)
+			if it.spec != nil && !leaves && !stops {
+				continue
+			}
+		case hostKind:
+			before, _ := it.current.(*resourcev1.ServerHost)
+			after, _ := it.spec.(*resourcev1.ServerHost)
+			if before.GetCordoned() || !after.GetCordoned() {
+				continue
+			}
+		default:
 			continue
 		}
 		out = append(out, FleetEdit{Ref: it.ref, ID: it.id, Before: it.current, After: it.spec, Placed: slices.Clone(it.placed), Servers: slices.Clone(it.servers)})
@@ -284,9 +371,9 @@ func sortedCopy(s []string) []string {
 }
 
 // guardCommit runs commit under the fleet guard: with the leases of every record
-// set it reads held, its fence checked in the commit's transaction, and the
-// outage the change would cost compared with the one that was reviewed. An
-// outage is let through only where the person accepted it and it hasn't grown.
+// set it reads held, and, in the commit's transaction, the change judged again
+// as of then and compared with what was reviewed. An outage is let through only
+// where the person accepted it and the whole exposure hasn't grown.
 func (e *Engine) guardCommit(ctx context.Context, c store.Change, items []item, plan *Plan, reviewed *FleetOutage, by By, commit func(ctx context.Context, check func(context.Context, *store.Tx) error) error) error {
 	if !e.guarded(plan.Removes) {
 		return commit(ctx, func(context.Context, *store.Tx) error { return nil })
@@ -295,50 +382,66 @@ func (e *Engine) guardCommit(ctx context.Context, c store.Change, items []item, 
 	if len(edits) == 0 {
 		return commit(ctx, func(context.Context, *store.Tx) error { return nil })
 	}
-	return e.fleetProver.Hold(ctx, edits, func(ctx context.Context, outage *FleetOutage, fence func(context.Context, *store.Tx) error) error {
-		if err := e.fleetVerdict(c, outage, reviewed, by); err != nil {
-			return err
-		}
-		e.fleetPassed(c)
-		return commit(ctx, fence)
+	var refused, judged *FleetOutage
+	err := e.fleetProver.Hold(ctx, edits, func(ctx context.Context, judge func(context.Context, *store.Tx) (*FleetOutage, error)) error {
+		return commit(ctx, func(ctx context.Context, tx *store.Tx) error {
+			outage, err := judge(ctx, tx)
+			if err != nil {
+				return err
+			}
+			judged, refused = outage, nil
+			if err := e.fleetVerdict(c, outage, reviewed, by); err != nil {
+				refused = outage
+				return err
+			}
+			return nil
+		})
 	})
+	// What a refusal or a commit records is written once the commit's own
+	// transaction is over.
+	if refused != nil {
+		e.fleetRefused(ctx, c, refused, by)
+	} else if err == nil {
+		e.fleetPassed(ctx, c, judged)
+	}
+	return err
 }
 
 // fleetVerdict says whether a change may commit with outage, as reviewed was
-// planned and by applies it.
-func (e *Engine) fleetVerdict(c store.Change, outage, reviewed *FleetOutage, by By) error {
-	if !outage.Refused() {
-		return nil
+// planned and by applies it. It's pure: the same at every try.
+func (e *Engine) fleetVerdict(_ store.Change, outage, reviewed *FleetOutage, by By) error {
+	accepted := by.AcceptsFleetOutage && reviewed.Refused()
+	if outage.Refused() && !accepted {
+		first := outage.Gaps[0]
+		return fault.New(ErrFleetOutage, "%s, so nothing changed. Plan it again, or stop serving anyway", strings.TrimSuffix(first.Message, "."))
 	}
-	first := outage.Gaps[0]
-	if by.AcceptsFleetOutage && reviewed.Refused() {
-		if !outage.GrewFrom(reviewed) {
-			return nil
-		}
-		for _, g := range outage.Gaps {
-			if !slices.ContainsFunc(reviewed.Gaps, func(r FleetGap) bool { return strings.EqualFold(r.Domain, g.Domain) && r.Family == g.Family }) {
-				first = g
-				break
-			}
-		}
-		e.fleetRefused(c, outage, by)
-		return fault.New(ErrPlanChanged, "this now also leaves %s with no server shown to serve it over %s, so nothing changed. Plan it again", first.Domain, FamilyName(first.Family))
+	if g := outage.grownGap(reviewed); g != nil {
+		return fault.New(ErrPlanChanged, "this now also leaves %s with no server shown to serve it over %s, so nothing changed. Plan it again", g.Domain, FamilyName(g.Family))
 	}
-	e.fleetRefused(c, outage, by)
-	return fault.New(ErrFleetOutage, "%s, so nothing changed. Plan it again, or stop serving anyway", strings.TrimSuffix(first.Message, "."))
+	if outage.grownLeaving(reviewed) {
+		return fault.New(ErrPlanChanged, "visitors may now be sent to a server this takes off a fleet domain for longer than its plan says, so nothing changed. Plan it again")
+	}
+	return nil
 }
 
 // ErrFleetOutage is a change the fleet guard refuses: it would leave a fleet
 // domain with no server shown to serve it in a family (ADR 0147).
 var ErrFleetOutage = fmt.Errorf("%w: it would leave a fleet domain without a server shown to serve it", ErrPlanChanged)
 
-// FleetRefusal is an automatic change the fleet guard has kept refusing, for an
-// alert once it has for FleetRefusalAlertAfter.
+// FleetRefusal is a change the fleet guard has kept refusing, for
+// CONDITION_FLEET_UNPROVEN and Traffic path: an automatic change it has refused
+// for FleetRefusalAlertAfter, or a rollback that kept a domain's servers.
 type FleetRefusal struct {
 	Summary, Change, Domain string
 	Family                  int
 	Message                 string
 	Since, Last             time.Time
+	// Kept says a rollback left the domain's servers as the failed change had
+	// them, ServerIDs among them, as taking them off would leave the domain with
+	// no server shown to serve it. It holds at once, until a change for the
+	// domain commits.
+	Kept      bool     `json:",omitempty"`
+	ServerIDs []string `json:",omitempty"`
 }
 
 // FleetRefusalAlertAfter is how long an automatic change is refused before
@@ -349,73 +452,178 @@ const FleetRefusalAlertAfter = 30 * time.Minute
 // counts as no longer wanted.
 const fleetRefusalForget = 15 * time.Minute
 
-type fleetRefusals struct {
-	mu   sync.Mutex
-	byID map[string]*FleetRefusal
-}
+// fleetRefusalsMost bounds what's kept: refusals are few, and each is a domain's.
+const fleetRefusalsMost = 256
+
+// fleetRefusalsSetting keeps the refusals, so their clock survives a restart.
+const fleetRefusalsSetting = "fleet.refusals"
+
+type fleetRefusals struct{ mu sync.Mutex }
 
 func refusalKey(summary, domain string, family int) string {
 	return fmt.Sprintf("%s\x00%s\x00%d", summary, strings.ToLower(domain), family)
 }
 
+func readRefusals(ctx context.Context, tx *store.Tx) (map[string]FleetRefusal, error) {
+	out := map[string]FleetRefusal{}
+	b, err := tx.GetSetting(ctx, fleetRefusalsSetting)
+	if errors.Is(err, store.ErrNotFound) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out, json.Unmarshal(b, &out)
+}
+
+// changeRefusals reads the refusals, lets change edit them, and saves what's
+// left: refusals no longer tried are let go, and at most fleetRefusalsMost stay.
+func (e *Engine) changeRefusals(ctx context.Context, change func(map[string]FleetRefusal)) error {
+	e.refusals.mu.Lock()
+	defer e.refusals.mu.Unlock()
+	now := e.now()
+	return e.db.Update(context.WithoutCancel(ctx), func(tx *store.Tx) error {
+		m, err := readRefusals(ctx, tx)
+		if err != nil {
+			return err
+		}
+		change(m)
+		for k, r := range m {
+			if !r.Kept && now.Sub(r.Last) > fleetRefusalForget {
+				delete(m, k)
+			}
+		}
+		if len(m) > fleetRefusalsMost {
+			keys := slices.Collect(maps.Keys(m))
+			slices.SortFunc(keys, func(a, b string) int { return m[b].Last.Compare(m[a].Last) })
+			for _, k := range keys[fleetRefusalsMost:] {
+				delete(m, k)
+			}
+		}
+		b, err := json.Marshal(m)
+		if err != nil {
+			return err
+		}
+		return tx.PutSetting(ctx, fleetRefusalsSetting, b)
+	})
+}
+
 // fleetRefused notes a refusal of a change Dockwell proposed on its own.
-func (e *Engine) fleetRefused(c store.Change, outage *FleetOutage, by By) {
-	if cmpOr(by.Actor, c.Actor) != SystemActor {
+func (e *Engine) fleetRefused(ctx context.Context, c store.Change, outage *FleetOutage, by By) {
+	if cmpOr(by.Actor, c.Actor) != SystemActor || !outage.Refused() {
 		return
 	}
 	now := e.now()
-	e.refusals.mu.Lock()
-	defer e.refusals.mu.Unlock()
-	if e.refusals.byID == nil {
-		e.refusals.byID = map[string]*FleetRefusal{}
-	}
-	for _, g := range outage.Gaps {
-		k := refusalKey(c.Summary, g.Domain, g.Family)
-		r := e.refusals.byID[k]
-		if r == nil {
-			r = &FleetRefusal{Summary: c.Summary, Domain: g.Domain, Family: g.Family, Since: now}
-			e.refusals.byID[k] = r
+	err := e.changeRefusals(ctx, func(m map[string]FleetRefusal) {
+		for _, g := range outage.Gaps {
+			k := refusalKey(c.Summary, g.Domain, g.Family)
+			r, ok := m[k]
+			if !ok {
+				r = FleetRefusal{Summary: c.Summary, Domain: g.Domain, Family: g.Family, Since: now}
+			}
+			r.Change, r.Message, r.Last = c.ID, g.Message, now
+			m[k] = r
 		}
-		r.Change, r.Message, r.Last = c.ID, g.Message, now
+	})
+	if err != nil {
+		e.logger.WarnContext(ctx, "can't record a refused automatic change", slog.String("change", c.ID), slog.String("error", err.Error()))
 	}
 }
 
-// fleetPassed forgets the refusals of an automatic change that now commits.
-func (e *Engine) fleetPassed(c store.Change) {
-	e.refusals.mu.Lock()
-	defer e.refusals.mu.Unlock()
-	for k, r := range e.refusals.byID {
-		if r.Summary == c.Summary {
-			delete(e.refusals.byID, k)
+// fleetPassed forgets, once a change commits, its own refusals and every kept
+// rollback's of the domains it touched.
+func (e *Engine) fleetPassed(ctx context.Context, c store.Change, outage *FleetOutage) {
+	err := e.changeRefusals(ctx, func(m map[string]FleetRefusal) {
+		for k, r := range m {
+			if r.Summary == c.Summary || r.Kept && outage != nil && slices.ContainsFunc(outage.Touched, func(d string) bool { return strings.EqualFold(d, r.Domain) }) {
+				delete(m, k)
+			}
 		}
+	})
+	if err != nil {
+		e.logger.WarnContext(ctx, "can't forget a fleet refusal", slog.String("change", c.ID), slog.String("error", err.Error()))
 	}
 }
 
 // NoteFleetRefusal notes that an automatic change was refused at plan, before
 // it was ever applied, as lost-replica recovery's is.
-func (e *Engine) NoteFleetRefusal(c store.Change, outage *FleetOutage) {
-	e.fleetRefused(c, outage, system)
+func (e *Engine) NoteFleetRefusal(ctx context.Context, c store.Change, outage *FleetOutage) {
+	e.fleetRefused(ctx, c, outage, system)
 }
 
-// FleetRefusals are the automatic changes the fleet guard has refused for
-// FleetRefusalAlertAfter or longer, and tried again since within
-// fleetRefusalForget, for CONDITION_FLEET_UNPROVEN.
-func (e *Engine) FleetRefusals() []FleetRefusal {
+// keptRefusals notes the domains a rollback left with their servers.
+func (e *Engine) keptRefusals(ctx context.Context, failed store.Change, outage *FleetOutage, kept []Note) {
+	if len(kept) == 0 || outage == nil {
+		return
+	}
 	now := e.now()
-	e.refusals.mu.Lock()
-	defer e.refusals.mu.Unlock()
-	var out []FleetRefusal
-	for k, r := range e.refusals.byID {
-		if now.Sub(r.Last) > fleetRefusalForget {
-			delete(e.refusals.byID, k)
-			continue
+	err := e.changeRefusals(ctx, func(m map[string]FleetRefusal) {
+		for _, n := range kept {
+			domain := ""
+			if len(n.Names) > 0 {
+				domain = n.Names[0]
+			}
+			for _, g := range outage.Gaps {
+				if !strings.EqualFold(g.Domain, domain) {
+					continue
+				}
+				summary := "Roll back " + failed.Summary
+				m[refusalKey(summary, g.Domain, g.Family)] = FleetRefusal{
+					Summary: summary, Change: failed.ID, Domain: g.Domain, Family: g.Family, Message: g.Message,
+					Since: now, Last: now, Kept: true, ServerIDs: slices.Clone(n.ServerIDs),
+				}
+			}
 		}
-		if now.Sub(r.Since) >= FleetRefusalAlertAfter {
-			out = append(out, *r)
+	})
+	if err != nil {
+		e.logger.WarnContext(ctx, "can't record a rollback that kept a fleet domain's servers", slog.String("change", failed.ID), slog.String("error", err.Error()))
+	}
+}
+
+// FleetRefusals are the refusals CONDITION_FLEET_UNPROVEN holds for: automatic
+// changes refused for FleetRefusalAlertAfter or longer, and tried again since
+// within fleetRefusalForget, and every rollback that kept a domain's servers.
+func (e *Engine) FleetRefusals(ctx context.Context) ([]FleetRefusal, error) {
+	now := e.now()
+	var m map[string]FleetRefusal
+	if err := e.db.View(ctx, func(tx *store.Tx) (err error) {
+		m, err = readRefusals(ctx, tx)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	var out []FleetRefusal
+	for _, r := range m {
+		if r.Kept || now.Sub(r.Last) <= fleetRefusalForget && now.Sub(r.Since) >= FleetRefusalAlertAfter {
+			out = append(out, r)
 		}
 	}
 	slices.SortFunc(out, func(a, b FleetRefusal) int { return strings.Compare(a.Domain+a.Summary, b.Domain+b.Summary) })
-	return out
+	return out, nil
+}
+
+// FleetRefusalOf is the latest refusal of a domain, held or not yet, for
+// Traffic path: the refused change and its reason.
+func (e *Engine) FleetRefusalOf(ctx context.Context, domain string) (FleetRefusal, bool, error) {
+	now := e.now()
+	var m map[string]FleetRefusal
+	if err := e.db.View(ctx, func(tx *store.Tx) (err error) {
+		m, err = readRefusals(ctx, tx)
+		return err
+	}); err != nil {
+		return FleetRefusal{}, false, err
+	}
+	var best FleetRefusal
+	found := false
+	for _, r := range m {
+		if !strings.EqualFold(r.Domain, domain) || !r.Kept && now.Sub(r.Last) > fleetRefusalForget {
+			continue
+		}
+		if !found || r.Kept && !best.Kept || r.Last.After(best.Last) && r.Kept == best.Kept {
+			best, found = r, true
+		}
+	}
+	return best, found, nil
 }
 
 // routeDomain is the domain a route edit is about, before or after.
@@ -430,7 +638,8 @@ func routeDomain(ed FleetEdit) string {
 // keepGapped leaves out of a rollback the route edits of domains it would leave
 // with no server shown to serve them: those routes keep the servers the failed
 // change left them, which serve, and the rest rolls back (ADR 0147). It says
-// which, for the change's end.
+// which, for the change's end; the caller records them, so the condition holds
+// and Traffic path offers taking them off again.
 func keepGapped(edits []Edit, items []item, outage *FleetOutage) ([]Edit, []Note) {
 	if !outage.Refused() {
 		return edits, nil

@@ -48,6 +48,9 @@ type runner struct {
 	choiceFlag func(*dockwellv1.Choice) string
 	// logs prints log lines, from one message to the next.
 	logs *logPrinter
+	// acceptFleetOutage is the plan's code the command line typed to stop
+	// serving anyway, which the apply it rebuilds carries (ADR 0147).
+	acceptFleetOutage string
 	// cleanupReviewCmd repeats the flags used by dockwell docker cleanup when
 	// some targets changed since review.
 	cleanupReviewCmd string
@@ -634,7 +637,7 @@ func (r *runner) confirmAndApply(ctx context.Context, c *dockwellv1.Change, fing
 	began := r.env.now()
 	var applied *dockwellv1.ApplyChangeResponse
 	err := r.do(ctx, func() error {
-		res, err := r.client.Changes().ApplyChange(ctx, connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: c.GetId(), Fingerprint: fingerprint}))
+		res, err := r.client.Changes().ApplyChange(ctx, connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: c.GetId(), Fingerprint: fingerprint, AcceptFleetOutage: r.acceptFleetOutage}))
 		if err == nil {
 			applied = res.Msg
 		}
@@ -687,6 +690,7 @@ func (r *runner) applyPlanned(ctx context.Context, req *dockwellv1.ApplyChangeRe
 		return fmt.Errorf("%s's plan has fingerprint %s, not %s, so it isn't the plan you reviewed. Review it with dockwell changes get %s, then apply it",
 			c.GetId(), c.GetPlan().GetFingerprint(), fp, c.GetId())
 	}
+	r.acceptFleetOutage = req.GetAcceptFleetOutage()
 	return r.confirmAndApply(ctx, c, req.GetFingerprint())
 }
 

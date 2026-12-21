@@ -5878,10 +5878,13 @@ func (e *Engine) rollBack(ctx context.Context, failed store.Change, edits []Edit
 	// would leave with no server shown to serve their domain stay as the failed
 	// change left them, and the rest rolls back (ADR 0147).
 	var kept []Note
-	if outage, err := e.planFleetOutage(ctx, items, nil); err != nil {
+	outage, err := e.planFleetOutage(ctx, items, nil)
+	if err != nil {
 		return nil, err
 	} else if outage.Refused() {
 		if edits, kept = keepGapped(edits, items, outage); len(edits) == 0 {
+			// Nothing else to roll back: the memberships stay, and say so.
+			e.keptRefusals(ctx, failed, outage, kept)
 			return nil, fault.New(ErrFleetOutage, "%s", kept[0].Message)
 		}
 		if items, err = e.items(waitsForNone(ctx, failed.ID), edits, true); err != nil {
@@ -5936,7 +5939,11 @@ func (e *Engine) rollBack(ctx context.Context, failed store.Change, edits []Edit
 	r, err := e.commitOwned(ctx, c, asked, items, system, &newChangePlan{because: because, notes: kept, summaryMessage: wrappedSummary(changesummary.RollBack, took.plan)})
 	if err != nil {
 		e.letGo(ctx, c.ID)
+		return r, err
 	}
+	// The memberships it kept hold the domain's condition until a change for the
+	// domain commits, and Traffic path offers taking them off again (ADR 0147).
+	e.keptRefusals(ctx, failed, outage, kept)
 	return r, err
 }
 

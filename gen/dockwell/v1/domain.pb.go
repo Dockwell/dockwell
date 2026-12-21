@@ -6649,9 +6649,16 @@ type TrafficPath struct {
 	// section 8, part b).
 	OneServer bool `protobuf:"varint,662,opt,name=one_server,json=oneServer,proto3" json:"one_server,omitempty"`
 	// A restore holds provider work until an install admin resumes it (#1296).
-	DnsWorkHeld   bool `protobuf:"varint,780,opt,name=dns_work_held,json=dnsWorkHeld,proto3" json:"dns_work_held,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	DnsWorkHeld bool `protobuf:"varint,780,opt,name=dns_work_held,json=dnsWorkHeld,proto3" json:"dns_work_held,omitempty"`
+	// A change the fleet guard keeps refusing for this domain, by its summary, and
+	// why (ADR 0147): an automatic one it has refused, or a rollback that kept the
+	// servers in refused_server_ids, as taking them off would leave the domain with
+	// no server shown to serve it. Empty while there's none.
+	RefusedChange    string   `protobuf:"bytes,825,opt,name=refused_change,json=refusedChange,proto3" json:"refused_change,omitempty"`
+	RefusedReason    string   `protobuf:"bytes,826,opt,name=refused_reason,json=refusedReason,proto3" json:"refused_reason,omitempty"`
+	RefusedServerIds []string `protobuf:"bytes,827,rep,name=refused_server_ids,json=refusedServerIds,proto3" json:"refused_server_ids,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *TrafficPath) Reset() {
@@ -6808,6 +6815,27 @@ func (x *TrafficPath) GetDnsWorkHeld() bool {
 		return x.DnsWorkHeld
 	}
 	return false
+}
+
+func (x *TrafficPath) GetRefusedChange() string {
+	if x != nil {
+		return x.RefusedChange
+	}
+	return ""
+}
+
+func (x *TrafficPath) GetRefusedReason() string {
+	if x != nil {
+		return x.RefusedReason
+	}
+	return ""
+}
+
+func (x *TrafficPath) GetRefusedServerIds() []string {
+	if x != nil {
+		return x.RefusedServerIds
+	}
+	return nil
 }
 
 // CertificateWait identifies the public address holding up a fleet renewal.
@@ -12912,7 +12940,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\aservice\x18\x02 \x01(\tR\aservice\"\x8f\x01\n" +
 	"\x18ListTrafficPathsResponse\x12.\n" +
 	"\x05paths\x18\x01 \x03(\v2\x18.dockwell.v1.TrafficPathR\x05paths\x12C\n" +
-	"\fmove_batches\x18\x02 \x03(\v2 .dockwell.v1.TrafficDnsMoveBatchR\vmoveBatches\"\x9d\a\n" +
+	"\fmove_batches\x18\x02 \x03(\v2 .dockwell.v1.TrafficDnsMoveBatchR\vmoveBatches\"\x9c\b\n" +
 	"\vTrafficPath\x12:\n" +
 	"\towner_dns\x18\x8d\x06 \x01(\v2\x1c.dockwell.v1.TrafficOwnerDnsR\bownerDns\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12/\n" +
@@ -12933,7 +12961,10 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x13certificate_renewal\x18\x95\x05 \x01(\v2&.dockwell.v1.TrafficCertificateRenewalR\x12certificateRenewal\x12\x1e\n" +
 	"\n" +
 	"one_server\x18\x96\x05 \x01(\bR\toneServer\x12#\n" +
-	"\rdns_work_held\x18\x8c\x06 \x01(\bR\vdnsWorkHeld\"\xe5\x01\n" +
+	"\rdns_work_held\x18\x8c\x06 \x01(\bR\vdnsWorkHeld\x12&\n" +
+	"\x0erefused_change\x18\xb9\x06 \x01(\tR\rrefusedChange\x12&\n" +
+	"\x0erefused_reason\x18\xba\x06 \x01(\tR\rrefusedReason\x12-\n" +
+	"\x12refused_server_ids\x18\xbb\x06 \x03(\tR\x10refusedServerIds\"\xe5\x01\n" +
 	"\x0fCertificateWait\x125\n" +
 	"\x04kind\x18\x01 \x01(\x0e2!.dockwell.v1.CertificateWait.KindR\x04kind\x12\x16\n" +
 	"\x06server\x18\x02 \x01(\tR\x06server\x12\x18\n" +

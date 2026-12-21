@@ -710,6 +710,16 @@ func (h *Handler) buildTrafficPath(
 		}
 		path.DnsWorkHeld = held
 	}
+	// A change the fleet guard keeps refusing here, and why (ADR 0147).
+	if h.FleetRefusal != nil {
+		r, ok, err := h.FleetRefusal(ctx, plan.domain)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			path.RefusedChange, path.RefusedReason, path.RefusedServerIds = r.Summary, r.Message, r.ServerIDs
+		}
+	}
 	for iBr := range plan.routes {
 		br := &plan.routes[iBr]
 		if br.spec.GetFleet().GetSticky() {

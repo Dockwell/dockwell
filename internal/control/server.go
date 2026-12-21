@@ -70,6 +70,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/files"
 	"github.com/dockwell/dockwell/internal/control/firewall"
 	"github.com/dockwell/dockwell/internal/control/fleet"
+	"github.com/dockwell/dockwell/internal/control/fleetguard"
 	"github.com/dockwell/dockwell/internal/control/githooks"
 	"github.com/dockwell/dockwell/internal/control/github"
 	"github.com/dockwell/dockwell/internal/control/gitkeys"
@@ -643,6 +644,18 @@ func New(cfg Config) (*Server, error) {
 			cfg.fleetIngress.records.External = func(ctx context.Context, domain string) (bool, bool, error) {
 				return cloudOwnsDNS(ctx, cfg.Store, domain)
 			}
+			// The fleet guard proves an entry's family only by a target eligible
+			// for it now (ADR 0147).
+			if g := cfg.fleetIngress.guarded; g != nil {
+				g.Entry = func(ctx context.Context, domain string) (fleetguard.Entry, bool, error) {
+					v4, v6, err := cloudOwnsDNS(ctx, cfg.Store, domain)
+					if err != nil || !v4 && !v6 {
+						return fleetguard.Entry{}, false, err
+					}
+					eligible, ok, err := cloudManager.EligibleTargets(ctx, domain)
+					return fleetguard.Entry{IPv4: v4, IPv6: v6, Eligible: eligible, Known: ok && err == nil}, true, nil
+				}
+			}
 		}
 	}
 	if cfg.Changes != nil {
@@ -978,6 +991,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		domainHandler.DNS, domainHandler.Certificates = cfg.dns, cfg.certificates
 		domainHandler.Changes, domainHandler.Agents, domainHandler.Auth = ch, cfg.Agents, cfg.Auth
 		domainHandler.PanelDomains = panelDomainsOf(cfg)
+		domainHandler.FleetRefusal = cfg.Changes.FleetRefusalOf
 		if cfg.publisher != nil {
 			domainHandler.Cloudflare = cfg.publisher
 		}

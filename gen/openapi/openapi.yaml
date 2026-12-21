@@ -50716,6 +50716,19 @@ components:
                     type: boolean
                     description: A restore holds provider work until an install admin
                         resumes it (#1296).
+                refusedChange:
+                    type: string
+                    description: |-
+                        A change the fleet guard keeps refusing for this domain, by its summary, and
+                         why (ADR 0147): an automatic one it has refused, or a rollback that kept the
+                         servers in refused_server_ids, as taking them off would leave the domain with
+                         no server shown to serve it. Empty while there's none.
+                refusedReason:
+                    type: string
+                refusedServerIds:
+                    type: array
+                    items:
+                        type: string
             description: |-
                 TrafficPath is how a request for a fleet domain travels, in four steps: DNS,
                  ingress, route and replica (ADR 0120).

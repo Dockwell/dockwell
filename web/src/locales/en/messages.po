@@ -17404,6 +17404,9 @@ msgstr "A service of the same name in the file replaces it, and one the file doe
 msgid "A service of the same name in the file replaces it."
 msgstr "A service of the same name in the file replaces it."
 
+msgid "A write to its records hasn't been answered yet."
+msgstr "A write to its records hasn't been answered yet."
+
 msgid "Activity and the audit log"
 msgstr "Activity and the audit log"
 
@@ -17693,6 +17696,9 @@ msgstr "Docker cleanup permanently removes the selected Docker artifacts"
 msgid "Dockwell can't check IPv6 from the control server."
 msgstr "Dockwell can't check IPv6 from the control server."
 
+msgid "Dockwell can't read its records at the DNS provider."
+msgstr "Dockwell can't read its records at the DNS provider."
+
 msgid "Dockwell can't tell whether its records are live, and no other server is shown to serve it."
 msgstr "Dockwell can't tell whether its records are live, and no other server is shown to serve it."
 
@@ -17731,6 +17737,9 @@ msgstr "Dockwell moves it as {branch} moved."
 
 msgid "Dockwell removes the webhook from GitLab."
 msgstr "Dockwell removes the webhook from GitLab."
+
+msgid "Dockwell stops keeping its records, so no server can be shown to serve it."
+msgstr "Dockwell stops keeping its records, so no server can be shown to serve it."
 
 msgid "Dockwell stops managing {detail} for {path} at {provider}"
 msgstr "Dockwell stops managing {detail} for {path} at {provider}"
@@ -18124,6 +18133,9 @@ msgstr "No pair has passed both relay tests yet."
 #. placeholder {0}: server.serverName
 msgid "No rule allows the WireGuard tunnel {tunnels} on {0}"
 msgstr "No rule allows the WireGuard tunnel {tunnels} on {0}"
+
+msgid "No server left eligible for its Hetzner entry is shown to serve it."
+msgstr "No server left eligible for its Hetzner entry is shown to serve it."
 
 msgid "No server would be left serving it."
 msgstr "No server would be left serving it."
@@ -26895,6 +26907,9 @@ msgstr "Reading the traffic path"
 msgid "Ready to switch in {span} · {at}"
 msgstr "Ready to switch in {span} · {at}"
 
+msgid "Refused: {change}"
+msgstr "Refused: {change}"
+
 msgid "Releasing {zone} DNS · {countText}"
 msgstr "Releasing {zone} DNS · {countText}"
 
@@ -26976,6 +26991,9 @@ msgstr "TTL"
 
 msgid "Take over and replace"
 msgstr "Take over and replace"
+
+msgid "Take {names} off again"
+msgstr "Take {names} off again"
 
 msgid "The Hetzner Cloud entry still carries traffic until Dockwell restores direct DNS."
 msgstr "The Hetzner Cloud entry still carries traffic until Dockwell restores direct DNS."

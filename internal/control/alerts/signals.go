@@ -124,16 +124,21 @@ func (s *signals) of(ctx context.Context, r rule) ([]finding, error) {
 		if s.e.FleetRefusals == nil {
 			return nil, nil
 		}
+		refusals, err := s.e.FleetRefusals(ctx)
 		var out []finding
-		for _, r := range s.e.FleetRefusals() {
+		for _, r := range refusals {
 			family := revision.FamilyName(r.Family)
+			title := r.Summary + " waits for a server that serves " + r.Domain + " over " + family
+			if r.Kept {
+				title = r.Summary + " kept " + r.Domain + "'s servers, as no other is shown to serve it over " + family
+			}
 			out = append(out, finding{
 				thing: "fleet-unproven:" + r.Summary + "/" + r.Domain + "/" + family, verdict: holds, since: r.Since,
-				title:  r.Summary + " waits for a server that serves " + r.Domain + " over " + family,
+				title:  title,
 				detail: strings.TrimSuffix(r.Message, ".") + ". Open Traffic path to see what each server lacks.", subjectID: r.Domain, subjectName: r.Domain, path: trafficPathOf(r.Domain),
 			})
 		}
-		return out, nil
+		return out, err
 	case resourcev1.AlertRule_CONDITION_OWNER_DNS_STALE:
 		if s.e.OwnerDNS == nil {
 			return nil, nil

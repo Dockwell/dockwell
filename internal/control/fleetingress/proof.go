@@ -3,6 +3,7 @@
 package fleetingress
 
 import (
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -102,4 +103,40 @@ func (r *Records) ShownAt(server, domain string, family Family) (time.Time, bool
 		return time.Time{}, false
 	}
 	return p.at[1], true
+}
+
+// LookProof is one server's evidence that it serves a domain over one family,
+// exactly as its looks had it: the address and the route paths its last healthy
+// looks in a row went to, and when each of them finished, at most the last two
+// (ADR 0147). Nothing about it is judged here: the fleet guard matches it key by
+// key against what a change needs, and judges its age as it decides.
+type LookProof struct {
+	Server, Domain string
+	Family         Family
+	Address        netip.Addr
+	Paths          []string
+	At             []time.Time
+}
+
+// Proofs are the evidence the record keeper holds for domain, a copy. Where the
+// control server can't reach IPv6 it holds none of IPv6: an IPv4 look never
+// stands for it.
+func (r *Records) Proofs(domain string) []LookProof {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []LookProof
+	for k, p := range r.proofs {
+		if !strings.EqualFold(k.domain, domain) || k.family == IPv6 && r.noIPv6 {
+			continue
+		}
+		var paths []string
+		if p.paths != "" || len(p.at) > 0 {
+			paths = strings.Split(p.paths, "\n")
+		}
+		out = append(out, LookProof{Server: k.server, Domain: k.domain, Family: k.family, Address: p.address, Paths: paths, At: slices.Clone(p.at)})
+	}
+	slices.SortFunc(out, func(a, b LookProof) int {
+		return strings.Compare(a.Server+fmt.Sprint(a.Family), b.Server+fmt.Sprint(b.Family))
+	})
+	return out
 }

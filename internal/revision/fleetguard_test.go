@@ -3,11 +3,13 @@
 package revision
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -36,12 +40,12 @@ func (f *fakeProver) Outage(context.Context, []FleetEdit) (*FleetOutage, error) 
 	return f.plan, nil
 }
 
-func (f *fakeProver) Hold(ctx context.Context, _ []FleetEdit, commit func(context.Context, *FleetOutage, func(context.Context, *store.Tx) error) error) error {
+func (f *fakeProver) Hold(ctx context.Context, _ []FleetEdit, commit func(context.Context, func(context.Context, *store.Tx) (*FleetOutage, error)) error) error {
 	f.mu.Lock()
 	f.holds++
 	o := f.commit
 	f.mu.Unlock()
-	return commit(ctx, o, func(context.Context, *store.Tx) error { return nil })
+	return commit(ctx, func(context.Context, *store.Tx) (*FleetOutage, error) { return o, nil })
 }
 
 func gaps(families ...int) *FleetOutage {
@@ -88,7 +92,7 @@ func TestAGrownOutageIsRefusedAndAShrunkOneCommits(t *testing.T) {
 // keeps refusing raises CONDITION_FLEET_UNPROVEN once it has for 30 minutes.
 func TestARefusedAutomaticChangeAlertsAfter30Minutes(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
-		e, _, db := setupFleet(t, b, map[string]float64{"srv_A": 0.8, "srv_B": 0.5})
+		e, fl, db := setupFleet(t, b, map[string]float64{"srv_A": 0.8, "srv_B": 0.5})
 		env := production(t, db)
 		apply(t, e, propose(t, e, "Run web", scaled(env, 2, "")))
 		now := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
@@ -109,22 +113,38 @@ func TestARefusedAutomaticChangeAlertsAfter30Minutes(t *testing.T) {
 			try()
 		}
 		now = time.Date(2026, 12, 21, 9, 29, 0, 0, time.UTC)
-		if got := e.FleetRefusals(); len(got) != 0 {
+		if got, _ := e.FleetRefusals(t.Context()); len(got) != 0 {
 			t.Fatalf("alerted after 29 minutes: %+v", got)
 		}
+		// The clock survives a restart: an engine started again on the same store
+		// reads it.
+		again := fleetEngine(db, fl, map[string]float64{"srv_A": 0.8, "srv_B": 0.5})
+		again.SetClock(func() time.Time { return now })
+		again.SetFleetProver(&fakeProver{plan: gaps(4), commit: gaps(4)})
+		e = again
 		now = time.Date(2026, 12, 21, 9, 31, 0, 0, time.UTC)
 		try()
-		got := e.FleetRefusals()
-		if len(got) != 1 || got[0].Domain != "app.example.com" || got[0].Family != 4 {
-			t.Fatalf("no alert after 31 minutes of refusals: %+v", got)
+		got, err := e.FleetRefusals(t.Context())
+		if err != nil || len(got) != 1 || got[0].Domain != "app.example.com" || got[0].Family != 4 || !got[0].Since.Equal(time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)) {
+			t.Fatalf("no alert after 31 minutes of refusals, across a restart: %v %+v", err, got)
 		}
 		// A person's change refused never alerts.
-		e.refusals = fleetRefusals{}
-		p := propose(t, e, "Scale web down", scaled(env, 1, ""))
+		p := propose(t, e, "Scale web down by hand", scaled(env, 1, ""))
 		_ = e.ApplyBy(t.Context(), p.Change, By{Actor: "usr_test"})
-		now = now.Add(time.Hour)
-		if got := e.FleetRefusals(); len(got) != 0 {
+		if got, _ := e.FleetRefusals(t.Context()); slices.ContainsFunc(got, func(r FleetRefusal) bool { return r.Summary == "Scale web down by hand" }) {
 			t.Errorf("a person's refused change raised the alert: %+v", got)
+		}
+		// Once the automatic change commits, its clock is gone.
+		e.SetFleetProver(&fakeProver{})
+		q, err := e.Propose(t.Context(), Proposal{Summary: "Replace lost replica of web", Actor: SystemActor, Via: ViaAutomatic, Edits: []Edit{scaled(env, 1, "")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.ApplyBy(t.Context(), q.Change, system); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := e.FleetRefusals(t.Context()); len(got) != 0 {
+			t.Errorf("a committed change's refusals stayed: %+v", got)
 		}
 	})
 }
@@ -270,8 +290,8 @@ func (f *fleetRefuses) Outage(_ context.Context, edits []FleetEdit) (*FleetOutag
 	return f.outage(edits), nil
 }
 
-func (f *fleetRefuses) Hold(ctx context.Context, edits []FleetEdit, commit func(context.Context, *FleetOutage, func(context.Context, *store.Tx) error) error) error {
-	return commit(ctx, f.outage(edits), func(context.Context, *store.Tx) error { return nil })
+func (f *fleetRefuses) Hold(ctx context.Context, edits []FleetEdit, commit func(context.Context, func(context.Context, *store.Tx) (*FleetOutage, error)) error) error {
+	return commit(ctx, func(context.Context, *store.Tx) (*FleetOutage, error) { return f.outage(edits), nil })
 }
 
 // A lost replica's recovery that the guard refuses adds its replacement first,
@@ -317,6 +337,224 @@ func TestARefusedRecoveryAddsItsReplacementFirst(t *testing.T) {
 		check()
 		if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_B"}) {
 			t.Fatalf("the lost copy stayed once the guard let it go: %v", got)
+		}
+	})
+}
+
+func gapsOf(domain string, families ...int) *FleetOutage {
+	o := gaps(families...)
+	for i := range o.Gaps {
+		o.Gaps[i].Domain = domain
+		o.Gaps[i].Message = strings.ReplaceAll(o.Gaps[i].Message, "app.example.com", domain)
+	}
+	return o
+}
+
+// The whole exposure is compared, whatever gaps remain: a cache window that
+// grew counts though every gap resolved, a family now uncertain counts, and a
+// domain at two providers has each of its records matched once (the review's
+// verdict findings).
+func TestTheVerdictComparesTheWholeExposure(t *testing.T) {
+	e := &Engine{}
+	reviewed := gaps(6)
+	l := FleetLeaving{Domain: "app.example.com", Server: "srv_2", Family: 4, Address: "192.0.2.2", Scope: "cloudflare/zone-1", TTL: 60}
+	reviewed.Leaving = []FleetLeaving{l}
+	longer := l
+	longer.TTL = 300
+	if err := e.fleetVerdict(store.Change{}, &FleetOutage{Leaving: []FleetLeaving{longer}}, reviewed, By{AcceptsFleetOutage: true}); err == nil {
+		t.Error("a longer cache window committed once every gap resolved")
+	}
+	uncertain := gaps(6)
+	uncertain.Gaps[0].Reason = "uncertain"
+	if !uncertain.GrewFrom(reviewed) {
+		t.Error("a family that turned uncertain didn't count as growth")
+	}
+	other := l
+	other.Scope = "hetzner/zone-2"
+	a, b := gaps(6), gaps(6)
+	a.Leaving = []FleetLeaving{l, other}
+	b.Leaving = []FleetLeaving{other, l}
+	if b.GrewFrom(a) {
+		t.Error("the same records at two providers counted as growth")
+	}
+	twice := gaps(6)
+	twice.Leaving = []FleetLeaving{l, l}
+	if !twice.GrewFrom(reviewed) {
+		t.Error("a record more at the same scope didn't count as growth")
+	}
+	if err := e.fleetVerdict(store.Change{}, &FleetOutage{Leaving: []FleetLeaving{l}}, reviewed, By{AcceptsFleetOutage: true}); err != nil {
+		t.Errorf("the reviewed exposure, its gap resolved, was refused: %v", err)
+	}
+}
+
+// Stopping every replica, though they stay placed, is read by the guard.
+func TestStoppingAServiceIsGuarded(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, _, db := setupFleet(t, b, map[string]float64{"srv_A": 0.8, "srv_B": 0.5})
+		env := production(t, db)
+		apply(t, e, propose(t, e, "Run web", scaled(env, 2, "")))
+		f := &fakeProver{plan: gaps(4), commit: gaps(4)}
+		e.SetFleetProver(f)
+		stop := scaled(env, 2, "")
+		resource.Workload(stop.Spec).DesiredRunState = resourcev1.DesiredRunState_DESIRED_RUN_STATE_STOPPED
+		if p := propose(t, e, "Stop web", stop); !p.FleetOutage.Refused() {
+			t.Errorf("a stop bypassed the guard: %d reads", f.outages)
+		}
+		f.plan = nil
+		deploy := scaled(env, 2, "")
+		resource.Workload(deploy.Spec).Image = "web:2"
+		if propose(t, e, "Deploy web:2", deploy); f.outages != 1 {
+			t.Errorf("a deploy that keeps every server running was read: %d reads", f.outages)
+		}
+	})
+}
+
+// A recovery the guard refuses adds its replacement once, and while the copy's
+// removal stays refused, tries nothing more than that removal (the review's
+// retries finding).
+func TestARefusedRecoveryAddsOnceAndRetriesOnlyTheRemoval(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, f, db := setupFleet(t, b, map[string]float64{"srv_A": 0.8, "srv_B": 0.5, "srv_C": 0.2})
+		ctx := t.Context()
+		env := production(t, db)
+		web := scaled(env, 1, "pool:web")
+		apply(t, e, propose(t, e, "Pool labels", labelled("srv_A", map[string]string{"pool": "web"}),
+			labelled("srv_B", map[string]string{"pool": "web"}), labelled("srv_C", map[string]string{"pool": "web"})))
+		apply(t, e, propose(t, e, "Run web", web))
+		enable := true
+		p, err := e.PlanLossPolicy(ctx, "", "web", &enable, 0, restoreBy())
+		if err != nil {
+			t.Fatal(err)
+		}
+		apply(t, e, p)
+		var logged bytes.Buffer
+		e.logger = slog.New(slog.NewTextHandler(&logged, nil))
+		guard := &fleetRefuses{refuse: true}
+		e.SetFleetProver(guard)
+		f["srv_A"].online.Store(false)
+		now := time.Now()
+		useLossClock(e, f, map[string]time.Time{"srv_A": now.Add(-10 * time.Minute)}, now)
+		for range 4 {
+			if err := e.checkFleetLoss(ctx, now.Add(-time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			e.Wait()
+		}
+		if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_A", "srv_B"}) {
+			t.Fatalf("placed on %v", got)
+		}
+		if strings.Contains(logged.String(), "can't add the replacement") {
+			t.Errorf("retried the additive half: %s", logged.String())
+		}
+		adds := 0
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			cs, err := tx.ListChanges(ctx, store.ChangePage{}, 50)
+			for _, c := range cs {
+				if strings.HasPrefix(c.Summary, "Add a replica of web") {
+					adds++
+				}
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if adds != 1 {
+			t.Errorf("planned %d additions, want 1", adds)
+		}
+		guard.refuse = false
+		if err := e.checkFleetLoss(ctx, now.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		e.Wait()
+		if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_B"}) {
+			t.Fatalf("the lost copy stayed once the guard let it go: %v", got)
+		}
+	})
+}
+
+// One replica more than asked for is taken off a lost server only where it's a
+// tracked replacement: an extra replica for any other reason isn't.
+func TestAnUntrackedExtraReplicaIsntRecovered(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, f, db := setupFleet(t, b, map[string]float64{"srv_A": 0.8, "srv_B": 0.5, "srv_C": 0.2})
+		ctx := t.Context()
+		env := production(t, db)
+		web := scaled(env, 1, "pool:web")
+		apply(t, e, propose(t, e, "Pool labels", labelled("srv_A", map[string]string{"pool": "web"}),
+			labelled("srv_B", map[string]string{"pool": "web"}), labelled("srv_C", map[string]string{"pool": "web"})))
+		apply(t, e, propose(t, e, "Run web", web))
+		enable := true
+		p, err := e.PlanLossPolicy(ctx, "", "web", &enable, 0, restoreBy())
+		if err != nil {
+			t.Fatal(err)
+		}
+		apply(t, e, p)
+		two := web
+		two.Servers = []string{"srv_A", "srv_B"}
+		two.SetsPlacement = false
+		apply(t, e, propose(t, e, "Pin web to two", two))
+		f["srv_A"].online.Store(false)
+		now := time.Now()
+		useLossClock(e, f, map[string]time.Time{"srv_A": now.Add(-10 * time.Minute)}, now)
+		if err := e.checkFleetLoss(ctx, now.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		e.Wait()
+		if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_A", "srv_B"}) {
+			t.Fatalf("an untracked extra replica was taken for a replacement: %v", got)
+		}
+	})
+}
+
+// A rollback the guard refuses for a domain keeps the join's membership there,
+// holds the condition for it at once, names the servers it kept for Traffic
+// path, and lets go once a change for the domain commits (the review's
+// route-only rollback finding).
+func TestARefusedRollbackKeepsTheJoinAndSaysSo(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		const domain = "own.example.org"
+		s := newResumeStand(t, b, &resourcev1.Route{Domain: domain, Service: "web", Port: 80, Fleet: &resourcev1.RouteFleet{OwnerDns: true}})
+		ctx := t.Context()
+		s.agents.mu.Lock()
+		s.agents.noAnswer["srv_3"] = true
+		s.agents.mu.Unlock()
+		s.e.SetFleetProver(&fakeProver{plan: gapsOf(domain, 4), commit: gapsOf(domain, 4)})
+		if r, err := s.e.prepareResume(ctx, s.change, false); r != nil || err == nil {
+			t.Fatalf("resumed as %+v, %v", r, err)
+		}
+		s.e.Wait()
+		if got := s.placed(t); !slices.Equal(got, []string{"srv_1", "srv_2", "srv_3"}) {
+			t.Fatalf("the rollback took web-3 off with no server shown to serve the domain: %v", got)
+		}
+		held, err := s.e.FleetRefusals(ctx)
+		if err != nil || len(held) != 1 || !held[0].Kept || held[0].Domain != domain || !slices.Equal(held[0].ServerIDs, []string{"srv_3"}) {
+			t.Fatalf("the kept membership isn't held: %v %+v", err, held)
+		}
+		if r, ok, err := s.e.FleetRefusalOf(ctx, domain); err != nil || !ok || !r.Kept {
+			t.Fatalf("Traffic path doesn't see the kept membership: %v %v %+v", err, ok, r)
+		}
+		// A fresh membership edit that the guard lets through lets it go.
+		s.e.SetFleetProver(&fakeProver{commit: &FleetOutage{Touched: []string{domain}}})
+		var base int
+		if err := s.db.View(ctx, func(tx *store.Tx) error {
+			r, err := tx.GetResource(ctx, string(routeKind), s.env, s.name)
+			base = r.Revision
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		p, err := s.e.Propose(ctx, Proposal{Summary: "Take web-3 off " + domain, Actor: "usr_test", Edits: []Edit{{
+			Ref: resource.Ref{Kind: routeKind, Scope: s.env, Name: s.name}, Base: base, Servers: []string{"srv_1", "srv_2"},
+			Spec: &resourcev1.Route{Domain: domain, Service: "web", Port: 80, Fleet: &resourcev1.RouteFleet{OwnerDns: true}},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.e.Apply(ctx, p.Change); err != nil {
+			t.Fatal(err)
+		}
+		if held, _ := s.e.FleetRefusals(ctx); len(held) != 0 {
+			t.Errorf("the kept membership stayed held after a change for the domain: %+v", held)
 		}
 	})
 }

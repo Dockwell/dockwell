@@ -341,7 +341,12 @@ func (r *Records) Look(ctx context.Context) error {
 	for d := range paths {
 		slices.Sort(paths[d])
 	}
-	type result struct{ healthy, known bool }
+	type result struct {
+		healthy, known bool
+		// at is when this probe finished, which its evidence is stamped with,
+		// not when the slowest of the look did (ADR 0147).
+		at time.Time
+	}
 	results := make([]result, len(pairs))
 	slots := make(chan struct{}, lookers)
 	var wg sync.WaitGroup
@@ -350,7 +355,7 @@ func (r *Records) Look(ctx context.Context) error {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			h, kn := r.Healthy(ctx, k.server, k.domain, paths[k.domain], k.family)
-			results[i] = result{h, kn}
+			results[i] = result{h, kn, r.now()}
 		})
 	}
 	wg.Wait()
@@ -358,10 +363,19 @@ func (r *Records) Look(ctx context.Context) error {
 	if r.looks == nil {
 		r.looks, r.holds, r.troubles, r.retry = map[lookKey]*looks{}, map[lookKey]*hold{}, map[troubleKey]*Trouble{}, map[retryKey]retryAt{}
 	}
-	looked := r.now()
+	active := make(map[lookKey]bool, len(pairs))
 	for i, k := range pairs {
+		active[k] = true
 		r.look(k, results[i].healthy, results[i].known)
-		r.prove(k, lookedAt(addresses[k.server], k.family), strings.Join(paths[k.domain], "\n"), results[i].healthy, results[i].known, looked)
+		r.prove(k, lookedAt(addresses[k.server], k.family), strings.Join(paths[k.domain], "\n"), results[i].healthy, results[i].known, results[i].at)
+	}
+	// Evidence of what's no longer looked at, a route or a server gone, or IPv6
+	// the control server can't reach any more, goes: the map stays bounded by the
+	// live domains times their servers and families.
+	for k := range r.proofs {
+		if !active[k] {
+			delete(r.proofs, k)
+		}
 	}
 	r.mu.Unlock()
 	now := r.now()

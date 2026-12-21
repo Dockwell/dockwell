@@ -17399,6 +17399,9 @@ msgstr "文件中的同名服务会替换它，文件未提到的服务会被删
 msgid "A service of the same name in the file replaces it."
 msgstr "文件中的同名服务会替换它。"
 
+msgid "A write to its records hasn't been answered yet."
+msgstr "对其记录的一次写入尚未得到回应。"
+
 msgid "Activity and the audit log"
 msgstr "动态和审计日志"
 
@@ -17688,6 +17691,9 @@ msgstr "Docker 清理将永久删除所选 Docker 对象"
 msgid "Dockwell can't check IPv6 from the control server."
 msgstr "Dockwell 无法从控制服务器检查 IPv6。"
 
+msgid "Dockwell can't read its records at the DNS provider."
+msgstr "Dockwell 无法在 DNS 服务商处读取其记录。"
+
 msgid "Dockwell can't tell whether its records are live, and no other server is shown to serve it."
 msgstr "Dockwell 无法判断其记录是否生效，且没有其他服务器被证明在为它提供服务。"
 
@@ -17726,6 +17732,9 @@ msgstr "{branch} 有了新提交，Dockwell 随之移动了它。"
 
 msgid "Dockwell removes the webhook from GitLab."
 msgstr "Dockwell 会从 GitLab 移除 Webhook。"
+
+msgid "Dockwell stops keeping its records, so no server can be shown to serve it."
+msgstr "Dockwell 将不再维护其记录，因此无法证明有服务器在为它提供服务。"
 
 msgid "Dockwell stops managing {detail} for {path} at {provider}"
 msgstr "Dockwell 不再管理 {provider} 上 {path} 的 {detail}"
@@ -18119,6 +18128,9 @@ msgstr "还没有服务器对通过两段中继链路的测试。"
 #. placeholder {0}: server.serverName
 msgid "No rule allows the WireGuard tunnel {tunnels} on {0}"
 msgstr "{0} 上没有规则允许 WireGuard 隧道 {tunnels}"
+
+msgid "No server left eligible for its Hetzner entry is shown to serve it."
+msgstr "剩余可用于其 Hetzner 入口的服务器均未被证明在为它提供服务。"
 
 msgid "No server would be left serving it."
 msgstr "将不会剩下任何为它提供服务的服务器。"
@@ -26890,6 +26902,9 @@ msgstr "正在读取流量路径"
 msgid "Ready to switch in {span} · {at}"
 msgstr "{span} 后可切换 · {at}"
 
+msgid "Refused: {change}"
+msgstr "已拒绝：{change}"
+
 msgid "Releasing {zone} DNS · {countText}"
 msgstr "正在解除 {zone} 的 DNS 管理 · {countText}"
 
@@ -26971,6 +26986,9 @@ msgstr "TTL"
 
 msgid "Take over and replace"
 msgstr "接管并替换"
+
+msgid "Take {names} off again"
+msgstr "再次移除 {names}"
 
 msgid "The Hetzner Cloud entry still carries traffic until Dockwell restores direct DNS."
 msgstr "在 Dockwell 恢复直连 DNS 之前，流量仍由 Hetzner Cloud 入口承载。"

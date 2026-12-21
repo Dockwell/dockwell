@@ -35,6 +35,9 @@ type fleetIngress struct {
 	records *fleetingress.Records
 	view    *fleetingress.View
 	changes *revision.Engine
+	// guarded is the fleet guard the engine asks, once the publisher is there
+	// (ADR 0147).
+	guarded *fleetguard.Guard
 	// watch stands in for changes.WatchAll, and wake for waking both keepers, in a
 	// test.
 	watch func(context.Context) <-chan revision.Update
@@ -356,5 +359,6 @@ func (f *fleetIngress) guard(cfg *Config) {
 			return out
 		},
 	}
+	f.guarded = g
 	f.changes.SetFleetProver(g)
 }

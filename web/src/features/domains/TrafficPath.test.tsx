@@ -300,6 +300,43 @@ describe("a fleet domain's traffic path", () => {
     }
   });
 
+  it("shows a change the fleet guard refused, and plans taking its servers off again (ADR 0147)", async () => {
+    const user = userEvent.setup();
+    const planFleet = vi.fn(() => ({
+      change: create(ChangeSchema, {
+        id: "chg_off",
+        summary: "Serve app.example.com from web-1 and web-2",
+        state: ChangeState.PLANNED,
+        plan: { fingerprint: "fp_1" },
+      }),
+    }));
+    const refused = {
+      ...kept,
+      environmentId: "env_prod",
+      refusedChange: "Roll back Serve app.example.com from every server",
+      refusedReason: "No other server is shown to serve app.example.com over IPv4.",
+      refusedServerIds: ["srv_3"],
+    };
+    renderWithApi(
+      <ChangeSheetProvider>
+        <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+      </ChangeSheetProvider>,
+      { domains: { getTrafficPath: () => ({ path: refused }), planFleetDomain: planFleet } },
+    );
+    const ingress = await screen.findByRole("listitem", { name: "Ingress" });
+    expect(
+      within(ingress).getByText("Refused: Roll back Serve app.example.com from every server"),
+    ).toBeInTheDocument();
+    expect(within(ingress).getByText("No other server is shown to serve app.example.com over IPv4.")).toBeInTheDocument();
+    await user.click(within(ingress).getByRole("button", { name: "Take web-3 off again" }));
+    await waitFor(() => {
+      expect(planFleet).toHaveBeenCalledWith(
+        expect.objectContaining({ domain: "app.example.com", fleet: true, serverIds: ["srv_1", "srv_2"] }),
+        expect.anything(),
+      );
+    });
+  });
+
   describe("in a fleet with servers in every state", () => {
     const two = {
       ...kept,

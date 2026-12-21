@@ -175,8 +175,8 @@ func newStand(t *testing.T, b store.Backend) *stand {
 			other = "srv_1"
 		}
 		s.statuses[at] = &agentv1.FleetStatusResult{Upstreams: []*agentv1.FleetUpstreamStatus{
-			{Environment: "env_a", Name: "www", Address: "10.0.0.1:8080", Healthy: true},
-			{Environment: "env_a", Name: "www", Address: "10.1.0.1:8080", ServerId: other, Healthy: true},
+			{Environment: "env_a", Name: "www", Address: "10.0.0.1:8080", Healthy: true, FleetAddressReady: true},
+			{Environment: "env_a", Name: "www", Address: "10.1.0.1:8080", ServerId: other, Healthy: true, FleetAddressReady: true},
 		}}
 	}
 	s.guard = &Guard{
@@ -219,6 +219,20 @@ func (s *stand) moveService(server string) revision.FleetEdit {
 	left := slices.DeleteFunc([]string{"srv_1", "srv_2"}, func(x string) bool { return x == server })
 	svc := &resourcev1.Service{}
 	return revision.FleetEdit{Ref: resource.Ref{Kind: "service", Scope: "env_a", Name: "shop"}, ID: s.svcID, Before: svc, After: svc, Placed: []string{"srv_1", "srv_2"}, Servers: left}
+}
+
+// commit runs the edits through the guard as a commit does: under its leases,
+// judged in a transaction of the store's, and returns what it judged.
+func (s *stand) commit(t *testing.T, edits ...revision.FleetEdit) (*revision.FleetOutage, error) {
+	t.Helper()
+	var got *revision.FleetOutage
+	err := s.guard.Hold(t.Context(), edits, func(ctx context.Context, judge func(context.Context, *store.Tx) (*revision.FleetOutage, error)) error {
+		return s.db.Update(ctx, func(tx *store.Tx) (err error) {
+			got, err = judge(ctx, tx)
+			return err
+		})
+	})
+	return got, err
 }
 
 func gapOf(o *revision.FleetOutage, family int) *revision.FleetGap {
@@ -265,7 +279,7 @@ func TestDrainingTheOnlyServerWithAWorkingUpstreamIsRefused(t *testing.T) {
 		if g == nil || g.Reason != "no_upstream" {
 			t.Fatalf("draining web-2 left web-1 reaching nothing, and passed: %+v", o)
 		}
-		if !strings.Contains(g.Message, "web-1 reaches no replica of shop that this change keeps") {
+		if !strings.Contains(g.Message, "web-1 reaches no ready replica of shop that this change keeps") {
 			t.Errorf("message: %s", g.Message)
 		}
 	})
@@ -367,11 +381,7 @@ func TestTheLiveReadAtCommitIsUnderTheLease(t *testing.T) {
 		s := newStand(t, b)
 		s.look(t)
 		s.dns.unleased = 0
-		var got *revision.FleetOutage
-		err := s.guard.Hold(t.Context(), []revision.FleetEdit{s.takeOff(t, "srv_2")}, func(ctx context.Context, o *revision.FleetOutage, fence func(context.Context, *store.Tx) error) error {
-			got = o
-			return s.db.Update(ctx, func(tx *store.Tx) error { return fence(ctx, tx) })
-		})
+		got, err := s.commit(t, s.takeOff(t, "srv_2"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -383,28 +393,20 @@ func TestTheLiveReadAtCommitIsUnderTheLease(t *testing.T) {
 		}
 		// web-1's record deleted at the provider, though its receipt says published.
 		s.dns.records = s.dns.records[1:]
-		_ = s.guard.Hold(t.Context(), []revision.FleetEdit{s.takeOff(t, "srv_2")}, func(_ context.Context, o *revision.FleetOutage, _ func(context.Context, *store.Tx) error) error {
-			got = o
-			return nil
-		})
+		got, _ = s.commit(t, s.takeOff(t, "srv_2"))
 		if g := gapOf(got, 4); g == nil || g.Reason != "record_not_live" {
 			t.Fatalf("a receipt alone proved web-1: %+v", got)
 		}
 		// Its TTL changed at the provider: not the record the receipt is.
 		s.dns.records = []LiveRecord{{ID: "cf-1", Type: "A", Content: "192.0.2.1", TTL: 300}, {ID: "cf-2", Type: "A", Content: "192.0.2.2", TTL: 60}}
-		_ = s.guard.Hold(t.Context(), []revision.FleetEdit{s.takeOff(t, "srv_2")}, func(_ context.Context, o *revision.FleetOutage, _ func(context.Context, *store.Tx) error) error {
-			got = o
-			return nil
-		})
+		got, _ = s.commit(t, s.takeOff(t, "srv_2"))
 		if gapOf(got, 4) == nil {
 			t.Fatal("a record whose TTL changed proved web-1")
 		}
 		// A lease lost before the commit's transaction: the fence refuses.
 		s.dns.records = []LiveRecord{{ID: "cf-1", Type: "A", Content: "192.0.2.1", TTL: 60}, {ID: "cf-2", Type: "A", Content: "192.0.2.2", TTL: 60}}
 		s.dns.lost = true
-		err = s.guard.Hold(t.Context(), []revision.FleetEdit{s.takeOff(t, "srv_2")}, func(ctx context.Context, _ *revision.FleetOutage, fence func(context.Context, *store.Tx) error) error {
-			return s.db.Update(ctx, func(tx *store.Tx) error { return fence(ctx, tx) })
-		})
+		_, err = s.commit(t, s.takeOff(t, "srv_2"))
 		if !errors.Is(err, store.ErrDNSLease) {
 			t.Errorf("a lost lease committed: %v", err)
 		}

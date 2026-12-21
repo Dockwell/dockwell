@@ -67,10 +67,12 @@ func (f FleetDNS) Read(ctx context.Context, sc fleetguard.DNSScope, name string)
 // Hold takes the leases of A and AAAA at name in each scope, as the writers of
 // each take them, and runs fn with their fence.
 func (f FleetDNS) Hold(ctx context.Context, name string, scopes []fleetguard.DNSScope, fn func(ctx context.Context, fence func(context.Context, *store.Tx) error) error) error {
+	// Each lease once, by what its writers key it by: two Cloudflare connections
+	// to one zone take one lease, which taken twice would conflict with itself.
 	scopes = slices.Clone(scopes)
-	slices.SortFunc(scopes, func(a, b fleetguard.DNSScope) int {
-		return strings.Compare(leaseKey(a)+"\x00"+a.ZoneID, leaseKey(b)+"\x00"+b.ZoneID)
-	})
+	leaseOf := func(sc fleetguard.DNSScope) string { return leaseKey(sc) + "\x00" + sc.ZoneID }
+	slices.SortFunc(scopes, func(a, b fleetguard.DNSScope) int { return strings.Compare(leaseOf(a), leaseOf(b)) })
+	scopes = slices.CompactFunc(scopes, func(a, b fleetguard.DNSScope) bool { return leaseOf(a) == leaseOf(b) })
 	sets := []dnsproviders.RRSet{{Name: strings.ToLower(name), Type: "A"}, {Name: strings.ToLower(name), Type: "AAAA"}}
 	var held []*dnsproviders.Leases
 	var take func(ctx context.Context, i int) error

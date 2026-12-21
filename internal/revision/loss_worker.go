@@ -156,7 +156,7 @@ func (e *Engine) checkFleetLoss(ctx context.Context, started time.Time) error {
 				}
 				svc, _ := it.current.(*spec.Service)
 				bound := policyForLoss(svc.GetPlacement(), pool, pools.GetPools())
-				if !lossAllowed(now, started, bound, server, fleet, live) || !e.qualifiesForLoss(ctx, it, svc, server, bound) {
+				if !lossAllowed(now, started, bound, server, fleet, live) || !e.qualifiesForLoss(ctx, tx, it, svc, server, bound) {
 					continue
 				}
 				m := LossMove{Source: server, ServiceID: it.id, Service: it.ref, Bound: bound, Since: live[server].LastSeen}
@@ -220,9 +220,14 @@ func (e *Engine) checkFleetLoss(ctx context.Context, started time.Time) error {
 			// The fleet guard refuses the move: the lost server's copy may be what a
 			// fleet domain is still served through. Its additive half goes first, the
 			// replacement beside the copy, which shrinks nothing; the copy goes in a
-			// change of its own once the guard lets it (ADR 0147).
+			// change of its own once the guard lets it (ADR 0147). A move with no
+			// target only takes the copy off: its replacement runs already, so it
+			// waits for the guard, and adds nothing again.
 			_ = e.Discard(ctx, p.Change, system)
-			e.NoteFleetRefusal(store.Change{ID: p.Change, Summary: p.Summary, Actor: SystemActor}, p.FleetOutage)
+			e.NoteFleetRefusal(ctx, store.Change{ID: p.Change, Summary: p.Summary, Actor: SystemActor}, p.FleetOutage)
+			if c.move.Target == "" {
+				continue
+			}
 			if err := e.addReplacement(ctx, c); err != nil {
 				e.logger.WarnContext(ctx, "can't add the replacement of a lost replica beside it", slog.String("service", c.move.Service.Name), slog.String("error", err.Error()))
 			}
@@ -276,7 +281,73 @@ func (e *Engine) addReplacement(ctx context.Context, c *lossCandidate) error {
 		_ = e.Discard(ctx, p.Change, system)
 		return err
 	}
-	return nil
+	// What makes the extra replica a replacement, for the recovery that takes
+	// the copy off: no more than this service's source and target.
+	return e.db.Update(context.WithoutCancel(ctx), func(tx *store.Tx) error {
+		return trackReplacement(ctx, tx, c.move.ServiceID, lossReplacement{Source: c.move.Source, Target: c.move.Target, Change: p.Change})
+	})
+}
+
+// lossReplacement is a replacement a refused recovery added beside a lost copy
+// (ADR 0147): the server the copy is on, and the one the replacement runs on.
+type lossReplacement struct {
+	Source, Target, Change string
+}
+
+// lossReplacementsSetting keeps the replacements by service, a few at most.
+const lossReplacementsSetting = "fleet.loss_replacements"
+
+func readReplacements(ctx context.Context, tx *store.Tx) (map[string]lossReplacement, error) {
+	out := map[string]lossReplacement{}
+	b, err := tx.GetSetting(ctx, lossReplacementsSetting)
+	if errors.Is(err, store.ErrNotFound) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out, json.Unmarshal(b, &out)
+}
+
+func trackedReplacement(ctx context.Context, tx *store.Tx, service string) (lossReplacement, bool) {
+	m, err := readReplacements(ctx, tx)
+	if err != nil {
+		return lossReplacement{}, false
+	}
+	r, ok := m[service]
+	return r, ok
+}
+
+// trackReplacement records r for service, and lets go of those whose service
+// is gone or back to what it asks for, so the setting stays small.
+func trackReplacement(ctx context.Context, tx *store.Tx, service string, r lossReplacement) error {
+	m, err := readReplacements(ctx, tx)
+	if err != nil {
+		return err
+	}
+	m[service] = r
+	for id, was := range m {
+		res, err := tx.GetResourceByID(ctx, id)
+		if errors.Is(err, store.ErrNotFound) || err == nil && res.Spec == nil {
+			delete(m, id)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		placed, err := tx.Placement(ctx, res.ID, res.Revision)
+		if err != nil {
+			return err
+		}
+		if id != service && (!slices.Contains(placed, was.Source) || !slices.Contains(placed, was.Target)) {
+			delete(m, id)
+		}
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return tx.PutSetting(ctx, lossReplacementsSetting, b)
 }
 
 func validateLossPlacement(move *LossMove, items []item) error {
@@ -372,11 +443,20 @@ func (e *Engine) recordLossAlert(ctx context.Context, move *LossMove, change str
 	})
 }
 
-func (e *Engine) qualifiesForLoss(ctx context.Context, it item, svc *spec.Service, server string, bound uint32) bool {
-	// One replica more than asked for is a replacement a refused recovery added
-	// beside the lost copy first, which only takes the copy off now (ADR 0147).
+func (e *Engine) qualifiesForLoss(ctx context.Context, tx *store.Tx, it item, svc *spec.Service, server string, bound uint32) bool {
+	// One replica more than asked for counts only as the replacement a refused
+	// recovery added beside the lost copy, tracked as such, which only takes the
+	// copy off now (ADR 0147).
 	want := int(svc.GetPlacement().GetReplicas())
-	if bound < minLossBound || len(it.placed) != want && len(it.placed) != want+1 || !slices.Contains(it.placed, server) {
+	if bound < minLossBound || !slices.Contains(it.placed, server) {
+		return false
+	}
+	if len(it.placed) == want+1 {
+		r, ok := trackedReplacement(ctx, tx, it.id)
+		if !ok || r.Source != server || !slices.Contains(it.placed, r.Target) {
+			return false
+		}
+	} else if len(it.placed) != want {
 		return false
 	}
 	intent := resource.RunIntent(svc)
@@ -427,7 +507,7 @@ func (e *Engine) resolveBlockedLossAlerts(ctx context.Context, live map[string]L
 			}
 			svc, _ := it.current.(*spec.Service)
 			bound := policyForLoss(svc.GetPlacement(), fleet[source].Labels["pool"], pools.GetPools())
-			if !e.qualifiesForLoss(ctx, it, svc, a.ServerID, bound) {
+			if !e.qualifiesForLoss(ctx, tx, it, svc, a.ServerID, bound) {
 				recovered = append(recovered, a.ID)
 			}
 		}

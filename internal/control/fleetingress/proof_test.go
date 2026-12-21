@@ -141,3 +141,61 @@ func TestABorrowedIPv6StandingStillCountsForFailover(t *testing.T) {
 		}
 	})
 }
+
+// Evidence of a route that's gone goes with it, at the next look: the map stays
+// bounded by what's looked at (ADR 0147).
+func TestEvidenceOfARouteThatsGoneIsLetGo(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		s := newRecordStand(t, b)
+		s.look(t, 2)
+		if _, ok := s.records.ShownAt("srv_1", "app.example.com", IPv4); !ok {
+			t.Fatal("not shown after two looks")
+		}
+		s.routes = nil
+		s.look(t, 1)
+		if _, ok := s.records.ShownAt("srv_1", "app.example.com", IPv4); ok {
+			t.Error("evidence outlived its route")
+		}
+		if got := s.records.Proofs("app.example.com"); len(got) != 0 {
+			t.Errorf("evidence kept for a route that's gone: %+v", got)
+		}
+	})
+}
+
+// Each probe's evidence is stamped when that probe finished, not when the
+// slowest of its look did: srv_3 finishes first, then srv_1 ten seconds later,
+// and their evidence says so.
+func TestEachProbeIsStampedWhenItFinished(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		s := newRecordStand(t, b)
+		healthy := s.records.Healthy
+		first := make(chan struct{})
+		s.records.Healthy = func(ctx context.Context, server, domain string, paths []string, f Family) (bool, bool) {
+			h, k := healthy(ctx, server, domain, paths, f)
+			switch server {
+			case "srv_3":
+				s.mu.Lock()
+				s.now = s.now.Add(10 * time.Second)
+				s.mu.Unlock()
+				close(first)
+			case "srv_1":
+				<-first
+				s.mu.Lock()
+				s.now = s.now.Add(10 * time.Second)
+				s.mu.Unlock()
+			}
+			return h, k
+		}
+		s.records.Now = func() time.Time { s.mu.Lock(); defer s.mu.Unlock(); return s.now }
+		if err := s.records.Look(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		at := map[string]time.Time{}
+		for _, p := range s.records.Proofs("app.example.com") {
+			at[p.Server] = p.At[0]
+		}
+		if !at["srv_3"].Before(at["srv_1"]) {
+			t.Errorf("srv_3 finished first but isn't stamped first: %v", at)
+		}
+	})
+}

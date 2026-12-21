@@ -3,6 +3,7 @@
 package alerts
 
 import (
+	"context"
 	"log/slog"
 	"strings"
 	"testing"
@@ -21,11 +22,11 @@ import (
 // it was first refused, naming the domain and the family (ADR 0147).
 func TestAFleetRefusalHoldsFromItsFirstRefusal(t *testing.T) {
 	since := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
-	s := &signals{e: &Evaluator{FleetRefusals: func() []revision.FleetRefusal {
+	s := &signals{e: &Evaluator{FleetRefusals: func(context.Context) ([]revision.FleetRefusal, error) {
 		return []revision.FleetRefusal{{
 			Summary: "Replace lost replica of shop", Domain: "app.example.com", Family: 6, Since: since, Last: since.Add(31 * time.Minute),
 			Message: "Dockwell can't check IPv6 from the control server, so no server is shown to serve app.example.com over IPv6.",
-		}}
+		}}, nil
 	}}}
 	got, err := s.of(t.Context(), rule{spec: &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_FLEET_UNPROVEN}})
 	if err != nil {

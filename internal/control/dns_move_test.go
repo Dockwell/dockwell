@@ -36,6 +36,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/certificate"
 	"github.com/dockwell/dockwell/internal/resource/cloud"
+	"github.com/dockwell/dockwell/internal/resource/host"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
@@ -57,9 +58,11 @@ type dnsMoveStand struct {
 	delegation          *swapDelegation
 	cfHold              *requestHold
 	keepImportWithdrawn *atomic.Bool
-	setupMu             sync.Mutex // addrs, hzAccounts and first, read by the running control plane
-	clockMu             sync.Mutex
-	now                 time.Time
+	// ing is move-2's routes, which a test can have refuse the next one.
+	ing     *routesInMemory
+	setupMu sync.Mutex // addrs, hzAccounts and first, read by the running control plane
+	clockMu sync.Mutex
+	now     time.Time
 }
 
 func (ms *dnsMoveStand) advance(d time.Duration) {
@@ -180,7 +183,7 @@ func newDNSMoveStandOn(t *testing.T, backend store.Backend, prepare ...func(*dns
 	ms.publishStand = s
 
 	ing := &routesInMemory{routes: map[resource.Ref]*resourcev1.Route{}}
-	s.f.addServerNamed(t, "move-2", func() []resource.Type { return []resource.Type{&route.Driver{Ingress: ing}} }, nil)
+	s.f.addServerNamed(t, "move-2", func() []resource.Type { return []resource.Type{&host.Driver{}, &route.Driver{Ingress: ing}} }, nil)
 	var second string
 	deadline := time.Now().Add(10 * time.Second)
 	for second == "" && time.Now().Before(deadline) {
@@ -197,7 +200,7 @@ func newDNSMoveStandOn(t *testing.T, backend store.Backend, prepare ...func(*dns
 	if second == "" {
 		t.Fatal("move-2 never joined")
 	}
-	ms.second = second
+	ms.second, ms.ing = second, ing
 	ms.setupMu.Lock()
 	ms.first = s.server
 	ms.addrs[s.server] = netip.MustParseAddr("203.0.113.10")
@@ -435,7 +438,16 @@ func (ms *dnsMoveStand) seedLiveFleetDomainOnCloudflare(t *testing.T, name, doma
 	if got := ms.applyChange(t, propose(t, ms.person, "Serve "+domain+" from every server", edit)); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 		t.Fatalf("apply fleet route: %v (%s)", got.GetState(), got.GetError())
 	}
-	// Put back any held Cloudflare fleet receipt so both servers are live in Cloudflare.
+	ms.putBackFleetRecords(t, domain)
+	if recs := ms.cf.Records("example.com"); len(recs) < 2 {
+		t.Fatalf("expected 2 live Cloudflare records for %s, got %+v", domain, recs)
+	}
+}
+
+// putBackFleetRecords puts back any held Cloudflare fleet receipt of domain, so
+// every server on it is live in Cloudflare.
+func (ms *dnsMoveStand) putBackFleetRecords(t *testing.T, domain string) {
+	t.Helper()
 	var heldIDs []string
 	if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
 		rows, err := tx.CloudflareRecordsAll(t.Context())
@@ -452,9 +464,6 @@ func (ms *dnsMoveStand) seedLiveFleetDomainOnCloudflare(t *testing.T, name, doma
 		if err := ms.f.server.publisher.PutBack(t.Context(), id); err != nil {
 			t.Fatalf("PutBack %s: %v", id, err)
 		}
-	}
-	if recs := ms.cf.Records("example.com"); len(recs) < 2 {
-		t.Fatalf("expected 2 live Cloudflare records for %s, got %+v", domain, recs)
 	}
 }
 

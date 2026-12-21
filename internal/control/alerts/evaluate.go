@@ -194,7 +194,7 @@ type Evaluator struct {
 	OwnerDNS func(context.Context) ([]string, error)
 	// FleetRefusals are the automatic changes the fleet guard has refused for 30
 	// minutes (ADR 0147).
-	FleetRefusals func() []revision.FleetRefusal
+	FleetRefusals func(context.Context) ([]revision.FleetRefusal, error)
 	DrainFailures func(context.Context) (map[string]string, error)
 	DB            *store.DB
 	Keeper        *secrets.Keeper

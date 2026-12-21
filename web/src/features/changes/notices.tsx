@@ -1024,7 +1024,11 @@ export function useRisks(plan: Plan | undefined, applied = false, options?: Risk
         not_shown: t`No other server has passed two looks in a row in the last 15 s.`,
         no_upstream: t`No other server reaches a replica this change keeps.`,
         record_not_live: t`No other server's record is live at its DNS provider.`,
+        record_unreadable: t`Dockwell can't read its records at the DNS provider.`,
+        record_unresolved: t`A write to its records hasn't been answered yet.`,
         no_address: t`No other server has an address of that family.`,
+        no_target: t`No server left eligible for its Hetzner entry is shown to serve it.`,
+        released: t`Dockwell stops keeping its records, so no server can be shown to serve it.`,
         uncertain: t`Dockwell can't tell whether its records are live, and no other server is shown to serve it.`,
       };
       const said = words[why];
