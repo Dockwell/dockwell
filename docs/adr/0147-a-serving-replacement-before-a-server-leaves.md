@@ -2,228 +2,224 @@
 
 - Status: Proposed
 - Date: 2026-12-20
-- Amends [ADR 0120](0120-fleet-ingress.md) (the record keeper's withdrawals), [ADR 0143](0143-fleet-domains-at-any-dns-provider.md) section 6 (a server leaving a domain whose records you keep, and **Stop serving now**) and [ADR 0090](0090-removing-a-server-and-marking-one-compromised.md) (removing a server that is still ingress).
+- Revised: 2026-12-20, after review round 1, by the lead's decision: refuse, don't orchestrate. The first draft withdrew a leaving server's record itself, waited out its TTL, kept departures in a table and put records back, and four of the review's five highs came from that machinery. This revision cuts it. One guard refuses any change that would leave a fleet domain with no server proven to serve it in a family it serves now, and an outage the person accepts is the only way through. Records follow placement as they do on main.
+- Amends [ADR 0120](0120-fleet-ingress.md) (what a change may take from a fleet domain), [ADR 0143](0143-fleet-domains-at-any-dns-provider.md) section 6 (a departure from a domain whose records you keep) and [ADR 0090](0090-removing-a-server-and-marking-one-compromised.md) (removing a server that is ingress).
 - Builds on [ADR 0118](0118-a-small-scheduler-replicas-pools-cordon-and-drain.md), [ADR 0125](0125-hetzner-provisioning-and-fleet-entry.md), [ADR 0138](0138-moving-a-live-fleet-domain-between-dns-providers.md), [ADR 0144](0144-trace-a-request-computed-and-the-ingress-tab.md) and [ADR 0145](0145-servers-that-join-fleet-ingress.md), whose out-of-scope list holds this record's requirements.
 
 ## Context
 
-A fleet domain is served by each server on its fleet routes (ADR 0120). ADR 0145 decided servers that join, which only add. It left the other side to this record: the check that keeps a domain served in each address family as a server leaves it. Review found highs on that side three times: a placement stopped before its replacement was proven, memberships changed by paths the check didn't see, and keys a shared holder still needed. So this record decides departures alone, and keeps the decision as small as what it must guarantee.
+A fleet domain is served by each server on its fleet routes (ADR 0120). ADR 0145 decided servers that join, which only add, and left this record the other side: keeping a domain served in each address family while servers leave it. That side has drawn highs in four rounds of review: two on ADR 0144, one on ADR 0145 and one on this record's first draft. The first draft's findings came mostly from new state: a withdrawal step, a TTL wait, a departures table and a record put back. So this record adds no such state. It decides one check, where it runs, what counts as proof, and the one way past it.
 
 What main has at `2fa4bf745`:
 
-- **Placement drops as the change commits.** `commitOwned` (`internal/revision/revision.go:6276`) writes each item's servers with `RevisionTx.PlaceRevision` in the commit transaction, before any step runs. The fleet keeper reads placement, so the leaving server is out of the route's ingress at once, its route is deleted on it, and the publisher deletes its records "after the route is gone from its server" (`planRoute`, `internal/control/publish/publisher.go:850`). Nothing checks first that another server serves the domain.
-- **The record keeper counts what it doesn't know.** `Records.keep` (`internal/control/fleetingress/records.go`) withdraws a failing server's record unless no sibling is live, and a sibling counts as live with a published receipt and a standing that is healthy *or unknown*.
-- **IPv6 standing is the IPv4 look** where the control server has no IPv6 (`Records.standingOf`, which maps `IPv6` to `IPv4` while `noIPv6`). It can't show that another server serves IPv6.
-- **Domains whose records Dockwell doesn't keep** (the `fleet_records_by_hand` note, `internal/control/domains/fleet.go:440`) have no receipts and no reading of public DNS. Only domains whose records you keep (`RouteFleet.owner_dns`) are read (`OwnerDNS.Check`, `internal/control/fleetingress/owner_dns.go`).
-- **Paths that drop a server from a route,** each on its own terms: `PlanFleetDomain`, any route edit through `Propose` and `Engine.Undo`, `Engine.DrainEdits` (`internal/revision/drain.go`, owner-kept routes only), `Engine.RemoveServer` and `removalEdit` (`internal/revision/removal.go`), **Stop serving now** (`ownerAction`, `internal/control/domains/owner_dns.go`) and the automatic end of an owner-kept departure (`Returns.stopDeparted`, `internal/control/domains/returns.go`).
-- **Key confirmations** are forgotten only for servers that are gone (`forgetRemoved`, `internal/control/certificates/manager.go:1060`, calling `revision.ForgetKeys`). Delivery gives each server the whole set its placed routes want (`Manager.wants`, `deliver.go:79`).
-
-The earlier findings, and where each is answered:
-
-| Finding | Where it came from | Answered in |
-| --- | --- | --- |
-| A replacement first, per family, before placement stops the server; the keeper's hold-down and the publisher's record removal don't check for a sibling | ADR 0144 round 2, ADR 0145 round 1 | Sections 1 and 3 |
-| IPv6 needs its own evidence | ADR 0145 round 1 | Section 2 |
-| A rule for domains whose records Dockwell doesn't keep | ADR 0145 round 1 | Section 3 |
-| Memberships changed by paths the check didn't see | ADR 0145 round 1 | Sections 1 and 4 |
-| A key approval forgotten while a shared holder still needs it | ADR 0145 round 1 | Section 5 |
-| A server off the private network leaves owner-kept domains at once, stated explicitly | ADR 0144 round 2 | Section 4 |
+- **Placement and route membership change as a change commits.** `commitOwned` (`internal/revision/revision.go:6255`, `:6276`) writes each item's revision (`AddRevision`) and its servers (`PlaceRevision`) in the commit transaction, before any step runs. `AddRevision` and `PlaceRevision` are also called from `pulledNewer` (`:8090`, `:8097`), `ssh.go:56`, `setup.go:86` and `database_retired_copies.go:242`. The fleet keeper reads committed placement (`keeper.go:1470`), so a server dropped from a route stops being its ingress at once, and the publisher deletes its records "after the route is gone from its server" (`planRoute`, `internal/control/publish/publisher.go:850`).
+- **The scheduler edits routes too.** `withRoutesFollowing` (`internal/revision/schedule.go:826`) moves a route with the replica it sends to, and a service's edit alone can take the last replica from a server off the private network, which then reaches nothing (`fleetingress.Compute`, `upstreams.go:131`).
+- **The record keeper's standing is sticky and borrowed.** `Records.look` (`records.go:556`) keeps a known standing through unknown looks; `standingOf` gives IPv6 the IPv4 look where the control server has no IPv6; `Records.keep` counts a sibling as live with a standing that is healthy *or unknown*.
+- **Record identity.** `ownsLive` (`internal/control/publish/ownership.go:22`) compares a record without its TTL. `RRSet.Holds` (`internal/control/dnsproviders/guarded.go:67`) requires the value, the TTL and the provider's record ID.
+- **Hetzner entries** refuse any change of a route's servers but a server's removal (`checkEntryRoute`, `internal/control/publish/cloud.go:787`).
+- **A join's rollback** keeps the join's own provider steps (`joinsOwnUndo`, `internal/revision/join.go:117`), which shows what the join planned, not that nothing served.
+- **Owner-kept departures** have their own flow: a leaving list (`RouteFleet.leaving`), **Stop serving now** (`stop_leaving`, `ownerAction`, `internal/control/domains/owner_dns.go`) and the automatic stop once DNS no longer points at the server (`Returns.stopDeparted`).
 
 ## Decision
 
-### 1. A departure, and the one place placement drops
+### 1. One guard
 
-**The rule.** No change takes a server off a fleet route's placement unless, for each address family the server has a record or an address in DNS for, that family has *departed* (section 3). Three exceptions, each stated in the plan: a server that never served the domain (no record of it was ever published, and no look ever found it serving, as an awaited server or a join rolled back), a server marked compromised (section 4), and **Stop serving anyway**, with its outage stated (section 6).
+**The rule.** A change is refused, at plan and again at commit, if after it a fleet domain has no server proven to serve it (section 2) in an address family the domain serves now. It's one question for every kind of change: a placement drop, a route edit, **Serve from one server**, a removal, a drain, a scheduler-generated edit, an undo, a rollback, a DNS provider move. Nothing else in this record changes what a change does: a change the guard passes runs as on main, and its records follow placement as on main.
 
-**Planning turns a drop into a departure.** Where an edit takes a server off a fleet route, the planner keeps the server's placement and adds it to the route's leaving list instead (`RouteFleet.leaving`, `RouteFleetLeaving`, which main keeps for owner-kept routes and this record uses for every fleet route). The server keeps serving, and its records stay, until the departure completes. This runs in one function, `markDepartures` in `internal/revision/departure.go`, which the planner calls on every edit it plans, so `PlanFleetDomain`, a route edit through `Propose` or the CLI, `Undo` and the paths of section 4 all pass through it. A route the plan turns back into a one-server route (**Serve from one server**) marks every other server leaving, and turns back once they've all departed.
+**A family the domain serves now** is one that DNS sends visitors on:
 
-**The one place placement drops.** `Engine.placeItems` becomes the only caller of `RevisionTx.PlaceRevision`. The three call sites on main (`commitOwned`, `pulledNewer` at `revision.go:8097`, and `ssh.go:64`) call it. Before it writes, it calls `departuresHold`, which compares, in the commit transaction, each fleet route's new placement with its current one, and refuses the change for any server dropped without one of:
+- for records Dockwell keeps, a published receipt of that type for the domain at any provider and zone that publishes it;
+- for records you keep, an address of that family in the last conclusive reading (ADR 0143 section 6);
+- for records Dockwell doesn't keep, any server on its routes with an address of that family, as Dockwell can't tell;
+- for a family a Hetzner entry owns, the entry's address.
 
-- a departure row in state `released` for each family that needs one (section 3), whose route revision and server match;
-- the plan's own exception for it, read from the plan being committed (`Plan.Departs`, below): never served, compromised, or stopped anyway with an outage that is still the outage now.
+**The serving set after the change** is, for each fleet route of the domain, the servers placed on it after the change that can still reach its service: on the private network at both ends, or with a replica of the service placed on that server both before and after the change. A replica placed only by the change isn't running yet, so it doesn't count. A server serves the domain when it's in the serving set of every fleet route of the domain. The private network's state is the keeper's, as `Compute` reads it.
 
-The refusal gives the fact, the consequence and the fix: "web-2 still serves example.com over IPv6, and no other server is shown to, so nothing changed. Let web-2 leave first, or stop it anyway." Every path that changes placement, today's and any added later, commits through `placeItems`, so none can skip the check.
+**Which changes it looks at.** It evaluates each fleet domain whose serving set the change shrinks, through any item: a route's servers or spec, the route's service's placement, the server's host. A change that shrinks nothing passes untouched, so a domain already in trouble doesn't hold up unrelated work. A change after which no route publishes the domain at all, as deleting it, isn't a departure: the plan says the domain stops being served, as main's does. **Serve from one server** still publishes the domain, so the guard asks of it like any other change.
 
-**How a test fails when a path bypasses it.**
+**Where it lives.** In the revision engine, in one function, `Engine.writeRevisions` (`internal/revision/write.go`), which becomes the only caller of `RevisionTx.AddRevision` and `RevisionTx.PlaceRevision`. The five call sites above call it instead. Before writing anything, it runs `fleetGuard` over the after-state of every item in the transaction, scheduler-generated items included, as they're items of the change by then. Every change that changes managed state commits through it, so no path can write placement or a route without the guard.
 
-- `TestOnlyPlaceItemsPlacesRevisions` parses `internal/revision` and fails on any call to `PlaceRevision` outside `placeItems`, as the test that only `internal/revision` calls `store.DB.Revise` does.
-- `TestAnyDropWaitsForADeparture` proposes, through `Propose`, random edits of a fleet route's servers against a sibling whose standing is unknown, and fails if any commit drops a server with no released departure and no exception.
-- `TestEveryWayAServerLeaves` has one row per path in section 4, driven through its own entry point, and checks what that row says: placement unchanged until the departure is released, refused, or dropped with its stated exception.
+**At commit, proof is read again under the lease.** The engine doesn't reach DNS providers, so the control plane gives it a prover (`Engine.SetFleetProver`, as `SetOwnerDNSIngress` is set):
 
-`Plan.Departs` is kept in the plan, as `Plan.Join` is: for each server the plan drops, its exception and, for **Stop serving anyway**, the outage it stated per family.
+1. Before the commit transaction, for each domain the planned items shrink, the prover takes the lease of each record set the proof needs, in name order, as `Apply` takes leases (`dns_rrset_leases`, ADR 0143). It reads each set live, and checks the proven server's record by its full identity (section 2).
+2. Inside the commit transaction, the guard checks that each lease is still its holder's, at the same generation and unexpired, as `Leases.Commit` checks a receipt's commit, and evaluates the rule.
+3. The leases are released after the commit, whether it committed or not.
 
-### 2. Evidence that another server serves, per family
+The commit plans again (`commitOwned`), so if its items shrink a domain that wasn't held, the commit is refused as a changed plan (`ErrPlanChanged`), and proposing it again takes those leases too. A plan the guard refused isn't committed unless it's applied with its outage accepted (section 3).
 
-A **replacement** for a leaving server, on one family of one domain, is another server of the same route that:
+**The refusal** gives the fact, the consequence and the fix: "No other server is shown to serve example.com over IPv6, so draining web-2 would leave visitors on IPv6 with no answer. Add a server that serves it, or stop serving anyway."
 
-- isn't leaving the route, isn't being removed, and isn't marked compromised;
-- has its record of that family in DNS (section 3 says how that's read for each kind of DNS);
-- serves the domain on that family by evidence of that family: two looks in a row, known and healthy, as ADR 0120's "in" rule. A standing that is unknown never counts. `Records.keep` keeps counting unknown standing as live for its own withdrawals of failing servers, as that only takes out a server that already doesn't serve; a departure never borrows that count.
+### 2. What counts as proof
 
-Two servers leaving at once can't stand in for each other, and two departures of one record set are decided one after the other under its lease (section 3), so the second sees what the first withdrew.
+A server is **proven** to serve a domain on a family when all of these hold:
 
-**IPv6 needs its own evidence.** A departure reads `Records.Evidence(server, domain, family)`, which, unlike `standingOf`, never maps IPv6 to IPv4: where the control server has no IPv6, a server's IPv6 evidence is unknown.
+- **Fresh evidence of that family.** The control plane's last two looks at it (ADR 0120's HTTPS GET with the domain's name) were both healthy, and the later one is no more than `ProvenFor` old. Evidence is kept per server, domain and family (`fleetingress.Proof`, in memory beside the keeper's looks), bound to:
+  - the address looked at;
+  - the family it was looked at over;
+  - the domain's route paths, as a set;
+  - the time of each look.
 
-- **The control server reaches IPv6:** its own looks over IPv6, as main's.
-- **It doesn't:** a look over IPv6 by another connected server of the fleet that has a global IPv6 address of its own, the leaving server first, then any other on the route (slice 3). The control plane asks its agent for one HTTPS GET with the domain's name to the replacement's IPv6 address, judged as the control plane judges its own looks (the domain's certificate, an answer from each route, not 502, 503 or 504, no `Dockwell-No-Site`). Two in a row count. This is only a departure's evidence: the keeper's own records keep following the IPv4 look, as ADR 0120 and ADR 0143 have them.
-- **No server can look** (slice 3 not shipped, no agent that can, or every look fails to connect): the IPv6 family waits, and says so: "Dockwell can't check IPv6 from here, so it can't show another server serves example.com over IPv6." **Stop serving anyway** is the way past it, with the outage stated (section 6).
+  An unknown look, or a change of the address or the paths, resets it, so it never outlives what it was evidence of. This is apart from `Records.look`, which keeps its sticky standing for the keeper's own records.
+- **IPv6 by IPv6 alone.** An IPv4 look never counts for IPv6. Where the control server has no IPv6, a server's IPv6 isn't proven, until slice 2 adds a look over IPv6 from another server of the fleet: one HTTPS GET by its agent, with the domain's name, to the server's IPv6 address, judged as the control plane judges its own looks. Until then, and wherever no server can look, a change that shrinks a domain serving IPv6 needs its outage accepted.
+- **Its record live, for records Dockwell keeps.** At every provider and zone that publishes the domain's records of that family after the change, including both during an ADR 0138 move, the server's record is read live under the record set's lease and matches its receipt by provider identity:
+  - for the guarded four, `RRSet.Holds`, which checks the value, the TTL and the provider's record ID;
+  - for Cloudflare and Hetzner, the same three from the provider's own record, with Cloudflare's proxied flag.
 
-**Families with nothing to replace.** A family the leaving server has no address in, or whose record of it isn't in DNS (its receipt `withdrawn`, not `withdrawing`, or held and never written; for kinds without receipts, its address absent from a conclusive reading), needs no replacement: taking it off changes nothing visitors reach on that family.
+  A receipt alone never proves anything: a record deleted outside Dockwell, a restored snapshot or a changed provider fails the live read.
+- **Its address seen, for records you keep** (slice 2): the address in a conclusive reading of that family no older than 10 minutes, the age at which ADR 0143 says "Can't tell", with no blind stretch since. The prover asks for a fresh reading (`OwnerDNS.Check`) at plan and before commit. A blind or contradictory reading proves nothing.
+- **Records Dockwell doesn't keep can't be proven.** Dockwell reads none of them, so a change that shrinks such a domain always needs the stated risk accepted.
+- **An entry's family** (ADR 0125): proven when an eligible target in the serving set after the change has fresh evidence. The entry's own address is checked as main checks it.
 
-**A family no other server has.** Where no other server of the route has an address of the family, as when only the leaving server has IPv6, there is no replacement to find. The family waits, and **Stop serving anyway** says "No other server of example.com has an IPv6 address, so visitors on IPv6 alone can't reach it."
+**`ProvenFor` is 15 seconds,** one named constant. Looks run every 5 s, and ADR 0120 calls a server out after three bad looks, 15 s. Evidence older than that could miss a failure the keeper itself would already act on. Anything shorter would refuse a change whenever one look was slow, and anything longer would trust looks the keeper has stopped trusting. Just after the control plane starts, nothing is proven for about 10 s, until two looks have run, so a change in that time is refused with its words and passes when tried again.
 
-### 3. How a departure runs
+### 3. The one way through: Stop serving anyway
 
-**For records Dockwell keeps** (every guarded provider, Cloudflare proxied or not, Hetzner DNS), the departure is the record keeper's, on its 5 s loop, per family, in `Records.depart` (`internal/control/fleetingress/departure.go`):
+A plan the guard refuses is still made and kept, marked as such (`Plan.fleet_outage`). Its lines say what's unproven, per domain and family, and it can't be applied as it is. **Stop serving anyway** applies that same plan, with the first eight characters of its fingerprint typed (`ApplyChangeRequest.accept_fleet_outage`), as a stale PostgreSQL standby is acknowledged today (`acknowledge_stale_postgres`). So it starts from the refusal itself: a refused drain, removal, undo or route edit offers it directly, with no leaving list first.
 
-1. **Marked.** The change that marks the server leaving commits. Its placement and records stay, and it serves on.
-2. **Proven and withdrawn, under one lease.** Holding the record set's lease (`dns_rrset_leases` for the guarded four through `Guarded`, `withFleetRecord` in `fleet_lease.go` for Cloudflare and Hetzner), the keeper:
-   1. reads the set's receipts again;
-   2. reads the set live and checks a replacement's record by its full identity against its published receipt (`ownsLive`, `internal/control/publish/ownership.go`);
-   3. checks the replacement's evidence for the family (section 2);
-   4. withdraws the leaving server's record (the DNS change), and, in the transaction that commits the receipt as `withdrawn` and checks the lease's generation, writes the departure row (`fleet_departures`, migration 0097: route, route revision, server, family, the replacement's record, the TTL, `withdrawn` and when).
-   A holder fenced out of its commit writes no row; the next loop starts over. If any step fails, the record stays and the family waits.
-3. **Waits the record's TTL,** at least 60 s, or the provider's floor where it's higher, as deSEC's or a guarded zone's, so cached answers end. Meanwhile:
-   - the keeper's put-back path (`back`) skips a record a departure withdrew, so health doesn't bring it back;
-   - if no replacement serves the family any more, the keeper puts the leaving server's record back under the lease, as the server still serves, deletes the row, and the family waits again.
-   Once the TTL has passed, the row is `released`.
-4. **Completes.** `domains.Departures` (`internal/control/domains/departures.go`, which takes over `Returns.stopDeparted` and runs on the same ticks) proposes a change of its own that drops the server and its leaving entry, based on the route revision the rows name. `departuresHold` checks it at commit (section 1), and checks again, in the transaction, that each replacement's receipt is still published, and that each replacement's evidence still holds, through the keeper (`Engine.SetFleetEvidence`, as `SetOwnerDNSIngress` is set). The publisher's plan then deletes the departed server's receipts, as main's does for what a route no longer publishes, its records being out of DNS already.
+**The outage it states,** per domain and family, is part of the plan the fingerprint covers:
 
-**For records you keep** (`owner_dns`), main's departure stays, with one more condition: a conclusive reading (ADR 0143 section 6, `DelegationReader`, `owner_dns_addresses`) in which the leaving address has been absent for its wait **and** a replacement's address of that family is seen, with the replacement's evidence (section 2). Dockwell writes nothing here, so there's no lease; the conclusive reading stands in for the live identity. `OwnerDNS.Check` writes the departure row as `released` when both hold.
+- the families with no proven server after the change: "No other server is shown to serve example.com over IPv6. Visitors on IPv6 may get no answer.";
+- the leaving server's records and how long caches keep them, from the TTL read live at the provider: "Visitors may still reach web-2 at 203.0.113.12 for up to 1 minute as caches expire, and get no answer there.";
+- records that can't follow placement now, with the provider's words: held after a restore, an `unsure` record, a withdrawal or write intent unresolved, a provider refusing. "DNS changes at deSEC are paused after the restore, so 203.0.113.12 stays in example.com's DNS until you resume them."
+- for records you keep or Dockwell doesn't keep: "DNS still sends visitors to 203.0.113.12, so they get no answer there. Remove it from example.com's DNS."
 
-**For records Dockwell doesn't keep** (by hand), there are no receipts, so the departure reads public DNS as it does for owner-kept domains, the same reader and the same rule, from the moment a server is marked leaving until the departure ends, and not otherwise. With no history for an address, main's rule for one stands: the server keeps serving until its agent is connected and its current addresses are known to be absent. A note in place of an owner's confirmation was weighed (Alternatives); a reading proves what a confirmation only asserts, and **Stop serving anyway** is still there for an owner who knows better.
+**At commit,** the outage is computed again. If it has grown (a family more without a proven server, a record more that can't follow, a longer TTL), the commit is refused: "Stopping web-2 now also leaves example.com with no server on IPv4, so nothing changed. Plan it again." If it has shrunk, it commits.
 
-**A domain with a Hetzner Cloud entry** (ADR 0125): a family the entry owns follows the entry's target rules, which already keep one healthy target and refuse an ordinary removal of the last with no fallback. A family it doesn't own, as AAAA beside a floating IPv4, follows this record.
-
-**Cancelled.** An uncordon of the server (`cancelDepartures`, now for every fleet route), or a plan that takes it back onto the route, drops its leaving entry; the keeper puts back what the departure withdrew, as health allows, and deletes the rows.
+**Who may accept.** Whoever may apply the plan, as today, with no API token where the plan already refuses one. A change Dockwell proposes on its own (`Returns`, lost-replica recovery, the automatic owner-kept stop, a rollback) never accepts an outage (section 4).
 
 ### 4. Every path a server leaves by
 
-From `git grep` of placement and departure writes on main:
+From `git grep` of placement, route and departure writes on main. Each row passes the guard as any change does. The table says what's specific to the path, and what the person sees when it's refused.
 
-| Path | On main | Under this record | What the operator sees |
-| --- | --- | --- | --- |
-| Plan the domain again without it, or **Serve from one server** (`PlanFleetDomain`) | Placement drops at commit | Marked leaving; departs as section 3 | The plan: "web-2 leaves example.com once another server is shown to serve it over IPv4 and IPv6. Its records come out first." |
-| A route edit through `Propose` or the CLI, and `Undo` | Placement drops at commit, `Undo` restoring saved placements | Marked leaving by `markDepartures`; departs | As above |
-| Rollback of a change that added a server, as a join | The added server goes | Never served, so no departure | Nothing new |
-| Cordon (`Engine.Cordon`) | No route change; uncordon cancels owner-kept departures | No departure; uncordon cancels every departure of the server | Uncordon's plan: "web-2 stays on example.com." |
-| Drain, on the private network (`DrainEdits`) | Owner-kept routes mark it leaving; provider-kept routes keep it, serving through the private network | Unchanged: owner-kept routes depart as section 3, provider-kept ones keep it | As main |
-| Drain, off the private network | Owner-kept routes drop it at once, refused only for the last ingress; provider-kept ones keep it, and it stops serving as its replicas go | **Can't wait,** as it stops serving once drained, for every kind of DNS. Refused at plan and at commit unless each family has a replacement now, or **Stop serving anyway** with its outage. This is ADR 0143 section 6's departure at once, stated | "web-3 isn't on the private network, so it stops serving example.com once drained. No other server serves it over IPv6 yet." **Stop serving anyway** |
-| Remove (`RemoveServer`), and evacuation before a cloud delete (ADR 0125, `provision/removal.go`) | Placement drops at commit, as the route is let go of or stopped | Refused at plan while the server hasn't departed a fleet route it serves or has a record on. The sheet offers **Leave fleet domains**, one change that marks it leaving every such route, and plans the removal once they've departed. Entry targets follow ADR 0125 | "web-2 still serves 3 fleet domains. It leaves them first, once another server serves each." **Leave fleet domains** |
-| **Stop serving now** (`stop_leaving`) | Owner-kept routes only; drops at once, its outage stated | **Stop serving anyway,** for every fleet domain (section 6) | Its plan states the outage per family |
-| A departure that completes (`Returns.stopDeparted`) | Owner-kept, after the DNS wait | `domains.Departures`, every kind (section 3) | A change on the timeline: "Stop serving example.com on web-2" |
-| Marked compromised (`RemoveServer` with `compromised`) | Revoked as the change commits | **Never waits.** It's revoked at commit, as ADR 0090 has it, and its records of every fleet domain come out at once, the last of a family too, as `WithdrawCompromised` does for an entry's fallback, with its critical alert | The plan lists each domain left with no server on a family: "example.com has no other server on IPv6. Visitors on IPv6 get no answer until one serves it." |
-| Failover: the keeper withdrawing a failing server (`Records.keep`), a returning server not yet admitted (`hub.Admissions`), an entry's targets, lost-replica recovery and database failover (ADR 0137) | No placement change; the keeper never takes the last record of a type | Not a departure: the server already doesn't serve, and nothing leaves a route. Two changes: `back` skips a departure's record, and a departure never counts unknown standing | As main |
-| Deleting a route or the domain, and a DNS provider move (ADR 0138) | The domain stops being served, or moves | Not a departure: no one is meant to serve it, or every server stays | As main |
+| Path | When the guard refuses it | What the person sees |
+| --- | --- | --- |
+| **Serve from every server** without web-2, or **Serve from one server** (`PlanFleetDomain`) | The plan is refused | The plan sheet: "No other server is shown to serve example.com over IPv6." **Stop serving anyway** |
+| A route edit through `Propose` or the CLI, and `Undo` | The plan is refused | The same, on the plan sheet or in the CLI's answer |
+| Scheduler-generated edits: a drain's moves, `withRoutesFollowing`, a reschedule that takes an off-network server's last replica | The plan is refused, as the guard reads the after-state of every item, routes and services alike | "web-3 isn't on the private network, so it can't serve example.com once its last replica moves. No other server is shown to serve it over IPv6." |
+| Drain, on the private network | Nothing shrinks: the server keeps serving through the private network, and owner-kept routes mark it leaving, as on main | As main |
+| Drain, off the private network | The plan is refused, for every kind of DNS: ADR 0143 section 6's departure at once, stated | As the scheduler row, with **Stop serving anyway** |
+| Remove, and evacuation before a cloud delete (`RemoveServer`, `provision/removal.go`) | The plan is refused. It stays one change: no leaving step first, as there's nothing to wait for | The removal sheet: "web-2 is the only server shown to serve example.com over IPv6." **Stop serving anyway**, or **Add server** in the sheet's header |
+| A join's rollback, and any rollback | No exception: the rollback's items pass the guard like any change's. Route memberships it refuses stay as the failed change left them, keeping the joined server, which serves; the rest rolls back. The change's end says which domains kept which server | "example.com keeps web-4, as no other server is shown to serve it over IPv6. Undo it once another does." |
+| A DNS provider move, and finishing or cancelling one (ADR 0138) | The proof is read at each provider and zone that publishes the domain after the change, so a move can't finish onto a provider whose records aren't live | The move's plan sheet, with the provider named |
+| **Stop serving now** and the automatic stop (`stop_leaving`, `Returns.stopDeparted`, owner-kept) | The leaving flow stays as main has it: the server keeps serving while DNS points at it. Its final drop passes the guard. **Stop serving now** becomes **Stop serving anyway** where the guard refuses it. The automatic stop never accepts: refused, it isn't proposed, and is tried on its next tick | Traffic path's leaving server: "Waits until another server is shown to serve example.com." |
+| Marked compromised (`RemoveServer` with `compromised`) | **Unchanged and never refused.** It's revoked at commit, and its records come out at once, the last of a family too, as `WithdrawCompromised` does, with the critical alert. Its plan states the outage the same way, and the admin's passkey applies it | The plan's outage lines, then the alert |
+| A Hetzner entry's domain | `checkEntryRoute` keeps refusing a membership change other than a removal, saying to remove the entry first. That's a clear refusal, and nothing waits on it. A removal is allowed there, and the guard asks of it as of any, the entry's family proven by an eligible target | `checkEntryRoute`'s words, or the guard's |
+| Failover: the keeper withdrawing a failing server, an unadmitted returning server, an entry's targets, lost-replica recovery, database failover (ADR 0137) | Not a change of placement or routes, so not the guard's; unchanged. Lost-replica recovery is a change and passes the guard; refused, it waits for its next tick, as a server already down proves nothing it would take | As main |
+| Cordon and uncordon | Nothing shrinks | As main |
+| Deleting every route of the domain | Not a departure (section 1) | As main |
 
-### 5. Keys and receipts when a server leaves
+**Does the leaving server keep serving while caches expire?** No. Once a change passes the guard, the leaving server's route goes as main has it, and visitors whose cache still holds its address reach a server that no longer serves the domain, for up to the TTL the plan states. Keeping it serving would take a wait inside the change, or a completing change after it, which is the machinery this revision cuts. The plan line says it, and the window is a minute at Cloudflare and Hetzner (`FleetTTL`, 60 s), and the provider's floor elsewhere. A domain whose records you keep has the leaving flow, which keeps a server serving until DNS stops pointing at it.
 
-- **No confirmation is forgotten by a departure.** A pair stays in `certificates.confirmed` until the server is gone (`forgetRemoved`), as main has it. So a shared holder, a wildcard or a fleet holder that another route on the same server uses, keeps its confirmation, and a server that comes back to the route needs no new approval.
-- **Delivery follows placement.** The leaving server keeps its keys while it serves, until the departure completes. Then `Manager.wants` no longer lists the departed route's holder for it, unless another route placed on it still wants that holder, and delivery's next whole set leaves out only what nothing there wants.
-- **No re-key or revocation** for an ordinary departure: the server is trusted. Removal and compromise keep ADR 0088's re-key and revocation.
-- **DNS receipts.** A departure's receipt stays `withdrawn`, with its row, until the completion's plan deletes it. Guarded markers and write intents follow that delete as any does. A cancelled departure puts the record back under the lease.
-- **Owner-kept addresses** (`owner_dns_addresses`) of a departed server stay, so Traffic path can still say Stale if DNS points at it again.
-- **Departure rows** are deleted in the completion's commit, or when the departure is cancelled.
+### 5. Keys and receipts
+
+- **No key confirmation is forgotten** when a server leaves a route. A pair stays in `certificates.confirmed` until the server is gone (`forgetRemoved`, `internal/control/certificates/manager.go:1060`), as on main. So a shared holder that another route on the same server uses keeps its confirmation.
+- **Delivery follows placement.** `Manager.wants` gives a server what its placed routes want, so a departed route's holder leaves its next set only where nothing else there wants it. Delivery replaces the whole set (`deliver.go:79`) from that.
+- **No re-key or revocation** for an ordinary departure. Removal and compromise keep ADR 0088's.
+- **DNS receipts** follow placement as main has them: the publisher deletes what a route no longer publishes, and the keeper's settlement paths are unchanged. This record adds no receipt state.
 
 The key-approval redesign stays its own record (Out of scope).
 
 ### 6. What a person sees
 
-**The plan.** A plan that marks a server leaving says, on one line per domain, when it goes: "web-2 leaves example.com once another server is shown to serve it over IPv4 and IPv6. Its records come out first." Where a family has no replacement now: "No other server serves example.com over IPv6 yet, so web-2 keeps serving it." The plan still marks it, as a waiting departure changes nothing visitors reach.
+- **The plan sheet.** A refused plan's callout: "This leaves example.com without a server on IPv6" and "No other server is shown to serve it.", with **Stop serving anyway**, which asks for the fingerprint's first eight characters. A passing plan that drops a server keeps one line per domain: "Visitors may still reach web-2 for up to 1 minute as caches expire."
+- **Traffic path.** Each server's row says, per family, whether it's proven and how long ago it was shown to serve: "Shown serving over IPv6 4 s ago", or "Not shown over IPv6", with the reason (no look over IPv6 from here, a look failed, its record isn't live). That's what a refusal points at.
+- **The removal and drain sheets** show the refusal where their plan would be, with **Stop serving anyway** and, where another server could be added, **Add server** (ADR 0145's offer).
+- **The CLI.** The plan's answer lists the outage lines. `dockwell changes apply chg_… --accept-fleet-outage 3f9a2c1d` applies a refused plan.
 
-**The Ingress tab.** The server's state is Leaving, now for every kind of DNS, with each domain's line: "Leaving at 14:32", "Waits for IPv6", or "Waits for a server". Its need, by the first that applies:
-
-- **Add web-4 to example.com,** where a server is offered for the domain (ADR 0145), which plans that join;
-- **Add server,** where none is, which opens the add-server sheet;
-- **Stop serving anyway,** where no server can be added, as a family no other server has.
-
-**Stop serving anyway** is also in the row's menu wherever the server waits.
-
-**Traffic path.** The leaving server's row shows its state per family: "Waits until another server serves IPv6", "Out of DNS · stops at 14:32". A callout on the domain while a departure waits: "web-2 waits to leave" and "No other server serves example.com over IPv6 yet.", with the same need as its action. Its records step marks a departure's record "Out for web-2's departure".
-
-**Stop serving anyway** plans a change that drops the server now, whatever its departure has done. It keeps main's limit, at least one server for the domain, and its plan states the outage per family, by what's true:
-
-- "Visitors DNS still sends to 203.0.113.12 get no answer for up to 60 s.";
-- "No other server is shown to serve example.com over IPv6. Visitors on IPv6 may get no answer.";
-- "DNS still sends visitors to 203.0.113.12, so they get no answer there." for records you keep or don't keep.
-
-At commit, the outage is read again, and a plan whose outage has grown is refused: "Stopping web-2 now also leaves example.com with no server on IPv4, so nothing changed. Plan it again."
-
-**The CLI.** `dockwell domains departures` lists departures. `dockwell domains leave srv_… [--domains …]` plans **Leave fleet domains**. `dockwell domains plan-fleet example.com --stop-leaving srv_…` plans **Stop serving anyway**.
-
-Every line keeps `design/system/README.md`'s text budget: a callout is a title and one short sentence, a row's line is a state, and an error gives the fact, the consequence and the fix.
+Every line keeps `design/system/README.md`'s text budget: a callout is a title and one short sentence, a row's line is a state, an error gives the fact, the consequence and the fix.
 
 ### 7. Numbers
 
-Fields added to existing messages, and values added to existing enums, take 820 to 829 in every proto file. They're free on main at `2fa4bf745` and on every open `t3/` branch; 780 to 819 are ADR 0143 to 0146's. New messages and enums number from 1.
+Fields added to existing messages take 820 to 829 in every proto file. They're free on main at `2fa4bf745` and on every open `t3/` branch; 780 to 819 are ADR 0143 to 0146's. New messages number from 1.
 
-- **A new file, `proto/dockwell/v1/departure.proto`,** which nothing the agent links imports (#1271), so its messages stay out of the agent:
-  - `FleetDepartureService.ListDepartures` (viewer): `ListDeparturesRequest` (`domain` 1, `server_id` 2); `ListDeparturesResponse` (`departures` 1, each a `FleetDeparture`: `domain` 1, `environment_id` 2, `server_id` 3, `server_name` 4, `families` 5, `stops_at` 6, `message` 7, `need` 8, an `IngressNeed`). `DepartureFamily`: `family` 1 (4 or 6), `state` 2 (`DepartureState`: `WAITING` 1, `WITHDRAWN` 2, `RELEASED` 3), `wait` 3 (`DepartureWait`: `NO_REPLACEMENT` 1, `NOT_SHOWN` 2, `NO_IPV6_EVIDENCE` 3, `NO_OTHER_ADDRESS` 4, `DNS_STILL_POINTS` 5, `PROVIDER_REFUSED` 6), `replacement_server_id` 4, `withdrawn_at` 5. Each departure carries its environment, so the scope interceptor narrows it as ADR 0145's join lines are.
-  - `FleetDepartureService.PlanLeaveFleetDomains` (developer, for the domains they may plan): `PlanLeaveFleetDomainsRequest` (`server_id` 1, `domains` 2, `summary` 3); `PlanLeaveFleetDomainsResponse` (`change` 1).
-- **`domain.proto`:** `INGRESS_NEED_KIND_STOP_ANYWAY` 820, `INGRESS_NEED_KIND_ADD_SERVER` 821, and `IngressNeed.server_id` 822, the offered server that **Add web-4 to example.com** adds, which reuses ADR 0145's `INGRESS_NEED_KIND_ADD` with the need's `domain`. **Stop serving anyway** reuses `PlanFleetDomainRequest.stop_leaving` (781), for every fleet domain now.
-- **`agent.proto` (slice 3):** `Call.fleet_look` 820 and its result 820, with `FleetLookCall` (`domain` 1, `address` 2, `paths` 3) and `FleetLookResult` (`serving` 1, `reason` 2); `Hello.looks_fleet` 821.
-- **Migration 0097,** `fleet_departures`, in SQLite and Postgres. Free on main, at 0096, and on every open `t3/` branch.
-- **Roles:** `FleetDepartureService.ListDepartures read viewer viewer project` and `FleetDepartureService.PlanLeaveFleetDomains plan developer developer project` in `internal/control/testdata/roles.txt`, and in `web/src/features/auth/methods.ts`.
-- `Plan.Departs` is kept in the plan, as `Plan.Join` is: no proto field.
+- `change.proto`: `Plan.fleet_outage` 820 (bool), and `ApplyChangeRequest.accept_fleet_outage` 820 (string).
+- `domain.proto`: Traffic path's per-family proof on its server row, `TrafficIngress.proven_ipv4_at` 821 and `proven_ipv6_at` 822 (timestamps), and `unproven_reason` 823 (string, the reason's words).
+- `agent.proto` (slice 2): `Call.fleet_look` 820 and its result 820, with `FleetLookCall` (`domain` 1, `address` 2, `paths` 3) and `FleetLookResult` (`serving` 1, `reason` 2); `Hello.looks_fleet` 821.
+- No new RPC and no new control-only message, so no new proto file. No migration: proof lives in memory, and the outage in the plan.
 
 ### 8. Slices
 
-Each ships on its own, in this order.
+**1. The guard and the outage, where Dockwell keeps the records.**
 
-**1. The guard, and departures where Dockwell keeps the records.** `markDepartures`, `placeItems` and `departuresHold` (`internal/revision`); `Records.depart` and `Records.Evidence` (`internal/control/fleetingress`); `domains.Departures` and the rows of section 4 for provider-kept domains (`internal/control/domains`, `internal/revision/drain.go`, `removal.go`); migration 0097 (`internal/store`); `FleetDepartureService`; the Ingress tab, Traffic path, the plan's lines and the CLI. Owner-kept and by-hand domains keep main's rules until slice 2, and `departuresHold` checks only provider-kept routes until then. IPv6 evidence is the control server's own; where it has none, IPv6 waits for **Stop serving anyway**.
+- In `internal/revision`: `writeRevisions` with `fleetGuard`, the five call sites moved to it, `Plan.fleet_outage`, and accepting it at apply.
+- In `internal/control/fleetingress`: `Proof`, `ProvenFor`, and the prover with its leased live reads.
+- In `internal/control/publish` and `dnsproviders`: identity by provider.
+- Traffic path's proof, the plan and removal sheets, and the CLI.
+- IPv4, and IPv6 where the control server reaches it. Owner-kept and by-hand domains keep main's behaviour until slice 2.
 
 Tests:
-- the three tests of section 1;
-- per provider fake, against real Caddy and Pebble for the looks: a departure withdraws only once a replacement's record matches live and two looks of the family pass, and placement drops only after the TTL;
-- an unknown standing never counts; a control server without IPv6 never takes IPv4 looks for IPv6;
-- a lease fenced out of its commit writes no row; two servers leaving one set of records at once can't stand in for each other;
-- a replacement that fails during the wait puts the leaving server's record back;
-- the completion refuses when a replacement's receipt changed, or its evidence lapsed, after the row was released;
-- a compromised removal withdraws the last record of a family at once and raises the alert;
-- **Stop serving anyway** refuses at commit when its outage grew;
-- an uncordon cancels a departure and puts its record back;
-- keys: a server leaving one route of a shared wildcard keeps its confirmation and its delivered key for the other; a departed route's holder leaves its next set only when nothing else there wants it.
+- `TestOnlyWriteRevisionsWrites` parses `internal/revision` and fails on any call to `AddRevision` or `PlaceRevision` outside `writeRevisions`, a new one with no placement call included.
+- `TestEveryShrinkIsGuarded`, a table with one row per path in section 4, driven through its own entry point: the drain's scheduler-generated edits, `withRoutesFollowing`, a service-only reschedule off an off-network server, `Undo`, a partial join's rollback (one domain started serving, the next failed), and a provider move's finish.
+- Proof: an unknown look resets it; a changed address or path set resets it; evidence older than `ProvenFor` fails; an IPv4 look never proves IPv6; a known standing kept by `Records.look` through unknown looks proves nothing.
+- Live identity: a record deleted at the provider, its TTL changed, or its provider ID replaced fails proof at commit, under the lease; a lease lost before the commit transaction refuses it; a restored snapshot whose receipts say published, with nothing live, fails.
+- Interrupted writes: a provider delete that succeeded before its receipt's commit failed leaves the guard's next decision to the live read, not the receipt.
+- The outage: accepting commits; a grown outage refuses at commit; a shrunk one commits; a held provider and an unresolved intent appear in it.
+- Compromised removal never refused; a Hetzner entry's membership change refused by `checkEntryRoute` and its removal guarded; changes that shrink nothing never evaluated.
+- Run with real Caddy and Pebble for the looks (`DOCKWELL_TEST_CADDY`, `DOCKWELL_TEST_PEBBLE`), and each provider's fake for the live reads.
 
-The store's tests run on SQLite and Postgres (`DOCKWELL_TEST_POSTGRES`), and the ingress's on real Caddy and Pebble (`DOCKWELL_TEST_CADDY`, `DOCKWELL_TEST_PEBBLE`).
+e2e: a new `web/e2e/fleet-departure-flow.ts`, desktop and phone:
+- a drain refused for IPv6 with its words;
+- Traffic path showing why;
+- **Stop serving anyway** with the fingerprint;
+- a passing **Serve from every server** without web-2 with its cache line.
 
-e2e: a new `web/e2e/fleet-departure-flow.ts`, desktop and phone: plan example.com without web-2, see Leaving and "Waits for IPv6" on the Ingress tab and Traffic path, a server added, web-2 leaving once it serves; **Stop serving anyway** with its stated outage; a removal sheet that offers **Leave fleet domains**.
+**2. Records you keep, records Dockwell doesn't keep, and IPv6 from another server.**
 
-**2. Records you keep and records Dockwell doesn't keep.** The seen replacement in a conclusive reading for owner-kept domains; reading public DNS for by-hand domains while a server leaves them; the off-the-private-network drain's refusal for both kinds; `departuresHold` for every route. Tests: per row of section 3 for both kinds, a blind reading deciding nothing, a by-hand domain read only while a departure waits. e2e: `fleet-owner-dns-flow.ts` gains a departure that waits for the replacement's address.
+- The address-seen proof with a fresh reading, the by-hand rule, and the automatic owner-kept stop through the guard.
+- `FleetLookCall` in the agent, and the control plane's choice of who looks: the leaving server first, then any other with a global IPv6 address.
 
-**3. IPv6 evidence by a look from another server.** `FleetLookCall` in the agent, the control plane's choice of who looks, and Traffic path's "Checked from web-1 over IPv6". Tests: a look judged as the control plane judges its own, against real Caddy; a server without IPv6 never asked; a failed look counting as nothing. `make budgets`: the agent links nothing new, as it already makes HTTPS requests for a website's reach check, and the look runs only while a departure waits on IPv6.
+Tests:
+- a blind or contradictory reading proves nothing;
+- an address removed before the first reading proves nothing;
+- a by-hand shrink always needs acceptance;
+- an agent's look judged as the control plane's, against real Caddy;
+- a server without IPv6 is never asked.
 
-`make budgets` for slices 1 and 2: the agent and the agent build are unchanged, and the control plane's idle memory unchanged within noise. Departures run on the keeper's existing loop, and only while a server is leaving.
+e2e: `fleet-owner-dns-flow.ts` gains a stop that waits for a proven server.
+
+`make budgets`: slice 1 doesn't touch the agent, and the control plane's idle memory doesn't move within noise, as proof is a few fields per looked-at server and family, and the guard runs only at plan and commit of a change that shrinks a fleet domain. Slice 2 adds one agent call that makes an HTTPS request, which the agent already does for a website's reach check, and runs only while a guard asks.
+
+### The review's findings, answered
+
+| Finding | Answered | How |
+| --- | --- | --- |
+| **H1.** A drain could stop service before DNS was safe; a service-only reschedule could take an off-network server's last replica | By rule | The guard reads the after-state of every item, scheduler-generated ones included, and the serving set counts only servers that can still reach a replica placed before and after (section 1). Refused, a drain needs its outage accepted |
+| **H2.** A withdrawn record could bypass the wait; a by-hand address removed before the first reading released at once | By the cut, and by rule | There's no wait and no exemption for a withdrawn receipt: the guard asks whether another server is proven, never whether the leaving one's record is out. For records you keep, proof is an address *seen* in a fresh conclusive reading, so absence proves nothing; by-hand domains can't be proven (section 2) |
+| **H3.** Replacement identity and completion weren't fenced well enough: TTL, provider IDs, external deletion, restored snapshots, dual-provider moves | By the cut, and by rule | No stored completion exists to restore. Proof is a live read under the lease at commit, by `RRSet.Holds` or the provider's own ID, TTL and value, at every provider and zone that publishes the domain after the change (section 2) |
+| **H4.** Health evidence could be stale; failover could defeat IPv6 protection | By rule | `Proof` is bound to the address, the family, the paths and the time, reset on any unknown or change, fresh within `ProvenFor`. An IPv4 look never proves IPv6. The keeper's own withdrawals of failing servers stay as main has them: they change no placement, and a sibling they leave unproven fails the guard rather than passing it |
+| **H5.** A rollback didn't prove a server never served | By rule | No exception: a rollback passes the guard like any change, and the memberships it refuses stay, keeping the server that serves (section 4) |
+| **M.** Interrupted withdrawals and restoration | By the cut | Dockwell starts no departure withdrawal and never puts a leaving record back. What a change deletes, it deletes through main's publisher and settlement paths, and the next guard trusts only a live read |
+| **M.** A Hetzner entry removal could deadlock | By the cut, and by rule | There's no leaving step to go first. A removal is what `checkEntryRoute` allows, and the guard asks of it; other membership changes get `checkEntryRoute`'s clear refusal |
+| **M.** The escape and the tests were incomplete | By rule | **Stop serving anyway** applies the refused plan itself, with no leaving list first. Its outage names the TTL read live and every record that can't follow. The tests cover scheduler-generated edits, interrupted writes, restored snapshots, partial joins, and a new `AddRevision` without a placement call (section 8) |
+| **L.** The intended final transition wasn't persisted | By the cut | There's no leaving list for records Dockwell keeps: the change is its own final state, **Serve from one server** included, and the guard reads that state |
 
 ### Out of scope, and where it goes
 
-- **Servers that are never ingress,** a later record: the host's setting, the join ticket's durable choice, the host's projection carrying it, placement checking it inside the commit (an uncordon and turning a one-server domain into a fleet domain included), and planning it later. ADR 0145's list of those requirements stays theirs.
+- **Servers that are never ingress,** a later record: the host's setting, the join ticket's durable choice, the host's projection carrying it, and placement checking it inside the commit. ADR 0145's list of those requirements stays theirs.
 - **The certificate-key approval redesign,** its own later record, with ADR 0145's requirements for it.
-- **Removing a server that waits for its departures inside one change,** rather than **Leave fleet domains** then the removal (Open questions).
-- **A peer look in steady state,** for the keeper's own AAAA records where the control server has no IPv6: ADR 0143 dropped it, and this record keeps it to a departure's evidence.
+- **Keeping a leaving server serving while caches expire,** for records Dockwell keeps. If owners find a minute's window too much, a later record can add it, with the review of this one in hand.
+- **A peer look in steady state** for the keeper's own AAAA records: ADR 0143 dropped it, and this record uses it only as proof for the guard.
 
 ### Open questions
 
-- **One removal plan, or two.** **Leave fleet domains** then the removal is two reviewed changes. A removal that marks the departures and waits for them, with its revocation as its last act, is possible later; it means a change that applies for minutes, or for owner-kept domains for hours.
-- **The 48-hour wait for an address with no TTL seen,** from ADR 0143, now applies to by-hand domains too. **Stop serving anyway** covers it, and Traffic path says when it ends.
+- **Changes in the first seconds after a start** are refused until two looks have run. That's about 10 s. If it turns out to bite automatic changes, the hold of ADR 0120's start could cover them too.
 
 ## Alternatives considered
 
-- **Writing placement after the change's DNS steps,** at the end of its run. Placement is what every agent and keeper reads, and it's written as the change commits for every kind. Moving it for routes alone would split one change's state across its run, and a step that fails would leave placement and DNS half moved.
-- **A step inside the change that waits for the replacement,** as a drain waits up to 30 s. A record's TTL can be an hour at deSEC, and an owner-kept wait 48 hours, so the change would hold its routes that long.
-- **A check in each path.** That's how a path the check didn't see came about. The planner marks, `placeItems` refuses, and a test fails on any other caller.
-- **Counting an unknown standing as a replacement,** as the keeper's own withdrawals do. That's the gap: a sibling nobody has looked at yet isn't shown to serve.
-- **IPv4 looks standing in for IPv6** in a departure. The review's finding: it shows nothing about IPv6.
-- **The owner confirming a by-hand departure** with a checkbox. Dockwell can read public DNS with ADR 0143's reader, which proves what a checkbox asserts. **Stop serving anyway** remains for an owner who knows better.
-- **Refusing a departure with no replacement** instead of marking it. A marked departure changes nothing for visitors, and its state on the Ingress tab and Traffic path says what's needed, where a refusal would have the person come back later.
-- **Forgetting a key confirmation as a server leaves a route.** A shared holder another route there still uses would lose its key with it; confirmations go only when the server does.
-- **Letting a compromised server wait for a replacement.** A server that may be in someone else's hands is detached at once, whatever it leaves unserved, as ADR 0090 and ADR 0125 have it.
+- **Orchestrating the departure,** as the first draft did: the keeper proving a replacement, withdrawing the leaving record, waiting its TTL, then a completing change. The review found highs in each piece of state it added: a withdrawn receipt that skipped the wait, a completion fenced by a stored receipt, interrupted withdrawals, restored rows, and moves between providers. A refusal keeps nothing that can go stale.
+- **A check in each path.** That's how a path the check didn't see came about. One function writes revisions, and a test fails on any other writer.
+- **Proof from the keeper's standing.** It's sticky through unknown looks, and borrows IPv4 for IPv6. Proof has its own evidence, bound and fresh.
+- **Proof from receipts, or from `ownsLive`.** A receipt says what Dockwell last wrote, not what the provider holds, and `ownsLive` leaves out the TTL. The live read under the lease is what's checked.
+- **Exempting rollbacks or servers that "never served".** Nothing durable shows a server never served: the keeper reads placement as it's committed. So no change is exempt but a compromised server's removal.
+- **An accepted outage by a separate request field on each plan RPC.** Acceptance belongs to the plan the person read, so it's typed against that plan's fingerprint at apply, as a stale standby is acknowledged.
+- **Letting a compromised server wait for proof.** A server that may be in someone else's hands is detached at once, whatever it leaves unserved.
 
 ## Consequences
 
-- A server leaves a fleet domain only once another server is shown to serve it in each family, by a look of that family and a record read live under its set's lease, or by a conclusive public reading where Dockwell doesn't write the records.
-- Every way a server leaves a route goes through one check at commit, and a test fails on any new one that doesn't.
-- A departure that can't find a replacement waits, visibly, with one action that unblocks it; **Stop serving anyway** states its outage, and is checked again at commit.
+- No change takes the last proven server of a family from a fleet domain without a person accepting the outage it states, by the plan's fingerprint.
+- Every write of a revision goes through one function and one guard, and a test fails on any other writer.
+- Proof is fresh, bound to what was looked at, read live at the provider under the lease at commit, and never borrows IPv4 for IPv6.
+- On a control server without IPv6, a change that shrinks a domain serving IPv6 needs its outage accepted until slice 2.
+- Visitors whose DNS cache holds a leaving server's address may reach it for up to the stated TTL after it stops; the plan says so.
 - A compromised server is still detached at once.
-- Removing a server that serves fleet domains takes two reviewed changes.
-- No key confirmation is forgotten by a departure.
-- Migration 0097. The agent changes only in slice 3, with one call that runs while a departure waits on IPv6.
+- No migration, no new table, no new RPC. The agent changes only in slice 2.
