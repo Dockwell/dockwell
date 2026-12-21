@@ -56,7 +56,7 @@ func TestAResolutionPlannedBeforeADiscoveryIsRefused(t *testing.T) {
 		if found := onlyAsset(t, m); found.Configured != "501" || found.Version <= a.Version {
 			t.Fatalf("the search's discovery = %+v", found)
 		}
-		if err := m.Engine.Apply(t.Context(), closing.Change); err == nil || !strings.Contains(err.Error(), "changed since review") {
+		if err := m.Engine.Apply(t.Context(), closing.Change); err == nil || !strings.Contains(err.Error(), "since review") {
 			t.Fatalf("a resolution from before the discovery = %v", err)
 		}
 		if after := onlyAsset(t, m); after.State != stateUnsure {

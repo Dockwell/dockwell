@@ -3,20 +3,27 @@
 import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import { ChangeService, type CloudServer, ServerService, type UnresolvedCloudCreate } from "@dockwell/api";
-import { Button, Callout, Sheet } from "@dockwell/ui";
+import { Button, Callout, Icon, Sheet } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { providerTitle, useCloudAccounts, useCloudReview } from "./ProvisionServer";
 
+/** Where each provider lists its servers, to check one Dockwell retired. */
+const CONSOLES: Record<string, string> = {
+  digitalocean: "https://cloud.digitalocean.com/droplets",
+  vultr: "https://my.vultr.com/",
+};
+
 /**
  * What may be billed at a provider other than Hetzner (ADR 0146), each until
  * the provider confirms it gone: for an admin, each create whose answer was
  * lost, with Review; each deletion a resolution named that isn't confirmed,
  * with why; each server left behind, with Review deletion; and each server
- * kept outside the fleet, with what it costs and Delete at the provider. Anyone
- * else sees counts.
+ * kept outside the fleet, with what it costs and Delete at the provider; and
+ * each server retired under a revoked key, connected or not, with the
+ * provider's console to check it. Anyone else sees counts.
  */
 export function CloudReviewRows({ provider, inFleet }: { provider: string; inFleet: (serverId: string) => boolean }) {
   const { t } = useLingui();
@@ -25,7 +32,7 @@ export function CloudReviewRows({ provider, inFleet }: { provider: string; inFle
   const admin = useMay()(ServerService.method.listCloudReview, { install: true }).allowed;
   const review = useCloudReview(
     provider,
-    admin && !!summary && (summary.connected || summary.needsReview > 0 || summary.servers > 0),
+    admin && !!summary && (summary.connected || summary.needsReview > 0 || summary.servers > 0 || summary.retired > 0),
   );
   const title = providerTitle(provider);
   const [resolving, setResolving] = useState<UnresolvedCloudCreate | undefined>();
@@ -37,9 +44,13 @@ export function CloudReviewRows({ provider, inFleet }: { provider: string; inFle
   if (!admin) {
     const count = summary.needsReview;
     const kept = summary.kept;
+    const retired = summary.retired;
     return (
       <>
         {count > 0 && <Callout tone="warning" title={t`Needs an admin's review`}>{t`${count} at ${title}`}</Callout>}
+        {retired > 0 && (
+          <Callout tone="warning" title={t`Retired, may still be billed`}>{t`${retired} at ${title}`}</Callout>
+        )}
         {kept > 0 && (
           <Callout tone="info" title={t`Kept outside the fleet`}>{t`${kept} at ${title}, billed there`}</Callout>
         )}
@@ -47,8 +58,11 @@ export function CloudReviewRows({ provider, inFleet }: { provider: string; inFle
     );
   }
   const servers = review.data?.servers ?? [];
-  const left = servers.filter((s) => s.cleanupNeeded || (!s.kept && s.serverId && !inFleet(s.serverId)));
-  const kept = servers.filter((s) => s.kept && !s.cleanupNeeded);
+  const left = servers.filter(
+    (s) => !s.retired && (s.cleanupNeeded || (!s.kept && s.serverId && !inFleet(s.serverId))),
+  );
+  const kept = servers.filter((s) => s.kept && !s.cleanupNeeded && !s.retired);
+  const retired = servers.filter((s) => s.retired);
   return (
     <>
       {(review.data?.unresolved ?? []).map((u) => {
@@ -79,6 +93,26 @@ export function CloudReviewRows({ provider, inFleet }: { provider: string; inFle
       {left.map((s) => (
         <LeftBehind key={s.name} server={s} title={title} refresh={refresh} />
       ))}
+      {retired.map((s) => {
+        const name = s.name;
+        return (
+          <Callout
+            key={s.name}
+            tone="warning"
+            title={t`${name} was retired at ${title}`}
+            actions={
+              CONSOLES[provider] && (
+                <a href={CONSOLES[provider]} target="_blank" rel="noreferrer" className="dw-btn dw-btn-ghost dw-btn-sm">
+                  <Icon name="external" size={14} />
+                  <span>{t`Check at ${title}`}</span>
+                </a>
+              )
+            }
+          >
+            {t`It may still exist at ${title} and be billed. Delete it there if you don't want it.`}
+          </Callout>
+        );
+      })}
       {kept.map((s) => (
         <LeftBehind key={s.name} server={s} title={title} refresh={refresh} kept />
       ))}

@@ -7203,7 +7203,10 @@ type CloudServer struct {
 	Monthly string `protobuf:"bytes,811,opt,name=monthly,proto3" json:"monthly,omitempty"`
 	// It was removed from the fleet and kept at the provider, which bills it
 	// until someone deletes it there.
-	Kept          bool `protobuf:"varint,812,opt,name=kept,proto3" json:"kept,omitempty"`
+	Kept bool `protobuf:"varint,812,opt,name=kept,proto3" json:"kept,omitempty"`
+	// Its receipt was retired: Dockwell no longer looks for it or deletes it,
+	// and it may still exist and be billed at the provider.
+	Retired       bool `protobuf:"varint,813,opt,name=retired,proto3" json:"retired,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7301,6 +7304,13 @@ func (x *CloudServer) GetKept() bool {
 	return false
 }
 
+func (x *CloudServer) GetRetired() bool {
+	if x != nil {
+		return x.Retired
+	}
+	return false
+}
+
 // ListCloudAccountsRequest asks for every provider's summary.
 type ListCloudAccountsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -7388,7 +7398,7 @@ func (x *ListCloudAccountsResponse) GetProviders() []*CloudProviderSummary {
 // provider: whether it's connected and how many servers there are Dockwell's.
 type CloudProviderSummary struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// "hetzner" or "digitalocean".
+	// "hetzner", "digitalocean" or "vultr".
 	Provider  string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
 	Connected bool   `protobuf:"varint,2,opt,name=connected,proto3" json:"connected,omitempty"`
 	// Servers Dockwell made there that it still records.
@@ -7398,7 +7408,13 @@ type CloudProviderSummary struct {
 	NeedsReview int32 `protobuf:"varint,4,opt,name=needs_review,json=needsReview,proto3" json:"needs_review,omitempty"`
 	// Servers removed from the fleet but kept at the provider, which it bills
 	// until someone deletes them there.
-	Kept          int32 `protobuf:"varint,5,opt,name=kept,proto3" json:"kept,omitempty"`
+	Kept int32 `protobuf:"varint,5,opt,name=kept,proto3" json:"kept,omitempty"`
+	// The control server's addresses, which a key's API access control must
+	// allow, as Vultr's does. An admin's alone (ADR 0146).
+	AllowFrom []string `protobuf:"bytes,6,rep,name=allow_from,json=allowFrom,proto3" json:"allow_from,omitempty"`
+	// Receipts retired under a revoked key, whose servers may still be billed
+	// there, connected or not (ADR 0146).
+	Retired       int32 `protobuf:"varint,7,opt,name=retired,proto3" json:"retired,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7464,6 +7480,20 @@ func (x *CloudProviderSummary) GetNeedsReview() int32 {
 func (x *CloudProviderSummary) GetKept() int32 {
 	if x != nil {
 		return x.Kept
+	}
+	return 0
+}
+
+func (x *CloudProviderSummary) GetAllowFrom() []string {
+	if x != nil {
+		return x.AllowFrom
+	}
+	return nil
+}
+
+func (x *CloudProviderSummary) GetRetired() int32 {
+	if x != nil {
+		return x.Retired
 	}
 	return 0
 }
@@ -8884,7 +8914,7 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\blocation\x18\x01 \x01(\tR\blocation\x12\x18\n" +
 	"\amonthly\x18\x02 \x01(\tR\amonthly\x12\x16\n" +
 	"\x06hourly\x18\x03 \x01(\tR\x06hourly\x12\x1a\n" +
-	"\bcurrency\x18\x04 \x01(\tR\bcurrency\"\x87\x02\n" +
+	"\bcurrency\x18\x04 \x01(\tR\bcurrency\"\xa2\x02\n" +
 	"\vCloudServer\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
@@ -8895,16 +8925,20 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\x0ecleanup_needed\x18\x06 \x01(\bR\rcleanupNeeded\x12\x17\n" +
 	"\x06hourly\x18\xaa\x06 \x01(\tR\x06hourly\x12\x19\n" +
 	"\amonthly\x18\xab\x06 \x01(\tR\amonthly\x12\x13\n" +
-	"\x04kept\x18\xac\x06 \x01(\bR\x04kept\"\x1a\n" +
+	"\x04kept\x18\xac\x06 \x01(\bR\x04kept\x12\x19\n" +
+	"\aretired\x18\xad\x06 \x01(\bR\aretired\"\x1a\n" +
 	"\x18ListCloudAccountsRequest\"\\\n" +
 	"\x19ListCloudAccountsResponse\x12?\n" +
-	"\tproviders\x18\x01 \x03(\v2!.dockwell.v1.CloudProviderSummaryR\tproviders\"\xa1\x01\n" +
+	"\tproviders\x18\x01 \x03(\v2!.dockwell.v1.CloudProviderSummaryR\tproviders\"\xda\x01\n" +
 	"\x14CloudProviderSummary\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x1c\n" +
 	"\tconnected\x18\x02 \x01(\bR\tconnected\x12\x18\n" +
 	"\aservers\x18\x03 \x01(\x05R\aservers\x12!\n" +
 	"\fneeds_review\x18\x04 \x01(\x05R\vneedsReview\x12\x12\n" +
-	"\x04kept\x18\x05 \x01(\x05R\x04kept\"5\n" +
+	"\x04kept\x18\x05 \x01(\x05R\x04kept\x12\x1d\n" +
+	"\n" +
+	"allow_from\x18\x06 \x03(\tR\tallowFrom\x12\x18\n" +
+	"\aretired\x18\a \x01(\x05R\aretired\"5\n" +
 	"\x17ListCloudCatalogRequest\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\"\xcc\x02\n" +
 	"\x18ListCloudCatalogResponse\x12\x1a\n" +

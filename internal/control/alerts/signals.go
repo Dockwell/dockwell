@@ -1332,8 +1332,11 @@ func (s *signals) cloudNeedsReview(ctx context.Context) ([]finding, error) {
 	for i := range assets {
 		a := &assets[i]
 		at := "Hetzner"
-		if a.Provider == "digitalocean" {
+		switch a.Provider {
+		case "digitalocean":
 			at = "DigitalOcean"
+		case "vultr":
+			at = "Vultr"
 		}
 		switch a.State {
 		case "unsure":
@@ -1348,6 +1351,18 @@ func (s *signals) cloudNeedsReview(ctx context.Context) ([]finding, error) {
 				thing: "cloud:" + a.ResourceID, verdict: holds, since: a.FailedAt,
 				title:     a.Name + " is still at " + at,
 				detail:    "Review its deletion on the Servers page. It's billed until it's deleted.",
+				subjectID: a.ResourceID, subjectName: a.Name, path: "/servers",
+			})
+		case "retired":
+			// Retired by an admin's plan, which said what may still be billed:
+			// a week's word of it, from when it was retired (ADR 0146).
+			if a.ExpiresAt.IsZero() || time.Since(a.ExpiresAt) > 7*24*time.Hour {
+				continue
+			}
+			out = append(out, finding{
+				thing: "cloud:" + a.ResourceID, verdict: holds, since: a.ExpiresAt,
+				title:     a.Name + " was retired at " + at,
+				detail:    "It may still exist there and be billed. Delete it at " + at + " if you don't want it.",
 				subjectID: a.ResourceID, subjectName: a.Name, path: "/servers",
 			})
 		case "deleting":

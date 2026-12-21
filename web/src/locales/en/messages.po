@@ -2565,6 +2565,9 @@ msgstr "Connect DigitalOcean"
 msgid "Connect Hetzner Cloud"
 msgstr "Connect Hetzner Cloud"
 
+msgid "Connect Vultr"
+msgstr "Connect Vultr"
+
 msgid "Connect {app} to {database}, as {user} on {db}"
 msgstr "Connect {app} to {database}, as {user} on {db}"
 
@@ -2591,6 +2594,9 @@ msgstr "Create the project {name}"
 
 msgid "Create {name} on DigitalOcean"
 msgstr "Create {name} on DigitalOcean"
+
+msgid "Create {name} on Vultr"
+msgstr "Create {name} on Vultr"
 
 msgctxt "a kind of resource, in a change's title"
 msgid "DNS provider"
@@ -2635,6 +2641,9 @@ msgstr "Delete {name}"
 msgid "Delete {name} at DigitalOcean"
 msgstr "Delete {name} at DigitalOcean"
 
+msgid "Delete {name} at Vultr"
+msgstr "Delete {name} at Vultr"
+
 msgid "Deny addresses on {serverName}"
 msgstr "Deny addresses on {serverName}"
 
@@ -2661,6 +2670,9 @@ msgstr "Disconnect DigitalOcean"
 
 msgid "Disconnect Hetzner Cloud"
 msgstr "Disconnect Hetzner Cloud"
+
+msgid "Disconnect Vultr"
+msgstr "Disconnect Vultr"
 
 msgid "Disconnect {app} from {connection}, keeping its values"
 msgstr "Disconnect {app} from {connection}, keeping its values"
@@ -2938,8 +2950,14 @@ msgstr "Replace lost replicas for {name} after {after}"
 msgid "Replace the DigitalOcean token"
 msgstr "Replace the DigitalOcean token"
 
+msgid "Replace the Vultr API key"
+msgstr "Replace the Vultr API key"
+
 msgid "Resolve {name}'s create at DigitalOcean"
 msgstr "Resolve {name}'s create at DigitalOcean"
+
+msgid "Resolve {name}'s create at Vultr"
+msgstr "Resolve {name}'s create at Vultr"
 
 msgid "Restart stack {stack}"
 msgstr "Restart stack {stack}"
@@ -2976,6 +2994,12 @@ msgstr "Resume the GitLab webhook for {name}"
 
 msgid "Resume {name}"
 msgstr "Resume {name}"
+
+msgid "Retire what Dockwell can't check at DigitalOcean"
+msgstr "Retire what Dockwell can't check at DigitalOcean"
+
+msgid "Retire what Dockwell can't check at Vultr"
+msgstr "Retire what Dockwell can't check at Vultr"
 
 msgid "Retry the GitLab webhook for {name}"
 msgstr "Retry the GitLab webhook for {name}"
@@ -16314,6 +16338,9 @@ msgstr "At Hetzner"
 msgid "At Hetzner DNS"
 msgstr "At Hetzner DNS"
 
+msgid "At Vultr"
+msgstr "At Vultr"
+
 msgid "Cloudflare"
 msgstr "Cloudflare"
 
@@ -16472,6 +16499,9 @@ msgstr "Turn off DNSSEC for {target} at {providerName}"
 
 msgid "Turned off DNSSEC for {target} at {providerName}"
 msgstr "Turned off DNSSEC for {target} at {providerName}"
+
+msgid "Vultr"
+msgstr "Vultr"
 
 msgid "Wait for {name} to join Dockwell"
 msgstr "Wait for {name} to join Dockwell"
@@ -30549,6 +30579,9 @@ msgstr "Billed by {title} while it exists: {hourly} an hour."
 msgid "Billed by {title} while it exists: {monthly} a month."
 msgstr "Billed by {title} while it exists: {monthly} a month."
 
+msgid "Check at {title}"
+msgstr "Check at {title}"
+
 msgid "Delete at {title}"
 msgstr "Delete at {title}"
 
@@ -30557,6 +30590,9 @@ msgstr "Deleting {list} at {title}."
 
 msgid "ID {id}"
 msgstr "ID {id}"
+
+msgid "It may still exist at {title} and be billed. Delete it there if you don't want it."
+msgstr "It may still exist at {title} and be billed. Delete it there if you don't want it."
 
 msgid "Kept outside the fleet"
 msgstr "Kept outside the fleet"
@@ -30569,6 +30605,9 @@ msgstr "None found yet."
 
 msgid "Resolve {name}'s create"
 msgstr "Resolve {name}'s create"
+
+msgid "Retired, may still be billed"
+msgstr "Retired, may still be billed"
 
 msgid "Review closing it"
 msgstr "Review closing it"
@@ -30590,6 +30629,12 @@ msgstr "{name} is kept at {title}"
 
 msgid "{name} is still at {title}"
 msgstr "{name} is still at {title}"
+
+msgid "{name} was retired at {title}"
+msgstr "{name} was retired at {title}"
+
+msgid "{retired} at {title}"
+msgstr "{retired} at {title}"
 
 msgid "{title} didn't say whether it created {name}"
 msgstr "{title} didn't say whether it created {name}"
@@ -32495,6 +32540,9 @@ msgstr "Delete at DigitalOcean too"
 msgid "Delete at Hetzner too"
 msgstr "Delete at Hetzner too"
 
+msgid "Delete at Vultr too"
+msgstr "Delete at Vultr too"
+
 msgid "It may be compromised"
 msgstr "It may be compromised"
 
@@ -32754,9 +32802,6 @@ msgstr "Edit the labels of {name}"
 
 msgid "Firewall"
 msgstr "Firewall"
-
-msgid "Hetzner Cloud"
-msgstr "Hetzner Cloud"
 
 msgid "No server with this ID"
 msgstr "No server with this ID"
@@ -33153,6 +33198,9 @@ msgstr "Close {0}"
 
 msgid "Create on DigitalOcean"
 msgstr "Create on DigitalOcean"
+
+msgid "Create on Vultr"
+msgstr "Create on Vultr"
 
 msgid "Every other server"
 msgstr "Every other server"
@@ -36035,6 +36083,12 @@ msgstr "This GitLab webhook is on hold. Resume it before sending a test."
 msgid "Updating the secret in GitLab"
 msgstr "Updating the secret in GitLab"
 
+msgid "Retire what Dockwell can't check"
+msgstr "Retire what Dockwell can't check"
+
+msgid "Servers may still exist and be billed at {title}"
+msgstr "Servers may still exist and be billed at {title}"
+
 msgid "Ask for a passkey"
 msgstr "Ask for a passkey"
 
@@ -36249,6 +36303,42 @@ msgstr "{0, plural, one {# acts for you} other {# act for you}}"
 
 msgid "{soon, plural, one {# expires within two weeks} other {# expire within two weeks}}"
 msgstr "{soon, plural, one {# expires within two weeks} other {# expire within two weeks}}"
+
+msgid "A Vultr user's, kept to these addresses"
+msgstr "A Vultr user's, kept to these addresses"
+
+msgid "API access control"
+msgstr "API access control"
+
+msgid "Allow only these addresses"
+msgstr "Allow only these addresses"
+
+msgid "Create servers"
+msgstr "Create servers"
+
+msgid "Create servers at Vultr"
+msgstr "Create servers at Vultr"
+
+msgid "Delete servers"
+msgstr "Delete servers"
+
+msgid "Make a key"
+msgstr "Make a key"
+
+msgid "Replace key"
+msgstr "Replace key"
+
+msgid "Tag servers"
+msgstr "Tag servers"
+
+msgid "The control server's addresses aren't known yet."
+msgstr "The control server's addresses aren't known yet."
+
+msgid "This key reaches the whole Vultr account. Use a user with a policy for compute instances, and allow only these addresses."
+msgstr "This key reaches the whole Vultr account. Use a user with a policy for compute instances, and allow only these addresses."
+
+msgid "What the key may do"
+msgstr "What the key may do"
 
 msgid "A passkey may have been copied"
 msgstr "A passkey may have been copied"

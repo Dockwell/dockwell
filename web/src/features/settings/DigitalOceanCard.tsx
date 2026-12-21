@@ -9,6 +9,7 @@ import { type ComponentType, type ReactNode, useState } from "react";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useCloudAccounts, useCloudCatalog } from "../servers/ProvisionServer";
+import { RetireChoice } from "./RetireChoice";
 import "./DigitalOceanCard.css";
 
 /** The custom scopes Dockwell asks a DigitalOcean token for, and no others (ADR 0146). */
@@ -43,16 +44,19 @@ export function DigitalOceanCard({
   const sheet = useChangeSheet();
   const [editing, setEditing] = useState(false);
   const [token, setToken] = useState("");
+  const [retire, setRetire] = useState(false);
   const close = () => {
     setToken("");
+    setRetire(false);
     setEditing(false);
   };
   const plan = (disconnect: boolean) => {
     const apiToken = disconnect ? "" : token.trim();
+    const retireOpen = !disconnect && retire;
     close();
     sheet.open({
       kind: "plan",
-      make: () => client.planCloudProject({ provider: "digitalocean", apiToken, disconnect }),
+      make: () => client.planCloudProject({ provider: "digitalocean", apiToken, disconnect, retireOpen }),
       onClose: () => void accounts.refetch(),
     });
   };
@@ -83,6 +87,9 @@ export function DigitalOceanCard({
           setToken={setToken}
           close={close}
           review={() => plan(false)}
+          open={summary?.needsReview ?? 0}
+          retire={retire}
+          setRetire={setRetire}
         />
       )}
     </>
@@ -95,8 +102,14 @@ function DigitalOceanSheet({
   setToken,
   close,
   review,
+  open,
+  retire,
+  setRetire,
 }: {
   connected: boolean;
+  open: number;
+  retire: boolean;
+  setRetire: (retire: boolean) => void;
   token: string;
   setToken: (token: string) => void;
   close: () => void;
@@ -125,7 +138,7 @@ function DigitalOceanSheet({
       onClose={close}
       className="app-sheet"
       footer={
-        <Button variant="primary" onClick={review} disabled={!token.trim()}>
+        <Button variant="primary" onClick={review} disabled={!token.trim() && !(retire && connected)}>
           <Trans>Review connection</Trans>
         </Button>
       }
@@ -168,6 +181,7 @@ function DigitalOceanSheet({
             })}
           </ul>
         </div>
+        {open > 0 && <RetireChoice provider="digitalocean" checked={retire} onChange={setRetire} />}
         <TextField
           label={t`API token`}
           hint={t`Custom scopes, as listed`}

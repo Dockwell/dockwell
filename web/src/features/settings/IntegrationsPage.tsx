@@ -74,6 +74,7 @@ import { DigitalOceanCard } from "./DigitalOceanCard";
 import { GitHubSection, GitLabHeldCallout } from "./GitHub";
 import { useGitHubApps } from "./github";
 import { HetznerCard } from "./HetznerCard";
+import { VultrCard } from "./VultrCard";
 import "../backups/Backups.css";
 import "./Settings.css";
 import { useMay } from "../auth/may";
@@ -198,7 +199,7 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
     : 2;
   const dnsCards =
     dns.data || dns.error
-      ? dnsList.length + (hasCloudflareDns ? 0 : 1) + (hasDesecDns && hasDigitalOceanDns && hasRoute53Dns ? 0 : 1) + 2
+      ? dnsList.length + (hasCloudflareDns ? 0 : 1) + (hasDesecDns && hasDigitalOceanDns && hasRoute53Dns ? 0 : 1) + 3
       : 2;
   const signinCards = Math.max(1, signinList.length);
   const zoneCount = dnsList.reduce((n, p) => n + p.zones.length, 0);
@@ -425,6 +426,7 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
               {(!place.query || "digitalocean droplets servers".includes(place.query)) && (
                 <DigitalOceanCard card={Card} />
               )}
+              {(!place.query || "vultr servers".includes(place.query)) && <VultrCard card={Card} />}
               {/* deSEC, DigitalOcean and Route 53 share one card, with a Connect for each not yet connected (ADR 0143). */}
               {(hasDesecDns && hasDigitalOceanDns && hasRoute53Dns) ||
               (!dns.data && !dns.error) ||

@@ -599,9 +599,11 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 		// Under DOCKWELL_TEST, Droplets are made only at the stand-in that
 		// DOCKWELL_TEST_DIGITALOCEAN names, or nowhere (ADR 0146).
 		DigitalOceanServers: digitalOceanServers(stdio.Getenv),
-		DelegationReader:    delegationReader(stdio.Getenv, logger),
-		GitHub:              gitHub(stdio.Getenv, logger),
-		GitLab:              gitLab(stdio.Getenv, logger),
+		// and instances at Vultr only at DOCKWELL_TEST_VULTR's, or nowhere.
+		VultrServers:     vultrServers(stdio.Getenv),
+		DelegationReader: delegationReader(stdio.Getenv, logger),
+		GitHub:           gitHub(stdio.Getenv, logger),
+		GitLab:           gitLab(stdio.Getenv, logger),
 		// Certificates by DNS come from the panel's CA, and a test with none of its
 		// own gets none (ADR 0088).
 		CertificateCA:          f.acmeDirector,
@@ -1403,6 +1405,19 @@ func digitalOceanServers(getenv func(string) string) string {
 		return ""
 	}
 	return cmp.Or(getenv(envTestDigitalOcean), "http://digitalocean.invalid")
+}
+
+// envTestVultr names, in a test, a stand-in for Vultr's API (ADR 0146).
+const envTestVultr = "DOCKWELL_TEST_VULTR"
+
+// vultrServers is where the control plane creates instances: Vultr itself,
+// unless this is a test, which reaches only the stand-in DOCKWELL_TEST_VULTR
+// names, and with none an address that never resolves (RFC 2606).
+func vultrServers(getenv func(string) string) string {
+	if !isSet(getenv(envTest)) {
+		return ""
+	}
+	return cmp.Or(getenv(envTestVultr), "http://vultr.invalid")
 }
 
 // envTestDelegation names, in a test, a loopback HTTP stand-in for public NS

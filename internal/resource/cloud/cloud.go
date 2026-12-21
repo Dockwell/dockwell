@@ -20,11 +20,13 @@ const (
 	ServerKind  resource.Kind = "cloud.server"
 	EntryKind   resource.Kind = "fleet.entry"
 	Hetzner                   = "hetzner"
-	// DigitalOcean creates servers too, though no fleet entries (ADR 0146).
+	// DigitalOcean and Vultr create servers too, though no fleet entries
+	// (ADR 0146).
 	DigitalOcean = "digitalocean"
+	Vultr        = "vultr"
 )
 
-func serverProvider(p string) bool { return p == Hetzner || p == DigitalOcean }
+func serverProvider(p string) bool { return p == Hetzner || p == DigitalOcean || p == Vultr }
 
 // Project defines the credential for one provider project.
 type Project struct{}
@@ -47,7 +49,7 @@ func (Project) RotatesSensitive() {}
 // CheckName validates the resource name.
 func (Project) CheckName(name string) error {
 	if !serverProvider(name) {
-		return errors.New("choose Hetzner or DigitalOcean")
+		return errors.New("choose Hetzner, DigitalOcean or Vultr")
 	}
 	return nil
 }
@@ -55,8 +57,11 @@ func (Project) CheckName(name string) error {
 // Validate checks the shape of the desired spec.
 func (Project) Validate(m proto.Message) error {
 	p, ok := m.(*spec.CloudProject)
-	if ok && p.GetProvider() == DigitalOcean {
+	if ok && (p.GetProvider() == DigitalOcean || p.GetProvider() == Vultr) {
 		if p.GetApiToken() == "" || len(p.GetApiToken()) > 256 || strings.ContainsAny(p.GetApiToken(), " \t\r\n") {
+			if p.GetProvider() == Vultr {
+				return errors.New("enter a Vultr API key")
+			}
 			return errors.New("enter a DigitalOcean API token")
 		}
 		return nil
@@ -96,9 +101,9 @@ func (Server) CheckName(name string) error {
 // Validate checks the shape of the desired spec.
 func (Server) Validate(m proto.Message) error {
 	s, ok := m.(*spec.CloudServerSpec)
-	if ok && s.GetProvider() == DigitalOcean {
+	if ok && (s.GetProvider() == DigitalOcean || s.GetProvider() == Vultr) {
 		if s.GetLocation() == "" || s.GetServerType() == "" || s.GetImage() == "" || s.GetConnectionRevision() <= 0 {
-			return errors.New("choose a region, size and image from the connected DigitalOcean account")
+			return errors.New("choose a region, size and image from the connected account")
 		}
 		return resource.CheckLabels(s.GetLabels())
 	}

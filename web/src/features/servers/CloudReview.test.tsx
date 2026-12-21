@@ -2,8 +2,8 @@
 
 import { create } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
-import { Role, UserSchema, type WatchServersResponse } from "@dockwell/api";
-import { screen, within } from "@testing-library/react";
+import { type PlanCloudProjectRequest, Role, UserSchema, type WatchServersResponse } from "@dockwell/api";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -170,5 +170,175 @@ describe("DigitalOcean on Integrations (ADR 0146)", () => {
     expect(within(sheet).getByRole("button", { name: "Review connection" })).toBeDisabled();
     await user.type(within(sheet).getByLabelText("API token"), "dop_v1_synthetic");
     expect(within(sheet).getByRole("button", { name: "Review connection" })).toBeEnabled();
+  });
+});
+
+describe("Vultr on Integrations (ADR 0146)", () => {
+  it("lists the addresses its access control must allow, to copy, and says a personal key reaches the whole account", async () => {
+    const user = userEvent.setup();
+    renderAt("/settings/integrations", {
+      servers: {
+        listCloudAccounts: () => ({
+          providers: [{ provider: "vultr", connected: false, allowFrom: ["203.0.113.1", "2001:db8::1"] }],
+        }),
+      },
+    });
+    const card = await screen.findByRole("article", { name: "Vultr" });
+    await within(card).findByText("Not connected");
+    await user.click(within(card).getByRole("button", { name: "Connect" }));
+    const sheet = await screen.findByRole("dialog", { name: "Connect Vultr" });
+    expect(
+      within(sheet).getByText(
+        "This key reaches the whole Vultr account. Use a user with a policy for compute instances, and allow only these addresses.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(sheet).getByText("203.0.113.1")).toBeInTheDocument();
+    expect(within(sheet).getByText("2001:db8::1")).toBeInTheDocument();
+    expect(within(sheet).getByRole("button", { name: "Copy addresses" })).toBeInTheDocument();
+    expect(within(sheet).getByRole("button", { name: "Review connection" })).toBeDisabled();
+    await user.type(within(sheet).getByLabelText("API key"), "synthetic");
+    expect(within(sheet).getByRole("button", { name: "Review connection" })).toBeEnabled();
+  });
+});
+
+describe("a revoked key's open receipts can be retired (ADR 0146)", () => {
+  for (const [provider, name, button, label] of [
+    ["digitalocean", "DigitalOcean Droplets", "Replace token", "API token"],
+    ["vultr", "Vultr", "Replace key", "API key"],
+  ] as const) {
+    it(`lets an admin at ${provider} plan retiring what the old key can't check, with no new key`, async () => {
+      const user = userEvent.setup();
+      const planCloudProject = vi.fn((_req: PlanCloudProjectRequest) => ({}));
+      renderAt("/settings/integrations", {
+        servers: {
+          listCloudAccounts: () => ({ providers: [{ provider, connected: true, servers: 1, needsReview: 1 }] }),
+        },
+        changes: { planCloudProject },
+      });
+      const card = await screen.findByRole("article", { name });
+      await within(card).findByText("Connected");
+      await user.click(within(card).getByRole("button", { name: button }));
+      const sheet = await screen.findByRole("dialog");
+      const review = within(sheet).getByRole("button", { name: "Review connection" });
+      expect(review).toBeDisabled();
+      expect(within(sheet).getByLabelText(label)).toBeInTheDocument();
+      await user.click(within(sheet).getByRole("checkbox", { name: /Retire what Dockwell can't check/ }));
+      expect(within(sheet).getByText(/Servers may still exist and be billed at/)).toBeInTheDocument();
+      expect(review).toBeEnabled();
+      await user.click(review);
+      await waitFor(() => expect(planCloudProject).toHaveBeenCalledTimes(1));
+      expect(planCloudProject.mock.calls[0]?.[0]).toMatchObject({ provider, apiToken: "", retireOpen: true });
+    });
+  }
+
+  it("offers no retirement when nothing is open", async () => {
+    const user = userEvent.setup();
+    renderAt("/settings/integrations", {
+      servers: {
+        listCloudAccounts: () => ({ providers: [{ provider: "vultr", connected: true, servers: 1, needsReview: 0 }] }),
+      },
+    });
+    const card = await screen.findByRole("article", { name: "Vultr" });
+    await within(card).findByText("Connected");
+    await user.click(within(card).getByRole("button", { name: "Replace key" }));
+    const sheet = await screen.findByRole("dialog");
+    expect(within(sheet).queryByRole("checkbox")).toBeNull();
+  });
+
+  it("keeps a retired server on Servers when its provider is disconnected and nothing needs review, with where to check it", async () => {
+    const watch = feed<WatchServersResponse>();
+    watch.push(changed(aServer({ id: "srv_1", name: "hz-1" })), snapshotComplete);
+    renderAt("/servers", {
+      servers: {
+        watchServers: watch.stream,
+        listCloudAccounts: () => ({ providers: [{ provider: "vultr", connected: false, needsReview: 0, retired: 1 }] }),
+        listCloudReview: () => ({
+          servers: [{ provider: "vultr", name: "web-8", providerId: "inst-8", retired: true }],
+        }),
+        listHetznerOptions: () => ({ connected: false }),
+      },
+    });
+    await screen.findByText("web-8 was retired at Vultr");
+    expect(
+      screen.getByText("It may still exist at Vultr and be billed. Delete it there if you don't want it."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Check at Vultr" })).toHaveAttribute("href", "https://my.vultr.com/");
+  });
+
+  it("tells someone below an admin how many retired servers may still be billed, disconnected or not", async () => {
+    const watch = feed<WatchServersResponse>();
+    watch.push(changed(aServer({ id: "srv_1", name: "hz-1" })), snapshotComplete);
+    renderAt("/servers", {
+      auth: { getAuthState: () => authState({ user: create(UserSchema, { ...mira, role: Role.VIEWER }) }) },
+      servers: {
+        watchServers: watch.stream,
+        listCloudAccounts: () => ({ providers: [{ provider: "digitalocean", connected: false, retired: 2 }] }),
+      },
+    });
+    await screen.findByText("Retired, may still be billed");
+    expect(screen.getByText("2 at DigitalOcean")).toBeInTheDocument();
+  });
+
+  it("shows a retired server apart, as maybe still billed, with no way to delete it from here", async () => {
+    renderAt("/servers", {
+      servers: {
+        watchServers: (() => {
+          const w = feed<WatchServersResponse>();
+          w.push(changed(aServer({ id: "srv_1", name: "hz-1" })), snapshotComplete);
+          return w.stream;
+        })(),
+        listCloudAccounts: () => ({
+          providers: [{ provider: "vultr", connected: true, servers: 1, needsReview: 1 }],
+        }),
+        listCloudReview: () => ({
+          servers: [{ provider: "vultr", name: "web-8", providerId: "inst-8", retired: true, cleanupNeeded: true }],
+        }),
+        listHetznerOptions: () => ({ connected: false }),
+      },
+    });
+    await screen.findByText("web-8 was retired at Vultr");
+    expect(
+      screen.getByText("It may still exist at Vultr and be billed. Delete it there if you don't want it."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("web-8 is still at Vultr")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Review deletion" })).toBeNull();
+  });
+});
+
+describe("Vultr's key permissions (ADR 0146)", () => {
+  it("says creating, deleting and tagging servers aren't checked, as Vultr has no scopes to read", async () => {
+    const user = userEvent.setup();
+    renderAt("/settings/integrations", {
+      servers: { listCloudAccounts: () => ({ providers: [{ provider: "vultr", connected: false }] }) },
+    });
+    const card = await screen.findByRole("article", { name: "Vultr" });
+    await within(card).findByText("Not connected");
+    await user.click(within(card).getByRole("button", { name: "Connect" }));
+    const sheet = await screen.findByRole("dialog", { name: "Connect Vultr" });
+    const list = within(sheet).getByRole("list", { name: "What the key may do" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "Create serversNot checked",
+      "Delete serversNot checked",
+      "Tag serversNot checked",
+    ]);
+  });
+});
+
+describe("a cloud server's header (ADR 0146)", () => {
+  it("names the provider that made it", async () => {
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(
+        aServer({ id: "srv_v", name: "web-9", cloud: { provider: "vultr", name: "web-9", providerId: "inst-9" } }),
+      ),
+      snapshotComplete,
+    );
+    renderAt("/servers/srv_v", { servers: { watchServers: watch.stream } });
+    await screen.findByRole("heading", { level: 1, name: "web-9" });
+    expect(
+      screen.getByText((_, el) => el?.tagName === "SPAN" && el.textContent === "Vultr · web-9"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Hetzner Cloud/)).toBeNull();
   });
 });

@@ -4162,6 +4162,7 @@ describe("the plan sheet, once it runs", () => {
   it.each([
     ["hetzner", "Disconnect Hetzner Cloud"],
     ["digitalocean", "Disconnect DigitalOcean"],
+    ["vultr", "Disconnect Vultr"],
   ])("a plan that only deletes the %s connection says Disconnect on its button (ADR 0146)", async (name, words) => {
     const disconnect = aServicePlan();
     const plan = disconnect.plan;

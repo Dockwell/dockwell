@@ -48,13 +48,14 @@ type Manager struct {
 	Factory  func(string) Provider
 	// Servers replaces the clients of providers other than Hetzner, for tests.
 	Servers func(provider, token string) Servers
-	// DigitalOceanBase replaces DigitalOcean's API address, for a stand-in.
-	DigitalOceanBase string
-	Fleet            func() []*api.Server
-	Joined           func(string) bool
-	Removed          func(string)
-	UpdateCloud      func(*api.CloudServer)
-	EntryRoutes      EntryRoutes
+	// DigitalOceanBase and VultrBase replace those providers' API addresses,
+	// for stand-ins.
+	DigitalOceanBase, VultrBase string
+	Fleet                       func() []*api.Server
+	Joined                      func(string) bool
+	Removed                     func(string)
+	UpdateCloud                 func(*api.CloudServer)
+	EntryRoutes                 EntryRoutes
 	// CheckDNS verifies that a replacement Hetzner Cloud project token can still
 	// reach and write the DNS zones of any Hetzner DNS provider reusing it (M3).
 	CheckDNS func(ctx context.Context, token string, zones []string) error
@@ -68,6 +69,7 @@ type Manager struct {
 	targetChecks    sync.Map
 	budget          requestBudget
 	doBudget        doBudget
+	vultrBudget     vultrBudget
 	entryDrain      time.Duration
 }
 
@@ -512,7 +514,11 @@ func (m *Manager) order(c *Catalog) {
 	byCost(c.Types, region)
 	byCost(c.Balancers, region)
 	slices.SortStableFunc(c.Images, func(a, b Choice) int {
-		first := func(c Choice) bool { return c.Name == "ubuntu-24.04" || c.Name == "ubuntu-24-04-x64" }
+		// By name where it's the image's ID, as at Hetzner and DigitalOcean, and by
+		// its label where the ID is a number, as Vultr's OS IDs are.
+		first := func(c Choice) bool {
+			return c.Name == "ubuntu-24.04" || c.Name == "ubuntu-24-04-x64" || strings.HasPrefix(c.Label, "Ubuntu 24.04")
+		}
 		switch {
 		case first(a) && !first(b):
 			return -1

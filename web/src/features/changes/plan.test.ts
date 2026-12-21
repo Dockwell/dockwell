@@ -165,5 +165,6 @@ describe("a cloud provider's connection in a plan (ADR 0146)", () => {
       create(PlannedResourceSchema, { resource: { kind: "cloud.project", scope: "org_1", name } });
     expect(shownName(project("hetzner"))).toBe("Hetzner Cloud");
     expect(shownName(project("digitalocean"))).toBe("DigitalOcean");
+    expect(shownName(project("vultr"))).toBe("Vultr");
   });
 });

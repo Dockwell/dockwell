@@ -23,6 +23,7 @@ import { Fragment, type ReactNode, useLayoutEffect, useMemo, useRef, useState } 
 import { RouterTabLink } from "../../lib/links";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { cloudProjectName } from "../changes/plan";
 import { useOnePanelHere } from "../import/onePanelHere";
 import { usePanelOn } from "../import/StopPanel";
 import { ActionMenu, type MenuAction } from "../shell/ActionMenu";
@@ -191,7 +192,7 @@ function ServerPage({ server, fleet, status, phoneHead, noTabs, fullBody, width,
       key: "cloud",
       node: server.cloud && (
         <span>
-          <Trans>Hetzner Cloud</Trans>
+          {cloudProjectName(server.cloud.provider || "hetzner")}
           {server.cloud.name && (
             <>
               {" "}

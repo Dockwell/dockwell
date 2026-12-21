@@ -485,19 +485,27 @@ func (m *Manager) cleanupWith(ctx context.Context, change store.Change, a *store
 		}
 	}
 	deletion := remove()
+	// What's recorded of a cleanup is written whatever the cleanup's own
+	// deadline left: a receipt must never stay silent (ADR 0146).
+	keep, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer done()
 	if revoke != nil || deletion != nil {
 		a.State = stateCleanup
 		if deletion != nil && a.FailedAt.IsZero() {
 			a.FailedAt = time.Now().UTC().Truncate(time.Millisecond)
 		}
-		return errors.Join(revoke, deletion, m.record(ctx, *a))
+		return errors.Join(revoke, deletion, m.recordRun(keep, *a))
 	}
 	if !forget {
 		return nil
 	}
-	if err := m.forget(ctx, a.ResourceID); err != nil {
+	// A cleanup that landed on a receipt retired meanwhile is recorded on it.
+	if done, err := m.closeIfRetired(keep, a.ResourceID, []string{a.ProviderKey}); err != nil || done {
+		return err
+	}
+	if err := m.forget(keep, a.ResourceID); err != nil {
 		a.State = stateCleanup
-		return errors.Join(err, m.record(ctx, *a))
+		return errors.Join(err, m.recordRun(keep, *a))
 	}
 	return nil
 }

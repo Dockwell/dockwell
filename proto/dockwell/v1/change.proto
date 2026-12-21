@@ -4253,11 +4253,16 @@ message PlanProvisionServerRequest {
 
 // PlanCloudProjectRequest names the provider and its token.
 message PlanCloudProjectRequest {
-  // "hetzner" or "digitalocean".
+  // "hetzner", "digitalocean" or "vultr".
   string provider = 1;
   // The token, scoped as the provider allows. Read this from a file or standard input in the CLI.
+  // Empty with retire_open keeps the connected one.
   string api_token = 2 [(dockwell.resource.v1alpha1.sensitive) = true];
   bool disconnect = 3;
+  // Retire every open receipt at the provider, which the token can no longer
+  // check: Dockwell stops looking for and deleting what they may have made,
+  // which may still exist and be billed there (ADR 0146).
+  bool retire_open = 4;
 }
 
 // PlanCloudProjectResponse carries the connection plan for review.

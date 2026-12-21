@@ -168,6 +168,8 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
   const desec = `127.0.0.1:${port + 1007}`;
   const route53 = `127.0.0.1:${port + 1013}`;
   const digitalocean = `127.0.0.1:${port + 1008}`;
+  // And Vultr's, for creating servers there (ADR 0146).
+  const vultr = `127.0.0.1:${port + 1014}`;
   docker = spawn(resolve(path), [join(data, "docker")], {
     stdio: ["ignore", "pipe", "inherit"],
     env: {
@@ -185,6 +187,7 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
       FAKEDOCKER_ROUTE53: route53,
       FAKEDOCKER_DESEC: desec,
       FAKEDOCKER_DIGITALOCEAN: digitalocean,
+      FAKEDOCKER_VULTR: vultr,
     },
   });
   // A fake that dies, or says nothing, would otherwise hang until the job's timeout.
@@ -212,6 +215,7 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
   process.env["DOCKWELL_TEST_ROUTE53"] = `http://${route53}`;
   process.env["DOCKWELL_TEST_DESEC"] = `http://${desec}/api/v1`;
   process.env["DOCKWELL_TEST_DIGITALOCEAN"] = `http://${digitalocean}/v2`;
+  process.env["DOCKWELL_TEST_VULTR"] = `http://${vultr}/v2`;
   process.env["DOCKWELL_TEST_DELEGATION"] = `http://${delegation}`;
   process.env["DOCKWELL_TEST_GITHUB"] = `http://${github}`;
   process.env["DOCKWELL_TEST_GITLAB"] = `http://${gitlab}`;
@@ -226,6 +230,7 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
     DOCKWELL_TEST_ROUTE53: `http://${route53}`,
     DOCKWELL_TEST_DESEC: `http://${desec}/api/v1`,
     DOCKWELL_TEST_DIGITALOCEAN: `http://${digitalocean}/v2`,
+    DOCKWELL_TEST_VULTR: `http://${vultr}/v2`,
     DOCKWELL_TEST_DELEGATION: `http://${delegation}`,
     DOCKWELL_TEST_GITHUB: `http://${github}`,
     DOCKWELL_TEST_GITLAB: `http://${gitlab}`,

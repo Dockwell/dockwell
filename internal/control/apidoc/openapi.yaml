@@ -8513,7 +8513,7 @@ paths:
             parameters:
                 - name: provider
                   in: path
-                  description: '"hetzner" or "digitalocean".'
+                  description: '"hetzner", "digitalocean" or "vultr".'
                   required: true
                   schema:
                     type: string
@@ -20237,7 +20237,7 @@ components:
             properties:
                 provider:
                     type: string
-                    description: '"hetzner" or "digitalocean".'
+                    description: '"hetzner", "digitalocean" or "vultr".'
                 connected:
                     type: boolean
                 servers:
@@ -20255,6 +20255,19 @@ components:
                     description: |-
                         Servers removed from the fleet but kept at the provider, which it bills
                          until someone deletes them there.
+                    format: int32
+                allowFrom:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        The control server's addresses, which a key's API access control must
+                         allow, as Vultr's does. An admin's alone (ADR 0146).
+                retired:
+                    type: integer
+                    description: |-
+                        Receipts retired under a revoked key, whose servers may still be billed
+                         there, connected or not (ADR 0146).
                     format: int32
             description: |-
                 CloudProviderSummary is what anyone who sees the fleet may know of a
@@ -20286,6 +20299,11 @@ components:
                     description: |-
                         It was removed from the fleet and kept at the provider, which bills it
                          until someone deletes it there.
+                retired:
+                    type: boolean
+                    description: |-
+                        Its receipt was retired: Dockwell no longer looks for it or deletes it,
+                         and it may still exist and be billed at the provider.
             description: CloudServer identifies a server created through a cloud provider.
         CloudTrafficEntry:
             type: object
@@ -38092,13 +38110,20 @@ components:
             properties:
                 provider:
                     type: string
-                    description: '"hetzner" or "digitalocean".'
+                    description: '"hetzner", "digitalocean" or "vultr".'
                 apiToken:
                     type: string
-                    description: The token, scoped as the provider allows. Read this
-                        from a file or standard input in the CLI.
+                    description: |-
+                        The token, scoped as the provider allows. Read this from a file or standard input in the CLI.
+                         Empty with retire_open keeps the connected one.
                 disconnect:
                     type: boolean
+                retireOpen:
+                    type: boolean
+                    description: |-
+                        Retire every open receipt at the provider, which the token can no longer
+                         check: Dockwell stops looking for and deleting what they may have made,
+                         which may still exist and be billed there (ADR 0146).
             description: PlanCloudProjectRequest names the provider and its token.
         PlanCloudProjectResponse:
             type: object

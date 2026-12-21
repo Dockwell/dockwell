@@ -115,8 +115,11 @@ func cloudStepOrder(step *resource.Step, removing bool) int {
 func cloudWords(state StepState, step *resource.ProviderStep) string {
 	var doing, done string
 	at := "Hetzner"
-	if step.ProviderKind == "digitalocean" {
+	switch step.ProviderKind {
+	case "digitalocean":
 		at = "DigitalOcean"
+	case "vultr":
+		at = "Vultr"
 	}
 	switch step.Action {
 	case resource.ProviderCreateServer:

@@ -116,7 +116,7 @@ describe("Integrations", () => {
       "Sign-in",
     ]);
     // Git holds GitHub and GitLab, Storage holds three cards, Registries Docker Hub's and GitHub's, DNS Cloudflare's,
-    // Hetzner's, the other DNS providers' and DigitalOcean's servers, and Sign-in one.
+    // Hetzner's, the other DNS providers', DigitalOcean's and Vultr's servers, at most four columns, and Sign-in one.
     expect(sections.map((s) => s.getAttribute("data-cards"))).toEqual(["2", "3", "2", "2", "4", "1"]);
     // Each header is its name, how many, and its action, in one line: no sentence under it.
     const head = storage.querySelector(".integrations-head");
