@@ -3,13 +3,11 @@
 package revision
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -322,53 +320,6 @@ func (f *fleetRefuses) Hold(ctx context.Context, edits []FleetEdit, commit func(
 	return commit(ctx, func(context.Context, *store.Tx) (*FleetOutage, error) { return f.outage(edits), nil })
 }
 
-// A lost replica's recovery that the guard refuses adds its replacement first,
-// beside the lost copy, and takes the copy off once the guard lets it (ADR 0147).
-func TestARefusedRecoveryAddsItsReplacementFirst(t *testing.T) {
-	storetest.Each(t, func(t *testing.T, b store.Backend) {
-		e, f, db := setupFleet(t, b, map[string]float64{"srv_A": 0.8, "srv_B": 0.5, "srv_C": 0.2})
-		ctx := t.Context()
-		env := production(t, db)
-		web := scaled(env, 1, "pool:web")
-		apply(t, e, propose(t, e, "Pool labels", labelled("srv_A", map[string]string{"pool": "web"}),
-			labelled("srv_B", map[string]string{"pool": "web"}), labelled("srv_C", map[string]string{"pool": "web"})))
-		apply(t, e, propose(t, e, "Run web", web))
-		enable := true
-		p, err := e.PlanLossPolicy(ctx, "", "web", &enable, 0, restoreBy())
-		if err != nil {
-			t.Fatal(err)
-		}
-		apply(t, e, p)
-		guard := &fleetRefuses{refuse: true}
-		e.SetFleetProver(guard)
-
-		f["srv_A"].online.Store(false)
-		now := time.Now()
-		seen := map[string]time.Time{"srv_A": now.Add(-10 * time.Minute)}
-		useLossClock(e, f, seen, now)
-		check := func() {
-			t.Helper()
-			if err := e.checkFleetLoss(ctx, now.Add(-time.Hour)); err != nil {
-				t.Fatal(err)
-			}
-			e.Wait()
-		}
-		check()
-		if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_A", "srv_B"}) {
-			t.Fatalf("a refused recovery didn't add its replacement beside the lost copy: %v", got)
-		}
-		check()
-		if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_A", "srv_B"}) {
-			t.Fatalf("the lost copy went while the guard refused it: %v", got)
-		}
-		guard.refuse = false
-		check()
-		if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_B"}) {
-			t.Fatalf("the lost copy stayed once the guard let it go: %v", got)
-		}
-	})
-}
-
 func gapsOf(domain string, families ...int) *FleetOutage {
 	o := gaps(families...)
 	for i := range o.Gaps {
@@ -438,103 +389,6 @@ func TestStoppingAServiceIsGuarded(t *testing.T) {
 	})
 }
 
-// A recovery the guard refuses adds its replacement once, and while the copy's
-// removal stays refused, tries nothing more than that removal (the review's
-// retries finding).
-func TestARefusedRecoveryAddsOnceAndRetriesOnlyTheRemoval(t *testing.T) {
-	storetest.Each(t, func(t *testing.T, b store.Backend) {
-		e, f, db := setupFleet(t, b, map[string]float64{"srv_A": 0.8, "srv_B": 0.5, "srv_C": 0.2})
-		ctx := t.Context()
-		env := production(t, db)
-		web := scaled(env, 1, "pool:web")
-		apply(t, e, propose(t, e, "Pool labels", labelled("srv_A", map[string]string{"pool": "web"}),
-			labelled("srv_B", map[string]string{"pool": "web"}), labelled("srv_C", map[string]string{"pool": "web"})))
-		apply(t, e, propose(t, e, "Run web", web))
-		enable := true
-		p, err := e.PlanLossPolicy(ctx, "", "web", &enable, 0, restoreBy())
-		if err != nil {
-			t.Fatal(err)
-		}
-		apply(t, e, p)
-		var logged bytes.Buffer
-		e.logger = slog.New(slog.NewTextHandler(&logged, nil))
-		guard := &fleetRefuses{refuse: true}
-		e.SetFleetProver(guard)
-		f["srv_A"].online.Store(false)
-		now := time.Now()
-		useLossClock(e, f, map[string]time.Time{"srv_A": now.Add(-10 * time.Minute)}, now)
-		for range 4 {
-			if err := e.checkFleetLoss(ctx, now.Add(-time.Hour)); err != nil {
-				t.Fatal(err)
-			}
-			e.Wait()
-		}
-		if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_A", "srv_B"}) {
-			t.Fatalf("placed on %v", got)
-		}
-		if strings.Contains(logged.String(), "can't move a replica") {
-			t.Errorf("retried a step it couldn't take: %s", logged.String())
-		}
-		adds := 0
-		if err := db.View(ctx, func(tx *store.Tx) error {
-			cs, err := tx.ListChanges(ctx, store.ChangePage{}, 50)
-			for _, c := range cs {
-				if strings.HasPrefix(c.Summary, "Add a replica of web") {
-					adds++
-				}
-			}
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if adds != 1 {
-			t.Errorf("planned %d additions, want 1", adds)
-		}
-		guard.refuse = false
-		if err := e.checkFleetLoss(ctx, now.Add(-time.Hour)); err != nil {
-			t.Fatal(err)
-		}
-		e.Wait()
-		if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_B"}) {
-			t.Fatalf("the lost copy stayed once the guard let it go: %v", got)
-		}
-	})
-}
-
-// A copy on a lost server beyond what the service asks for comes off with no
-// replacement: enough others run (ADR 0147, by reconciliation).
-func TestALostCopyBeyondWhatsAskedComesOff(t *testing.T) {
-	storetest.Each(t, func(t *testing.T, b store.Backend) {
-		e, f, db := setupFleet(t, b, map[string]float64{"srv_A": 0.8, "srv_B": 0.5, "srv_C": 0.2})
-		ctx := t.Context()
-		env := production(t, db)
-		web := scaled(env, 1, "pool:web")
-		apply(t, e, propose(t, e, "Pool labels", labelled("srv_A", map[string]string{"pool": "web"}),
-			labelled("srv_B", map[string]string{"pool": "web"}), labelled("srv_C", map[string]string{"pool": "web"})))
-		apply(t, e, propose(t, e, "Run web", web))
-		enable := true
-		p, err := e.PlanLossPolicy(ctx, "", "web", &enable, 0, restoreBy())
-		if err != nil {
-			t.Fatal(err)
-		}
-		apply(t, e, p)
-		two := web
-		two.Servers = []string{"srv_A", "srv_B"}
-		two.SetsPlacement = false
-		apply(t, e, propose(t, e, "Pin web to two", two))
-		f["srv_A"].online.Store(false)
-		now := time.Now()
-		useLossClock(e, f, map[string]time.Time{"srv_A": now.Add(-10 * time.Minute)}, now)
-		if err := e.checkFleetLoss(ctx, now.Add(-time.Hour)); err != nil {
-			t.Fatal(err)
-		}
-		e.Wait()
-		if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_B"}) {
-			t.Fatalf("the lost copy beyond what web asks for stayed, or was replaced: %v", got)
-		}
-	})
-}
-
 // A rollback the guard refuses for a domain keeps the join's membership there,
 // holds the condition for it at once, names the servers it kept for Traffic
 // path, and lets go once a change for the domain commits (the review's
@@ -586,4 +440,121 @@ func TestARefusedRollbackKeepsTheJoinAndSaysSo(t *testing.T) {
 			t.Errorf("the kept membership stayed held after a change for the domain: %+v", held)
 		}
 	})
+}
+
+// A refusal is known by the routes its domain had: a hostname made again by
+// other routes doesn't inherit a rollback's refusal, which went with the routes
+// it was of (the re-check's M8).
+func TestARecreatedDomainInheritsNoRefusal(t *testing.T) {
+	e, _, db := setupFleet(t, store.SQLite, map[string]float64{"srv_A": 0.8, "srv_B": 0.5})
+	ctx := t.Context()
+	env := production(t, db)
+	servedRoute(t, db, env, "app.example.com")
+	c := store.Change{ID: "chg_one", Summary: "Replace lost replica of web"}
+	e.keptRefusals(ctx, c, gaps(4), []Note{{Names: []string{"app.example.com"}, ServerIDs: []string{"srv_B"}}})
+	if _, ok, _ := e.FleetRefusalOf(ctx, "app.example.com"); !ok {
+		t.Fatal("the kept rollback wasn't recorded")
+	}
+	if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+		if err := tx.CreateChange(ctx, store.Change{ID: "chg_delete", Summary: "Delete the route", Actor: "usr_test", State: store.ChangeApplied, CreatedAt: time.Now(), Plan: []byte("{}")}); err != nil {
+			return err
+		}
+		row, err := tx.GetResource(ctx, string(routeKind), env, "app")
+		if err != nil {
+			return err
+		}
+		if _, err := tx.AddRevision(ctx, store.NewRevision{Kind: string(routeKind), Scope: env, Name: "app", ID: row.ID, Number: row.Revision + 1, Change: "chg_delete", At: time.Now()}); err != nil {
+			return err
+		}
+		if err := tx.CreateChange(ctx, store.Change{ID: "chg_recreate", Summary: "Recreate route", Actor: "usr_test", State: store.ChangeApplied, CreatedAt: time.Now(), Plan: []byte("{}")}); err != nil {
+			return err
+		}
+		b, err := resource.Encode(&resourcev1.Route{Domain: "app.example.com", Service: "other", Port: 8080, Fleet: &resourcev1.RouteFleet{}})
+		if err != nil {
+			return err
+		}
+		rev, err := tx.AddRevision(ctx, store.NewRevision{Kind: string(routeKind), Scope: env, Name: "different", ID: "rte_different", Spec: b, Change: "chg_recreate", At: time.Now()})
+		if err != nil {
+			return err
+		}
+		return tx.PlaceRevision(ctx, rev.ID, rev.Revision, nil, time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.fleetPassed(ctx, nil, "change", nil)
+	if got, ok, err := e.FleetRefusalOf(ctx, "app.example.com"); ok || err != nil {
+		t.Errorf("a domain made again inherited an old rollback's refusal: %+v, err %v", got, err)
+	}
+	var kept map[string]FleetRefusal
+	if err := db.View(ctx, func(tx *store.Tx) (err error) { kept, err = readRefusals(ctx, tx); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if len(kept) != 0 {
+		t.Errorf("the refusal was hidden, not purged: %+v", kept)
+	}
+}
+
+// A refusal is known by its domain, the kind of change and the servers it takes
+// off, not by its summary: a change with the same words for another domain
+// leaves its clock alone, and a kept rollback's goes with the domain's last
+// route (the re-check's M7).
+func TestARefusalIsKnownByWhatItsOf(t *testing.T) {
+	e, _, db := setupFleet(t, store.SQLite, map[string]float64{"srv_A": 0.8, "srv_B": 0.5})
+	ctx := t.Context()
+	env := production(t, db)
+	servedRoute(t, db, env, "app.example.com")
+	servedRoute(t, db, env, "elsewhere.example.com")
+	c := store.Change{ID: "chg_one", Summary: "Replace lost replica of web", Actor: SystemActor}
+	e.fleetRefused(ctx, c, gaps(4), system, "loss", []string{"srv_A"})
+	e.fleetPassed(ctx, &FleetOutage{Touched: []string{"elsewhere.example.com"}}, "loss", []string{"srv_A"})
+	if _, ok, err := e.FleetRefusalOf(ctx, "app.example.com"); !ok || err != nil {
+		t.Errorf("a change for another domain cleared its clock: %v", err)
+	}
+	e.fleetPassed(ctx, &FleetOutage{Touched: []string{"app.example.com"}}, "loss", []string{"srv_B"})
+	if _, ok, _ := e.FleetRefusalOf(ctx, "app.example.com"); !ok {
+		t.Error("a change taking another server off cleared its clock")
+	}
+	e.fleetPassed(ctx, &FleetOutage{Touched: []string{"app.example.com"}}, "loss", []string{"srv_A"})
+	if got, ok, _ := e.FleetRefusalOf(ctx, "app.example.com"); ok {
+		t.Errorf("the same recovery committing left its refusal: %+v", got)
+	}
+	// A rollback kept web-2 on the domain; its route goes, and so does the refusal.
+	e.keptRefusals(ctx, c, gaps(4), []Note{{Names: []string{"app.example.com"}, ServerIDs: []string{"srv_B"}}})
+	if _, ok, _ := e.FleetRefusalOf(ctx, "app.example.com"); !ok {
+		t.Fatal("the kept rollback wasn't recorded")
+	}
+	if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+		if err := tx.CreateChange(ctx, store.Change{ID: "chg_delete", Summary: "Delete the route", Actor: "usr_test", State: store.ChangeApplied, CreatedAt: time.Now(), Plan: []byte("{}")}); err != nil {
+			return err
+		}
+		row, err := tx.GetResource(ctx, string(routeKind), env, "app")
+		if err != nil {
+			return err
+		}
+		_, err = tx.AddRevision(ctx, store.NewRevision{Kind: string(routeKind), Scope: env, Name: "app", ID: row.ID, Number: row.Revision + 1, Change: "chg_delete", At: time.Now()})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.fleetPassed(ctx, nil, "change", nil)
+	e.fleetRefused(ctx, store.Change{Summary: "Something else", Actor: SystemActor}, gapsOf("elsewhere.example.com", 4), system, "change", nil)
+	if got, ok, _ := e.FleetRefusalOf(ctx, "app.example.com"); ok {
+		t.Errorf("a kept rollback outlived its domain's last route: %+v", got)
+	}
+}
+
+// New labels on a server reach the guard, as they decide whether it may be a
+// Hetzner entry's target (the re-check's M6).
+func TestARelabelReachesTheGuard(t *testing.T) {
+	it := item{
+		ref:     resource.Ref{Kind: hostKind, Scope: "srv_A", Name: "host"},
+		current: &resourcev1.ServerHost{Labels: map[string]string{"pool": "web"}},
+		spec:    &resourcev1.ServerHost{Labels: map[string]string{"pool": "other"}},
+	}
+	if !it.changes() {
+		t.Fatal("the relabel isn't a change")
+	}
+	if len(fleetEdits([]item{it})) == 0 {
+		t.Error("taking a server out of a pool never reaches the guard")
+	}
 }

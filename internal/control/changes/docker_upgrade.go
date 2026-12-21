@@ -77,10 +77,11 @@ func (h *Handler) PlanDockerUpgrade(ctx context.Context, req *connect.Request[v1
 		var moves []revision.Edit
 		var notes []revision.Note
 		if len(ids) > 0 {
-			// Replacement first where the fleet guard would refuse a move: the
-			// upgrade of a server waits until no copy a fleet route sends to is
-			// left there but what the plan keeps through it (ADR 0147).
-			moves, notes, err = h.engine.RebootDrainEdits(ctx, ids)
+			err = h.db.View(ctx, func(tx *store.Tx) error {
+				var err error
+				moves, notes, err = h.engine.DrainEdits(ctx, tx, ids, true)
+				return err
+			})
 			if err != nil {
 				return nil, h.rpcError(ctx, err)
 			}

@@ -384,6 +384,9 @@ func TestAServerThatsBackServesItsFleetDomainAgain(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	// Its placement is on record before its steps end: the change it proposes
+	// next would find www still being applied.
+	s.f.engine.Wait()
 	ready := false
 	r := &domains.Returns{
 		DB: s.f.store, Decoder: s.f.server.fleetIngress.records.Decoder, Engine: s.f.server.changes, Logger: slog.New(slog.DiscardHandler),

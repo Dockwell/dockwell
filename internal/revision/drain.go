@@ -161,6 +161,8 @@ func (e *Engine) Drain(ctx context.Context, servers []string, summary string, by
 	e.pmu.Lock()
 	control := e.controlServer
 	e.pmu.Unlock()
+	var edits []Edit
+	var notes []Note
 	var names []string
 	e.warmPlaced(ctx, servers)
 	err := e.db.View(ctx, func(tx *store.Tx) (err error) {
@@ -171,17 +173,14 @@ func (e *Engine) Drain(ctx context.Context, servers []string, summary string, by
 			}
 			names = append(names, s.Name)
 		}
-		return nil
+		edits, notes, err = e.DrainEdits(ctx, tx, servers, false)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	edits, notes, err := e.guardedDrainEdits(ctx, servers, false)
-	if err != nil {
-		return nil, err
-	}
 	if len(edits) == 0 {
-		return nil, fault.New(ErrInvalid, "%s %s cordoned already and %s nothing that can move but what's coming off as its replacements serve, so there's nothing to drain", human.List(names), isOrAre(len(names)), runOrRuns(len(names)))
+		return nil, fault.New(ErrInvalid, "%s %s cordoned already and %s nothing that can move, so there's nothing to drain", human.List(names), isOrAre(len(names)), runOrRuns(len(names)))
 	}
 	if slices.Contains(servers, control) {
 		notes = append(notes, Note{Reason: "drain_control", Message: "The control plane stays on its server: a drain moves apps, not the panel"})
@@ -191,52 +190,6 @@ func (e *Engine) Drain(ctx context.Context, servers []string, summary string, by
 	return e.propose(ctx, Proposal{Summary: summary, Actor: by.Actor, Via: by.Via, Edits: edits, Notes: notes, Drains: slices.Clone(servers)}, "", false)
 }
 
-// guardedDrainEdits are drainEdits, read in a transaction of their own, and
-// replacement first where the fleet guard would refuse to move a replica in one
-// change, as nothing yet shows its new copy serving the fleet domains the old one
-// serves: then the change adds the replacements a service is short of beside its
-// copies there, and the reconciler takes each of those off once enough others
-// are shown serving (ADR 0147). A drain the guard passes moves in one change, as
-// it always has.
-func (e *Engine) guardedDrainEdits(ctx context.Context, servers []string, reboot bool) ([]Edit, []Note, error) {
-	var edits []Edit
-	var notes []Note
-	err := e.db.View(ctx, func(tx *store.Tx) (err error) {
-		edits, notes, err = e.drainEdits(ctx, tx, servers, reboot, false)
-		return err
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	outage, err := e.wouldRefuse(ctx, edits)
-	if err != nil || !outage.Refused() {
-		return edits, notes, err
-	}
-	var first []Edit
-	var firstNotes []Note
-	if err := e.db.View(ctx, func(tx *store.Tx) (err error) {
-		first, firstNotes, err = e.drainEdits(ctx, tx, servers, reboot, true)
-		return err
-	}); err != nil {
-		return nil, nil, err
-	}
-	if again, err := e.wouldRefuse(ctx, first); err != nil {
-		return nil, nil, err
-	} else if again.Refused() {
-		return edits, notes, nil
-	}
-	return first, firstNotes, nil
-}
-
-// RebootDrainEdits are what a reboot or a Docker upgrade that drains first
-// takes, as DrainEdits with reboot, but replacement first where the guard would
-// refuse the moves in one change: then the change adds replacements, and its
-// restart of a server waits until no copy a fleet route sends to is left there
-// but what the plan keeps through it (ADR 0147).
-func (e *Engine) RebootDrainEdits(ctx context.Context, servers []string) ([]Edit, []Note, error) {
-	return e.guardedDrainEdits(ctx, servers, true)
-}
-
 // DrainEdits are what draining servers takes: with cordon, a cordon of each, and an
 // edit of each service placed on one that the scheduler moves off them all, to a
 // server that may take it. What stays says why, in the notes. A reboot that drains
@@ -244,15 +197,6 @@ func (e *Engine) RebootDrainEdits(ctx context.Context, servers []string) ([]Edit
 // reboot, and moves only services the scheduler places: a pinned one would be
 // pinned elsewhere for good by a reboot, so it stays, and says so (ADR 0118).
 func (e *Engine) DrainEdits(ctx context.Context, tx *store.Tx, servers []string, reboot bool) ([]Edit, []Note, error) {
-	return e.drainEdits(ctx, tx, servers, reboot, false)
-}
-
-// drainEdits are DrainEdits, and with first, replacement first: each service it
-// would move gets the replacements it's short of on servers that stay, beside
-// its copies on the drained servers, which stay placed until the reconciler
-// takes them off (ADR 0147). One short of none gets no edit: a drain repeated
-// adds nothing.
-func (e *Engine) drainEdits(ctx context.Context, tx *store.Tx, servers []string, reboot, first bool) ([]Edit, []Note, error) {
 	var edits []Edit
 	var notes []Note
 	leaving := slices.Clone(servers)
@@ -344,8 +288,7 @@ func (e *Engine) drainEdits(ctx context.Context, tx *store.Tx, servers []string,
 				continue
 			}
 			it.spec = it.current
-			result, err := e.placeAway(ctx, tx, it, leaving)
-			if err != nil {
+			if _, err := e.placeAway(ctx, tx, it, leaving); err != nil {
 				var r *scheduler.Refusal
 				if !errors.As(err, &r) {
 					return nil, nil, err
@@ -353,36 +296,6 @@ func (e *Engine) drainEdits(ctx context.Context, tx *store.Tx, servers []string,
 				stuck = append(stuck, fmt.Sprintf("%s, as no other server may take it: %s", ref.Name, r.Message))
 				noPath = noPath || r.NoPath
 				beside = beside || r.Beside
-				continue
-			}
-			if first {
-				desired, pinned, err := e.desiredOf(ctx, tx, it, svc)
-				if err != nil {
-					return nil, nil, err
-				}
-				state := replicaState{placed: slices.Clone(it.placed), leaving: map[string]bool{}, desired: desired, pinned: pinned}
-				for _, s := range leaving {
-					state.leaving[s] = true
-				}
-				for _, a := range result.Add {
-					state.eligible = append(state.eligible, a.Server)
-				}
-				step := nextCopyStep(state)
-				if len(step.add) > 0 {
-					added := append(slices.Clone(it.placed), step.add...)
-					slices.Sort(added)
-					edits = append(edits, Edit{Ref: ref, Spec: it.current, Base: it.base, Servers: added})
-				}
-				source := serverNamesList(fleet, slices.DeleteFunc(slices.Clone(it.placed), func(s string) bool { return !slices.Contains(leaving, s) }))
-				target := serverNamesList(fleet, step.add)
-				if target == "" {
-					target = serverNamesList(fleet, slices.DeleteFunc(slices.Clone(it.placed), func(s string) bool { return slices.Contains(leaving, s) }))
-				}
-				message := fmt.Sprintf("%s's replica on %s stays until the one on %s is shown serving its domains, then comes off in a change of its own", ref.Name, source, target)
-				if reboot {
-					message += ", and " + source + " restarts after"
-				}
-				notes = append(notes, Note{Reason: "drain_replacing", Ref: ref, Names: []string{ref.Name, source, target}, Message: message})
 				continue
 			}
 			edits = append(edits, Edit{Ref: ref, Spec: it.current, Base: it.base, Leaving: leaving})

@@ -555,29 +555,6 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
   [/^Clean up Docker artifacts$/, "", (_, i18n) => i18n._(msg`Clean up Docker artifacts`)],
   [/^Remove Docker build cache$/, "", (_, i18n) => i18n._(msg`Remove Docker build cache`)],
   [/^Replace lost replica of (\S+)$/, "k", ([, name = ""], i18n) => i18n._(msg`Replace lost replica of ${name}`)],
-  // Recovery's additive half, which the fleet guard lets go first (ADR 0147).
-  [
-    /^Add a replica of (\S+) beside its lost one$/,
-    "k",
-    ([, name = ""], i18n) => i18n._(msg`Add a replica of ${name} beside its lost one`),
-  ],
-  // The reconciler's own steps (ADR 0147).
-  [
-    /^Add a replica of (\S+) to drain (.+)$/,
-    "k",
-    ([, name = "", server = ""], i18n) => i18n._(msg`Add a replica of ${name} to drain ${server}`),
-  ],
-  [
-    /^Take the extra replica of (\S+) off (.+)$/,
-    "k",
-    ([, name = "", server = ""], i18n) => i18n._(msg`Take the extra replica of ${name} off ${server}`),
-  ],
-  // A drain's second step, once its replacement is shown serving (ADR 0147).
-  [
-    /^Finish draining (.+?): take (\S+) off it$/,
-    "k",
-    ([, server = "", name = ""], i18n) => i18n._(msg`Finish draining ${server}: take ${name} off it`),
-  ],
   [/^Disconnect Hetzner Cloud$/, "", (_, i18n) => i18n._(msg`Disconnect Hetzner Cloud`)],
   [
     /^Send (\S+) the certificate for (\S+)$/,

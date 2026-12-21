@@ -61,9 +61,6 @@ export function dockerNoteText(note: PlanNote, i18n: I18n) {
       return i18n._(msg`${name} has no other healthy replica`);
     case "docker_ingress_gate":
       return i18n._(msg`${name} has no other verified ingress`);
-    case "fleet_serving_copy":
-      // A restart waits for a copy a fleet route sends to to come off (ADR 0147).
-      return i18n._(msg`Waiting for ${name} to come off ${peer}, once another server is shown serving it`);
     case "docker_placement":
       return i18n._(msg`Pool membership or service, database or ingress placement changed. Stop and review a new plan`);
     default:

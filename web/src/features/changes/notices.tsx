@@ -2544,39 +2544,14 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
               : note.message,
         };
       }
-      case "drain_replacing": {
-        // A drain that runs replacement first (ADR 0147).
-        const [service = "", source = "", target = ""] = note.names;
+      case "fleet_restart": {
+        // A move keeps a service's count of copies, so it restarts it, as a deploy of
+        // a single replica does (ADR 0147).
+        const [service = "", where = "", unavailable = ""] = note.names;
         return {
           key,
-          title: t`${service} starts on ${target}, then comes off ${source}`,
-          detail: t`Its replica on ${source} stays until the new one is shown serving its domains.`,
-        };
-      }
-      case "replacement_first": {
-        // The reconciler adds a replacement before a leaving copy comes off (ADR 0147).
-        const [service = "", ...targets] = note.names;
-        const where = targets.join(", ");
-        return {
-          key,
-          title: t`${service} starts on ${where} first`,
-          detail: t`Its leaving replica comes off once that one is shown serving its domains.`,
-        };
-      }
-      case "replica_surplus": {
-        const [service = "", server = ""] = note.names;
-        return {
-          key,
-          title: t`Take ${service}'s extra replica off ${server}`,
-          detail: t`It runs on more servers than it asks for.`,
-        };
-      }
-      case "drain_replaced": {
-        const [service = "", source = "", target = ""] = note.names;
-        return {
-          key,
-          title: t`Take ${service} off ${source}`,
-          detail: t`Its replicas on ${target} are shown serving its domains.`,
+          title: t`${service} restarts on ${where}`,
+          ...(unavailable ? { detail: t`${service} is unavailable until it starts there.` } : {}),
         };
       }
       case "lost_replica": {

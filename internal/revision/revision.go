@@ -717,11 +717,8 @@ type Proposal struct {
 	previewStripSharedValues bool
 	LossMove                 *LossMove
 	FleetMove                *FleetMove
-	// Reconciles says Dockwell proposes it to move copies towards what their
-	// services ask for: a drain's, a recovery's or a surplus's (ADR 0147).
-	Reconciles     bool
-	Summary        string // what it is for, in the actor's words
-	SummaryMessage *dockwellv1.ChangeSummary
+	Summary                  string // what it is for, in the actor's words
+	SummaryMessage           *dockwellv1.ChangeSummary
 	// ClientSummaryMessage describes an API proposal and is checked against its edits.
 	ClientSummaryMessage *dockwellv1.ChangeSummary
 	// ClientSummaryRefs identifies the edits the client requested before server hooks add their own.
@@ -870,15 +867,10 @@ type Plan struct {
 	FleetBuilds       []resource.FleetBuild        `json:",omitempty"`
 	LossMove          *LossMove                    `json:",omitempty"`
 	FleetMove         *FleetMove                   `json:",omitempty"`
-	// Reconciles says Dockwell proposed it to move copies towards what their
-	// services ask for; Stays are the services that stay on a server it
-	// restarts, through the restart, as the person reviewed (ADR 0147).
-	Reconciles     bool           `json:",omitempty"`
-	Stays          []resource.Ref `json:",omitempty"`
-	Change         string         // the planned change's ID, to apply or discard
-	Summary        string
-	SummaryMessage *dockwellv1.ChangeSummary `json:",omitempty"`
-	Reverts        string                    // the change this undoes or rolls back, if any
+	Change            string                       // the planned change's ID, to apply or discard
+	Summary           string
+	SummaryMessage    *dockwellv1.ChangeSummary `json:",omitempty"`
+	Reverts           string                    // the change this undoes or rolls back, if any
 	// Because says why Dockwell made this change on its own: for a rollback,
 	// what failed in the change it rolls back.
 	Because string `json:",omitempty"`
@@ -1849,16 +1841,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	}
 	// What it would cost fleet domains, as reviewed: a plan that leaves one with no
 	// server shown to serve it in a family applies only with that accepted (ADR 0147).
-	// What stays on a server it restarts is off while it does, which a person
-	// reviews as any outage (ADR 0147).
-	if plan.Stays, err = e.staysOn(ctx, plan, items); err != nil {
-		return nil, err
-	}
-	restarts, err := e.restartEdits(ctx, plan)
-	if err != nil {
-		return nil, err
-	}
-	if plan.FleetOutage, err = e.planFleetOutage(ctx, items, p.Removes, restarts); err != nil {
+	if plan.FleetOutage, err = e.planFleetOutage(ctx, items, p.Removes); err != nil {
 		return nil, err
 	}
 	plan.Notes = append(plan.Notes, plan.FleetOutage.notes()...)
@@ -1986,7 +1969,6 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	plan.CatalogOrigin = p.CatalogOrigin
 	plan.PromotionRecovery = p.promotionRecovery
 	plan.Drains = slices.Clone(p.Drains)
-	plan.Reconciles = p.Reconciles
 	if plan.Gains, err = e.gainsOf(ctx, items); err != nil {
 		return nil, err
 	}
@@ -5898,7 +5880,7 @@ func (e *Engine) rollBack(ctx context.Context, failed store.Change, edits []Edit
 	// would leave with no server shown to serve their domain stay as the failed
 	// change left them, and the rest rolls back (ADR 0147).
 	var kept []Note
-	outage, err := e.planFleetOutage(ctx, items, nil, nil)
+	outage, err := e.planFleetOutage(ctx, items, nil)
 	if err != nil {
 		return nil, err
 	} else if outage.Refused() {
@@ -6056,7 +6038,6 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	// What it drains, and where it gives replicas, are as reviewed (ADR 0118).
 	if asked != nil && asked.plan != nil {
 		plan.Drains, plan.Gains, plan.DrainSaw, plan.Defers = slices.Clone(asked.plan.Drains), slices.Clone(asked.plan.Gains), slices.Clone(asked.plan.DrainSaw), slices.Clone(asked.plan.Defers)
-		plan.Reconciles, plan.Stays = asked.plan.Reconciles, slices.Clone(asked.plan.Stays)
 	}
 	if plan.FleetMove != nil && !rollback {
 		if err := e.validateFleetMoveSteps(ctx, plan); err != nil {
@@ -8774,7 +8755,6 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 	// keeps its order and its wait for a server that's away (ADR 0118).
 	if planned != nil && planned.plan != nil {
 		plan.LossMove = planned.plan.LossMove
-		plan.Reconciles, plan.Stays = planned.plan.Reconciles, slices.Clone(planned.plan.Stays)
 		plan.Drains, plan.Gains, plan.DrainSaw, plan.Defers = slices.Clone(planned.plan.Drains), slices.Clone(planned.plan.Gains), slices.Clone(planned.plan.DrainSaw), slices.Clone(planned.plan.Defers)
 	}
 	// A change that rolls out takes each server's step once: one that ended, as a
@@ -10119,11 +10099,7 @@ func (e *Engine) reverse(ctx context.Context, changeID string) ([]Edit, error) {
 			if err != nil {
 				return err
 			}
-			finished, err := onlyReconciledSince(ctx, tx, rev, latest)
-			if err != nil {
-				return err
-			}
-			if latest.Revision != rev.Revision && !finished {
+			if latest.Revision != rev.Revision {
 				// What the change added to a set comes out of it as it is now, as a DNS
 				// provider's project does, where adding was all the change did (#792).
 				if ed, ok, err := e.undoPart(ctx, tx, rev, latest, changeID); err != nil || ok {
@@ -10167,36 +10143,6 @@ func (e *Engine) reverse(ctx context.Context, changeID string) ([]Edit, error) {
 		return nil
 	})
 	return edits, err
-}
-
-// onlyReconciledSince says each revision of rev's resource since rev, up to
-// latest, came from the reconciler moving copies towards what the service asks
-// for (ADR 0147): what a person changed is undone whole, with what followed
-// from it on its own.
-func onlyReconciledSince(ctx context.Context, tx *store.Tx, rev *store.Revision, latest store.Resource) (bool, error) {
-	if latest.Revision <= rev.Revision || latest.ID != rev.ID {
-		return false, nil
-	}
-	for n := rev.Revision + 1; n <= latest.Revision; n++ {
-		later, err := tx.GetRevision(ctx, rev.ID, n)
-		if err != nil {
-			return false, err
-		}
-		c, err := tx.GetChange(ctx, later.ChangeID)
-		if err != nil {
-			return false, err
-		}
-		// A rollback of the reconciler's own change is its too.
-		if IsRollback(c) {
-			if c, err = tx.GetChange(ctx, c.Reverts); err != nil {
-				return false, err
-			}
-		}
-		if p := readPlan(c); p == nil || p.plan == nil || !p.plan.Reconciles {
-			return false, nil
-		}
-	}
-	return true, nil
 }
 
 // undoPart is the undo of rev, a change's revision of a resource changed again since,

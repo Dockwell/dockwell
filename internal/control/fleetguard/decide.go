@@ -362,6 +362,7 @@ func decideDomain(d *domain, ev evidence, de domainEvidence, now time.Time, name
 	if d.byHost && !de.hasEntry {
 		return
 	}
+	out.Restarts = append(out.Restarts, restarts(d, ev, now, name)...)
 	before, after := d.serving(false), d.serving(true)
 	// The families it must protect, and why, where only uncertainty protects one.
 	protect := map[int]bool{}
@@ -555,11 +556,64 @@ func upstreams(d *domain, s string, ev evidence, now time.Time, server string) s
 		if r.before == nil || !proto.Equal(serves(r.before), k.serves) {
 			return fmt.Sprintf("no_upstream:%s's route %s serves differently after this, which no status shows yet", server, r.name)
 		}
+		// A move restarts its service; it isn't a departure, so no kept copy is
+		// asked for (ADR 0147).
+		if d.moved(r) {
+			continue
+		}
 		if !slices.ContainsFunc(st.result.GetUpstreams(), func(u *agentv1.FleetUpstreamStatus) bool { return k.heldBy(u, s) }) {
 			return fmt.Sprintf("no_upstream:%s reaches no ready replica of %s that this change keeps", server, cmp.Or(r.after.GetService(), r.name))
 		}
 	}
 	return ""
+}
+
+// moved says the change moves the route's service: in one change a copy comes
+// off a server and one goes onto another, and its count of copies is kept. A
+// move is a restart of that service, as a deploy of a single replica is, which
+// the plan states; it's not a departure (ADR 0147).
+func (d *domain) moved(r *route) bool {
+	before, after := d.replicasBefore[r.id], d.replicasAfter[r.id]
+	return r.before != nil && r.after != nil && r.before.GetService() == r.after.GetService() &&
+		len(after) > 0 && len(after) == len(before) && lost(before, after)
+}
+
+// restarts are the services the change moves, for d, each with where it
+// starts and whether no copy it keeps is shown serving meanwhile.
+func restarts(d *domain, ev evidence, now time.Time, name func(string) string) []revision.FleetRestart {
+	var out []revision.FleetRestart
+	for _, r := range d.routes {
+		if !r.publishes(d.name) || !d.moved(r) {
+			continue
+		}
+		var where []string
+		for _, s := range d.replicasAfter[r.id] {
+			if !slices.Contains(d.replicasBefore[r.id], s) {
+				where = append(where, name(s))
+			}
+		}
+		out = append(out, revision.FleetRestart{Domain: d.name, Service: cmp.Or(r.after.GetService(), r.name), Servers: where, Unavailable: !keptServes(d, r, ev, now)})
+	}
+	return out
+}
+
+// keptServes says some server that serves d after the change reaches a copy of
+// r's service the change keeps, ready, by its fresh status.
+func keptServes(d *domain, r *route, ev evidence, now time.Time) bool {
+	k := upstreamKeyOf(d, r)
+	if len(k.kept) == 0 {
+		return false
+	}
+	for _, s := range d.serving(true) {
+		st, ok := ev.statuses[s]
+		if !ok || st.err != nil || st.result == nil || !fresh(st.at, now) {
+			continue
+		}
+		if slices.ContainsFunc(st.result.GetUpstreams(), func(u *agentv1.FleetUpstreamStatus) bool { return k.heldBy(u, s) }) {
+			return true
+		}
+	}
+	return false
 }
 
 // exactReceipt is s's published receipt at scope k that rec is, by its

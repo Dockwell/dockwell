@@ -680,9 +680,6 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Changes != nil && cfg.Fleet != nil {
 		hub := cfg.Fleet
 		cfg.Changes.SetLive(func() map[string]revision.Live { return liveOf(hub.List()) })
-		// A server drains while copies come off it, after its drain applied
-		// (ADR 0147).
-		hub.Draining = cfg.Changes.DrainingServers
 	}
 	// A held catalog install stays held through every write, and Dockwell makes its
 	// owner where its entry says how (ADR 0105).

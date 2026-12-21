@@ -94,8 +94,6 @@ func guardedFleet(t *testing.T, more ...func(*Server)) (*dnsMoveStand, *fleetSta
 	statuses := &fleetStatuses{}
 	ms := newDNSMoveStandOn(t, store.SQLite, func(_ *dnsMoveStand, srv *Server) {
 		srv.fleetIngress.guarded.Status = statuses.read
-		// A drain's second step comes on the loss worker's tick.
-		srv.changes.SetFleetLossEvery(50 * time.Millisecond)
 		// The stand's agents can't fence a replica at its fleet address (ADR
 		// 0129), which isn't what these tests are of: a replica taken off is
 		// let go at once.
@@ -196,67 +194,65 @@ func TestAFleetRemovalIsJudgedOnItsEvidence(t *testing.T) {
 	}
 }
 
-// Draining the server that runs a fleet domain's only replica runs replacement
-// first, through the real guard (ADR 0147, the re-check's H3): the drain plans
-// as fine, with the source waiting on its replacement; once applied web runs on
-// both servers and move-2 reads as draining; while no status shows the new
-// replica ready, the source stays, and nothing is proposed; once one does, the
-// source comes off on its own, and move-2 no longer reads as draining.
-func TestADrainRunsReplacementFirstThroughTheGuard(t *testing.T) {
+// names is a stand server's name: hz-1, or move-2.
+func (ms *dnsMoveStand) names(id string) string {
+	if id == ms.second {
+		return "move-2"
+	}
+	return "hz-1"
+}
+
+// placedWeb is where web runs now, sorted.
+func placedWeb(t *testing.T, ms *dnsMoveStand) []string {
+	t.Helper()
+	var out []string
+	if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+		row, err := tx.GetResource(t.Context(), "service", ms.env, "web")
+		if err != nil {
+			return err
+		}
+		out, err = tx.Placement(t.Context(), row.ID, row.Revision)
+		slices.Sort(out)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// restartNoted says the plan states a move of web as a restart on where, and
+// whether it says web is unavailable until then.
+func restartNoted(ch *dockwellv1.Change, where string) (noted, unavailable bool) {
+	for _, n := range ch.GetPlan().GetNotes() {
+		if n.GetReason() == "fleet_restart" && len(n.GetNames()) >= 2 && n.GetNames()[0] == "web" && n.GetNames()[1] == where {
+			return true, len(n.GetNames()) > 2 && n.GetNames()[2] == "unavailable"
+		}
+	}
+	return false, false
+}
+
+// Draining the server that runs a fleet domain's only replica moves it, which
+// keeps its count of copies: a restart, stated on the plan, applied with ordinary
+// approval and no outage to accept, through the real guard (ADR 0147, round 5).
+func TestASingleReplicaDrainIsARestart(t *testing.T) {
 	const domain, name = "drained.example.com", "drained"
 	ms, statuses := guardedStand(t, name, domain, true)
-	statuses.serve(ms.env, name, false, ms.server, ms.second)
+	statuses.serve(ms.env, name, true, ms.server, ms.second)
 	ms.look(t)
 	res, err := ms.person.PlanDrainServer(t.Context(), connect.NewRequest(&dockwellv1.PlanDrainServerRequest{ServerIds: []string{ms.second}}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	ch := res.Msg.GetChange()
-	if ch.GetPlan().GetFleetOutage() || !slices.ContainsFunc(ch.GetPlan().GetNotes(), func(n *dockwellv1.PlanNote) bool { return n.GetReason() == "drain_replacing" }) {
-		t.Fatalf("draining web's only server wasn't planned replacement first: %v", ch.GetPlan().GetNotes())
+	if noted, unavailable := restartNoted(ch, "hz-1"); ch.GetPlan().GetFleetOutage() || !noted || !unavailable {
+		t.Fatalf("draining web's only server didn't plan as its restart on hz-1: outage %v, %v", ch.GetPlan().GetFleetOutage(), ch.GetPlan().GetNotes())
 	}
 	if got := ms.applyChange(t, ch); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
-		t.Fatalf("the drain's first change: %v (%s)", got.GetState(), got.GetError())
+		t.Fatalf("the drain: %v (%s)", got.GetState(), got.GetError())
 	}
-	placed := func() []string {
-		var out []string
-		if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
-			row, err := tx.GetResource(t.Context(), "service", ms.env, "web")
-			if err != nil {
-				return err
-			}
-			out, err = tx.Placement(t.Context(), row.ID, row.Revision)
-			slices.Sort(out)
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return out
+	if got := placedWeb(t, ms); !slices.Equal(got, []string{ms.server}) {
+		t.Errorf("web runs on %v after the drain, want hz-1", got)
 	}
-	both := []string{ms.server, ms.second}
-	slices.Sort(both)
-	if got := placed(); !slices.Equal(got, both) {
-		t.Fatalf("the replacement didn't run beside its source: %v", got)
-	}
-	draining := func() string {
-		res, err := ms.f.config.Fleet.Get(ms.second)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return res.GetDrainChangeId()
-	}
-	eventually(t, "move-2 to read as drained by its drain", func() bool { return draining() == ch.GetId() })
-	// No status shows the replacement ready: the source stays, for several ticks.
-	time.Sleep(300 * time.Millisecond)
-	if got := placed(); !slices.Equal(got, both) {
-		t.Fatalf("the source came off with nothing shown to serve: %v", got)
-	}
-	statuses.serve(ms.env, name, true, ms.server, ms.second)
-	eventually(t, "the source to come off once its replacement is shown serving", func() bool {
-		ms.look(t)
-		return slices.Equal(placed(), []string{ms.server})
-	})
-	eventually(t, "move-2 to stop reading as draining", func() bool { return draining() == "" })
 }
 
 // Serving a fleet domain from one server again is refused until the change is
@@ -410,43 +406,21 @@ func TestTwoDomainsInOneZoneAreProvenTogether(t *testing.T) {
 	}
 }
 
-// changesSummed counts the changes whose summary starts with prefix, by state.
-func changesSummed(t *testing.T, db *store.DB, prefix string) map[string]int {
-	t.Helper()
-	out := map[string]int{}
-	if err := db.View(t.Context(), func(tx *store.Tx) error {
-		cs, err := tx.ListChanges(t.Context(), store.ChangePage{}, 200)
-		for i := range cs {
-			if strings.HasPrefix(cs[i].Summary, prefix) {
-				out[cs[i].State]++
-			}
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
-
-// A lost replica is recovered through the real guard, replacement first, across
-// a restart (ADR 0147, the re-check's "Also"): with nothing shown to serve the
-// fleet domain from the other server, the recovery only adds the replacement
-// beside the lost copy, once, and proposes nothing it would refuse; the control
-// plane restarts; once a status shows the replacement ready, the copy comes off,
-// and the replacement isn't added again.
-func TestALostReplicaIsRecoveredThroughTheGuardAcrossARestart(t *testing.T) {
+// A lost replica's recovery moves it in one change, as main does: a restart of
+// web on the server that's left, stated on the plan and not refused, through
+// the real guard (ADR 0147, round 5).
+func TestALostReplicaIsRecoveredThroughTheGuard(t *testing.T) {
 	const domain, name = "lost.example.com", "lost"
 	withFleetGuard(t)
 	statuses := &fleetStatuses{}
 	var offset atomic.Int64
-	prepare := func(srv *Server) {
+	ms := newDNSMoveStandOn(t, store.SQLite, func(_ *dnsMoveStand, srv *Server) {
 		srv.fleetIngress.guarded.Status = statuses.read
 		srv.changes.SetFleetLossEvery(50 * time.Millisecond)
 		srv.changes.SetClock(func() time.Time { return time.Now().Add(time.Duration(offset.Load())) })
 		// web keeps no data, so a recovery may move it.
 		srv.changes.SetImageVolumes(func(context.Context, resource.Ref, []string, string) ([]string, bool) { return nil, true })
-	}
-	ms := newDNSMoveStandOn(t, store.SQLite, func(_ *dnsMoveStand, srv *Server) { prepare(srv) })
+	})
 	apply(t, ms.person, propose(t, ms.person, "Run web", &dockwellv1.Edit{
 		Resource: &dockwellv1.ResourceRef{Kind: "service", Scope: ms.env, Name: "web"},
 		Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Service{Service: &resourcev1.Service{
@@ -455,30 +429,21 @@ func TestALostReplicaIsRecoveredThroughTheGuardAcrossARestart(t *testing.T) {
 		}}},
 	}))
 	ms.seedLiveFleetDomainOnCloudflare(t, name, domain)
-	var svcID string
-	placed := func() []string {
-		var out []string
-		if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
-			row, err := tx.GetResource(t.Context(), "service", ms.env, "web")
-			if err != nil {
-				return err
-			}
-			svcID = row.ID
-			out, err = tx.Placement(t.Context(), row.ID, row.Revision)
-			slices.Sort(out)
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return out
-	}
-	first := placed()
+	first := placedWeb(t, ms)
 	if len(first) != 1 {
 		t.Fatalf("web runs on %v, not one server", first)
 	}
 	source, target := first[0], ms.server
 	if source == ms.server {
 		target = ms.second
+	}
+	var svcID string
+	if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+		row, err := tx.GetResource(t.Context(), "service", ms.env, "web")
+		svcID = row.ID
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 	policy, err := ms.person.PlanFleetPlacement(t.Context(), connect.NewRequest(&dockwellv1.PlanFleetPlacementRequest{ServiceId: svcID, Enabled: proto.Bool(true), BoundSeconds: 120}))
 	if err != nil {
@@ -487,9 +452,8 @@ func TestALostReplicaIsRecoveredThroughTheGuardAcrossARestart(t *testing.T) {
 	if got := ms.applyChange(t, policy.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 		t.Fatalf("the loss policy: %v (%s)", got.GetState(), got.GetError())
 	}
-	statuses.serve(ms.env, name, false, ms.server, ms.second)
+	statuses.serve(ms.env, name, true, ms.server, ms.second)
 	ms.look(t)
-
 	agent, ok := ms.f.fakes.Load(source)
 	if !ok {
 		t.Fatalf("no agent for %s", source)
@@ -497,50 +461,30 @@ func TestALostReplicaIsRecoveredThroughTheGuardAcrossARestart(t *testing.T) {
 	agent.(*testServer).stop()
 	waitConnected(t, ms.f, source, false)
 	offset.Store(int64(time.Hour))
-	both := sortedStrings(source, target)
-	eventually(t, "the replacement to run beside the lost copy", func() bool { return slices.Equal(placed(), both) })
-	time.Sleep(300 * time.Millisecond)
-	if got := placed(); !slices.Equal(got, both) {
-		t.Fatalf("the copy came off with nothing shown to serve: %v", got)
-	}
-	if got := changesSummed(t, ms.f.store, "Replace lost replica of web"); len(got) != 0 {
-		t.Errorf("a removal the guard refuses was proposed: %v", got)
-	}
-
-	// The control plane restarts; the lost server stays away.
-	again, _ := beforeRuns.Load(t)
-	srv, letIn := ms.f.restart(t, again.(func(*Server)))
-	letIn()
-	offset.Store(int64(2 * time.Hour))
-	waitConnected(t, ms.f, target, true)
-	statuses.serve(ms.env, name, true, ms.server, ms.second)
-	deadline := time.Now().Add(30 * time.Second)
-	for !slices.Equal(placed(), []string{target}) {
+	deadline := time.Now().Add(20 * time.Second)
+	for !slices.Equal(placedWeb(t, ms), []string{target}) {
 		if time.Now().After(deadline) {
-			t.Fatalf("the copy stayed once its replacement was shown serving, across a restart: %v", placed())
+			t.Fatalf("the lost replica wasn't recovered through the guard: web on %v", placedWeb(t, ms))
 		}
-		for range 2 {
-			if err := srv.fleetIngress.records.Look(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-		}
-		// Time passes for the engine, as the worker waits out its own start.
 		offset.Add(int64(time.Minute))
 		time.Sleep(20 * time.Millisecond)
 	}
-	if got := changesSummed(t, ms.f.store, "Add a replica of web"); got[string(store.ChangeApplied)] != 1 || len(got) != 1 {
-		t.Errorf("the replacement was added other than once: %v", got)
+	var recovery store.Change
+	if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+		cs, err := tx.ListChanges(t.Context(), store.ChangePage{}, 20)
+		for i := range cs {
+			if strings.HasPrefix(cs[i].Summary, "Replace lost replica of web") {
+				recovery = cs[i]
+			}
+		}
+		return err
+	}); err != nil || recovery.ID == "" {
+		t.Fatalf("no recovery change: %v", err)
 	}
-	// One change takes the copy off, committed (it may still be finishing on the
-	// lost server), and none was discarded on the way.
-	if got := changesSummed(t, ms.f.store, "Replace lost replica of web"); got[string(store.ChangeApplied)]+got[string(store.ChangeApplying)] != 1 || got[string(store.ChangeDiscarded)] != 0 {
-		t.Errorf("the copy came off other than in one change: %v", got)
+	c := getChange(t, ms.person, recovery.ID)
+	if noted, _ := restartNoted(c, ms.names(target)); c.GetPlan().GetFleetOutage() || !noted {
+		t.Errorf("the recovery wasn't planned as web's restart on %s: %v", ms.names(target), c.GetPlan().GetNotes())
 	}
-}
-
-func sortedStrings(s ...string) []string {
-	slices.Sort(s)
-	return s
 }
 
 // labelPool puts servers in pool, by a change.
@@ -555,17 +499,13 @@ func labelPool(t *testing.T, ms *dnsMoveStand, pool string, servers ...string) {
 	}
 }
 
-// A reboot that drains first runs replacement first too, through the real guard
-// (ADR 0147): with web's only replica on move-2 and nothing shown to serve the
-// fleet domain from hz-1, the plan isn't refused; once applied, web runs on
-// both, and the reboot waits, saying what for, with move-2 not asked to restart;
-// once a status shows web ready on hz-1, the source comes off through the
-// guard, and only then does move-2 restart, once.
-func TestARebootWaitsForItsReplacementThroughTheGuard(t *testing.T) {
+// A reboot that drains first moves a scheduled replica off, as main does: the
+// move is a restart, stated on the plan and not refused, and the server restarts
+// once web runs elsewhere (ADR 0147, round 5).
+func TestASingleReplicaRebootIsARestart(t *testing.T) {
 	const domain, name = "reboot.example.com", "reboot"
 	// The reboot's own check that another ingress answers each fleet domain
-	// over HTTPS (ADR 0140) reaches no real Caddy here: it passes, as this test
-	// is of the wait before it.
+	// over HTTPS (ADR 0140) reaches no real Caddy here: it passes.
 	ms, statuses := guardedFleet(t, func(srv *Server) {
 		srv.changes.SetDockerChecks(
 			func(context.Context, string, string, []string) bool { return true },
@@ -582,96 +522,36 @@ func TestARebootWaitsForItsReplacementThroughTheGuard(t *testing.T) {
 	}))
 	labelPool(t, ms, "web", ms.server)
 	ms.seedLiveFleetDomainOnCloudflare(t, name, domain)
-	placed := func() []string {
-		var out []string
-		if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
-			row, err := tx.GetResource(t.Context(), "service", ms.env, "web")
-			if err != nil {
-				return err
-			}
-			out, err = tx.Placement(t.Context(), row.ID, row.Revision)
-			slices.Sort(out)
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return out
-	}
-	if got := placed(); !slices.Equal(got, []string{ms.second}) {
+	if got := placedWeb(t, ms); !slices.Equal(got, []string{ms.second}) {
 		t.Fatalf("web runs on %v, not move-2", got)
 	}
-	statuses.serve(ms.env, name, false, ms.server, ms.second)
+	statuses.serve(ms.env, name, true, ms.server, ms.second)
 	ms.look(t)
-
 	res, err := ms.person.PlanReboot(t.Context(), connect.NewRequest(&dockwellv1.PlanRebootRequest{ServerIds: []string{ms.second}, Drain: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	ch := res.Msg.GetChange()
-	if ch.GetPlan().GetFleetOutage() || !slices.ContainsFunc(ch.GetPlan().GetNotes(), func(n *dockwellv1.PlanNote) bool { return n.GetReason() == "drain_replacing" }) {
-		t.Fatalf("the reboot's drain wasn't planned replacement first: %v", ch.GetPlan().GetNotes())
+	if noted, _ := restartNoted(ch, "hz-1"); ch.GetPlan().GetFleetOutage() || !noted {
+		t.Fatalf("the reboot's move wasn't planned as web's restart on hz-1: outage %v, %v", ch.GetPlan().GetFleetOutage(), ch.GetPlan().GetNotes())
 	}
 	if err := ms.applyWithPasskey(t, ch); err != nil {
 		t.Fatal(err)
 	}
-	waitChange(t, ms.person, ch.GetId(), "the reboot to wait for web to come off move-2", func(c *dockwellv1.Change) bool {
-		return slices.ContainsFunc(c.GetSteps(), func(st *dockwellv1.StepProgress) bool {
-			return st.GetState() == dockwellv1.StepState_STEP_STATE_WAITING && strings.HasPrefix(st.GetMessage(), "Waiting for web to come off move-2")
-		})
+	waitChange(t, ms.person, ch.GetId(), "move-2 to restart", func(*dockwellv1.Change) bool {
+		ms.boots.mu.Lock()
+		defer ms.boots.mu.Unlock()
+		return ms.boots.reboots > 0
 	})
-	both := sortedStrings(ms.server, ms.second)
-	if got := placed(); !slices.Equal(got, both) {
-		t.Fatalf("the replacement didn't run beside its source: %v", got)
-	}
-	time.Sleep(300 * time.Millisecond)
-	ms.boots.mu.Lock()
-	early := ms.boots.reboots
-	ms.boots.mu.Unlock()
-	if early != 0 || !slices.Equal(placed(), both) {
-		t.Fatalf("move-2 restarted, or its replica came off, with nothing shown to serve: %d reboots, on %v", early, placed())
-	}
-
-	statuses.serve(ms.env, name, true, ms.server, ms.second)
-	restarting := func(c *dockwellv1.Change) bool {
-		return slices.ContainsFunc(c.GetSteps(), func(st *dockwellv1.StepProgress) bool {
-			return st.GetState() == dockwellv1.StepState_STEP_STATE_WAITING && strings.Contains(st.GetMessage(), "is restarting")
-		})
-	}
-	deadline := time.Now().Add(20 * time.Second)
-	for !restarting(getChange(t, ms.person, ch.GetId())) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the reboot didn't go on once web served from hz-1: web on %v", placed())
-		}
-		ms.look(t)
-		time.Sleep(20 * time.Millisecond)
-	}
-	if got := placed(); !slices.Equal(got, []string{ms.server}) {
-		t.Fatalf("move-2 restarts with web still on it: %v", got)
-	}
-	agent, _ := ms.f.fakes.Load(ms.second)
-	ms.boots.reboot(t, ms.f, agent.(*testServer), "boot-after-drain")
-	if err := ms.f.engine.Resume(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	done := waitChange(t, ms.person, ch.GetId(), "the reboot to end", func(c *dockwellv1.Change) bool {
-		return c.GetState() == dockwellv1.ChangeState_CHANGE_STATE_APPLIED || c.GetState() == dockwellv1.ChangeState_CHANGE_STATE_FAILED
-	})
-	if done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
-		t.Fatalf("the reboot ended %v: %s", done.GetState(), done.GetError())
-	}
-	ms.boots.mu.Lock()
-	defer ms.boots.mu.Unlock()
-	if ms.boots.reboots != 1 {
-		t.Errorf("move-2 was asked to restart %d times, want once", ms.boots.reboots)
+	if got := placedWeb(t, ms); !slices.Equal(got, []string{ms.server}) {
+		t.Errorf("move-2 restarted with web on %v, want hz-1", got)
 	}
 }
 
-// A reboot of the one server a pinned app a fleet route sends to runs on is
-// reviewed as an outage: its plan is refused, applying it without the plan's
-// code is refused, and the server restarts only once the person stops serving
-// anyway, the pinned copy the plan's own acknowledged exception (the re-check's
-// pinned reboot).
-func TestAPinnedRebootIsAnAcknowledgedOutage(t *testing.T) {
+// A pinned single copy that reboots keeps main's downtime warning: the plan
+// says it stays and is down while its server restarts, and ordinary approval
+// applies it (ADR 0118, ADR 0147 round 5).
+func TestAPinnedRebootKeepsItsDowntimeWarning(t *testing.T) {
 	const domain, name = "pinned.example.com", "pinned"
 	ms, statuses := guardedFleet(t, func(srv *Server) {
 		srv.changes.SetDockerChecks(
@@ -694,25 +574,13 @@ func TestAPinnedRebootIsAnAcknowledgedOutage(t *testing.T) {
 		t.Fatal(err)
 	}
 	ch := res.Msg.GetChange()
-	if !ch.GetPlan().GetFleetOutage() {
-		t.Fatalf("rebooting the only server of a pinned fleet app planned as fine: %v", ch.GetPlan().GetNotes())
+	if ch.GetPlan().GetFleetOutage() || !slices.ContainsFunc(ch.GetPlan().GetNotes(), func(n *dockwellv1.PlanNote) bool { return n.GetReason() == "drain_pinned" }) {
+		t.Fatalf("the pinned reboot didn't keep its downtime warning: outage %v, %v", ch.GetPlan().GetFleetOutage(), ch.GetPlan().GetNotes())
 	}
-	if err := ms.applyWithPasskey(t, ch); err == nil || !strings.Contains(err.Error(), "Stop serving anyway") {
-		t.Fatalf("the reboot applied without its code: %v", err)
+	if err := ms.applyWithPasskey(t, ch); err != nil {
+		t.Fatal(err)
 	}
-	ms.boots.mu.Lock()
-	early := ms.boots.reboots
-	ms.boots.mu.Unlock()
-	if early != 0 {
-		t.Fatal("move-2 restarted though the reboot was refused")
-	}
-	fp := ch.GetPlan().GetFingerprint()
-	if _, err := ms.person.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{
-		Id: ch.GetId(), Fingerprint: fp, Proof: rootProof(t, ms.b, ch), AcceptFleetOutage: fp[:8],
-	})); err != nil {
-		t.Fatalf("stopping serving anyway: %v", err)
-	}
-	waitChange(t, ms.person, ch.GetId(), "move-2 to restart once the outage was accepted", func(*dockwellv1.Change) bool {
+	waitChange(t, ms.person, ch.GetId(), "move-2 to restart", func(*dockwellv1.Change) bool {
 		ms.boots.mu.Lock()
 		defer ms.boots.mu.Unlock()
 		return ms.boots.reboots > 0

@@ -57,7 +57,7 @@ func (h *Hub) ReadLabels(ctx context.Context) error {
 		if labels, err = loadLabels(ctx, tx, h.logger); err != nil {
 			return err
 		}
-		sched, err = loadScheduling(ctx, tx, h.logger, &h.drainsRead, h.Draining)
+		sched, err = loadScheduling(ctx, tx, h.logger, &h.drainsRead)
 		return err
 	}); err != nil {
 		return err
@@ -91,7 +91,7 @@ type scheduling struct {
 // loadScheduling reads each server's cordon from its host, and the servers each
 // applying change drains from its plan. A record the hub can't read is logged and
 // left out.
-func loadScheduling(ctx context.Context, tx *store.Tx, logger *slog.Logger, seen *drainsRead, drainingNow func(context.Context, *store.Tx) (map[string]string, error)) (scheduling, error) {
+func loadScheduling(ctx context.Context, tx *store.Tx, logger *slog.Logger, seen *drainsRead) (scheduling, error) {
 	out := scheduling{cordoned: map[string]bool{}, drains: map[string]string{}}
 	hosts, err := tx.ListKind(ctx, string(host.Kind))
 	if err != nil {
@@ -144,20 +144,6 @@ func loadScheduling(ctx context.Context, tx *store.Tx, logger *slog.Logger, seen
 	}
 	for _, id := range ids {
 		for _, s := range seen.drains[id] {
-			out.drains[s] = id
-		}
-	}
-	// A drain leaves its server draining after its own change has applied,
-	// while copies come off it (ADR 0147).
-	var draining map[string]string
-	if drainingNow != nil {
-		var err error
-		if draining, err = drainingNow(ctx, tx); err != nil {
-			logger.WarnContext(ctx, "can't read which servers drain, so they don't read as draining", slog.String("error", err.Error()))
-		}
-	}
-	for s, id := range draining {
-		if _, ok := out.drains[s]; !ok {
 			out.drains[s] = id
 		}
 	}

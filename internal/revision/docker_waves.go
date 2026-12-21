@@ -222,47 +222,6 @@ func (e *Engine) dockerTopologyIn(ctx context.Context, tx *store.Tx, p *Plan, pr
 	return constraints, nil
 }
 
-// onlyLeftRestarting says now is reviewed but for copies that came off the
-// servers the plan restarts, as the reconciler takes them off a server whose
-// restart waits for them (ADR 0147): a service's rule may lose those servers,
-// or go where none of its copies is left on one, and nothing else may differ.
-func onlyLeftRestarting(now, reviewed []*v1.WaveConstraint, restarts []string) bool {
-	key := func(w *v1.WaveConstraint) string {
-		return w.GetKind() + "\x00" + w.GetScope() + "\x00" + w.GetName() + "\x00" + w.GetPath() + "\x00" + w.GetDatabaseId()
-	}
-	left := map[string]*v1.WaveConstraint{}
-	for _, w := range now {
-		left[key(w)] = w
-	}
-	for _, r := range reviewed {
-		k := key(r)
-		n, ok := left[k]
-		delete(left, k)
-		if ok && proto.Equal(n, r) {
-			continue
-		}
-		if r.GetKind() != string(serviceKind) && r.GetKind() != "primary" {
-			return false
-		}
-		// Gone from the topology: none of its copies is on a server the plan
-		// restarts any more.
-		if !ok {
-			continue
-		}
-		rest := proto.CloneOf(n)
-		rest.Servers = r.GetServers()
-		if !proto.Equal(rest, r) {
-			return false
-		}
-		servers := n.GetServers()
-		if slices.ContainsFunc(servers, func(s string) bool { return !slices.Contains(r.GetServers(), s) }) ||
-			slices.ContainsFunc(r.GetServers(), func(s string) bool { return !slices.Contains(servers, s) && !slices.Contains(restarts, s) }) {
-			return false
-		}
-	}
-	return len(left) == 0
-}
-
 func sameTopology(a, b []*v1.WaveConstraint) bool {
 	return slices.EqualFunc(a, b, func(a, b *v1.WaveConstraint) bool { return proto.Equal(a, b) })
 }
@@ -548,26 +507,14 @@ func (g *dockerGateError) Error() string { return g.note.Message }
 const dockerFresh = 2 * DefaultGateWait
 
 func (e *Engine) dockerGate(ctx context.Context, p *Plan, server string) error {
-	// A copy a fleet route sends to that the plan doesn't keep through the
-	// restart is waited for, at every dispatch, until the reconciler has taken it
-	// off (ADR 0147).
-	if why, err := e.holdsServingCopies(ctx, p, server); err != nil {
-		return err
-	} else if why != nil {
-		return &dockerGateError{why}
-	}
-	rules := p.WaveConstraints
 	checkPlacement := func() error {
 		now, err := e.dockerTopology(ctx, p, false)
 		if err != nil {
 			return err
 		}
-		if !sameTopology(now, p.WaveConstraints) && !onlyLeftRestarting(now, p.WaveConstraints, p.disruptiveServers()) {
+		if !sameTopology(now, p.WaveConstraints) {
 			return &dockerGateError{dockerNote("docker_placement", "Pool membership or service, database or ingress placement changed. Stop and review a new plan")}
 		}
-		// Availability is checked against placement as it is now: a copy that
-		// came off a server isn't waited for there (ADR 0147).
-		rules = now
 		return nil
 	}
 	if err := checkPlacement(); err != nil {
@@ -580,7 +527,7 @@ func (e *Engine) dockerGate(ctx context.Context, p *Plan, server string) error {
 	gate, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	for waited := false; ; waited = true {
-		err := e.availableForDocker(gate, rules, server)
+		err := e.availableForDocker(gate, p.WaveConstraints, server)
 		if err == nil {
 			// A peer may have moved during the wait. Recheck placement once
 			// on success instead of reading every service on every tick.

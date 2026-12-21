@@ -53,9 +53,18 @@ func (h *Handler) PlanReboot(ctx context.Context, req *connect.Request[dockwellv
 				Reboot: true,
 			})
 		}
-		if m.GetDrain() {
-			drains = ids
+		if !m.GetDrain() || len(ids) == 0 {
+			return nil
 		}
+		// Each server's replicas move to servers this change doesn't reboot, first
+		// (ADR 0118).
+		moves, notes, err := h.engine.DrainEdits(ctx, tx, ids, true)
+		if err != nil {
+			return err
+		}
+		edits = append(edits, moves...)
+		set.notes = append(set.notes, notes...)
+		drains = ids
 		return nil
 	})
 	if cerr := (*connect.Error)(nil); errors.As(err, &cerr) {
@@ -63,18 +72,6 @@ func (h *Handler) PlanReboot(ctx context.Context, req *connect.Request[dockwellv
 	}
 	if err != nil {
 		return nil, h.rpcError(ctx, err)
-	}
-	// Each server's replicas move to servers this change doesn't reboot, first
-	// (ADR 0118), and replacement first where the fleet guard would refuse the
-	// move: its reboot waits until no copy a fleet route sends to is left there
-	// but what the plan keeps through it (ADR 0147).
-	if len(drains) > 0 {
-		moves, notes, err := h.engine.RebootDrainEdits(ctx, drains)
-		if err != nil {
-			return nil, h.rpcError(ctx, err)
-		}
-		edits = append(edits, moves...)
-		set.notes = append(set.notes, notes...)
 	}
 	summary := strings.TrimSpace(m.GetSummary())
 	if summary == "" {

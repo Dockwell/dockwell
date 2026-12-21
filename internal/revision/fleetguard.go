@@ -20,6 +20,7 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/fault"
+	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -77,11 +78,24 @@ func (l FleetLeaving) window() int {
 	return l.TTL
 }
 
+// FleetRestart is a service a change moves: a copy comes off a server and one
+// goes onto another, its count kept. It's a restart of that service, as a
+// deploy of a single replica is, stated on the plan, not a departure (ADR
+// 0147). Unavailable says no copy it keeps is shown serving meanwhile.
+type FleetRestart struct {
+	Domain      string
+	Service     string
+	Servers     []string
+	Unavailable bool `json:",omitempty"`
+}
+
 // FleetOutage is what a change would cost fleet domains: each family left with
-// no server shown to serve it, and each leaving server's records.
+// no server shown to serve it, each leaving server's records, and each service
+// it restarts by moving it.
 type FleetOutage struct {
-	Gaps    []FleetGap     `json:",omitempty"`
-	Leaving []FleetLeaving `json:",omitempty"`
+	Gaps     []FleetGap     `json:",omitempty"`
+	Leaving  []FleetLeaving `json:",omitempty"`
+	Restarts []FleetRestart `json:",omitempty"`
 	// Touched are the fleet domains the guard read for the change, whether or
 	// not they lose anything.
 	Touched []string `json:",omitempty"`
@@ -90,8 +104,11 @@ type FleetOutage struct {
 // Refused says the guard refuses the change unless its outage is accepted.
 func (o *FleetOutage) Refused() bool { return o != nil && len(o.Gaps) > 0 }
 
-// Empty says the change costs no fleet domain anything.
-func (o *FleetOutage) Empty() bool { return o == nil || len(o.Gaps) == 0 && len(o.Leaving) == 0 }
+// Empty says the change costs no fleet domain anything, nor restarts a service
+// it serves.
+func (o *FleetOutage) Empty() bool {
+	return o == nil || len(o.Gaps) == 0 && len(o.Leaving) == 0 && len(o.Restarts) == 0
+}
 
 // GrewFrom says o exposes something reviewed doesn't, whatever gaps remain: a
 // family more without a server shown to serve it, one now uncertain that wasn't,
@@ -203,6 +220,20 @@ func (o *FleetOutage) notes() []Note {
 		}
 		out = append(out, n)
 	}
+	restarted := map[string]bool{}
+	for _, r := range o.Restarts {
+		if restarted[r.Service] {
+			continue
+		}
+		restarted[r.Service] = true
+		where := human.List(r.Servers)
+		n := Note{Reason: "fleet_restart", Names: []string{r.Service, where}, Message: fmt.Sprintf("%s restarts on %s.", r.Service, where)}
+		if r.Unavailable {
+			n.Names = append(n.Names, "unavailable")
+			n.Message += fmt.Sprintf(" %s is unavailable until it starts there.", r.Service)
+		}
+		out = append(out, n)
+	}
 	return out
 }
 
@@ -297,13 +328,12 @@ func (e *Engine) guarded(removal *Removal) bool {
 	return e.fleetProver != nil && (removal == nil || !removal.Compromised)
 }
 
-// planFleetOutage is what planning a change says of fleet domains, with more:
-// what it takes off servers without editing a service, as a restart does.
-func (e *Engine) planFleetOutage(ctx context.Context, items []item, removal *Removal, more []FleetEdit) (*FleetOutage, error) {
+// planFleetOutage is what planning a change says of fleet domains.
+func (e *Engine) planFleetOutage(ctx context.Context, items []item, removal *Removal) (*FleetOutage, error) {
 	if !e.guarded(removal) {
 		return nil, nil
 	}
-	edits := append(fleetEdits(items), more...)
+	edits := fleetEdits(items)
 	if len(edits) == 0 {
 		return nil, nil
 	}
@@ -382,17 +412,12 @@ func (e *Engine) guardCommit(ctx context.Context, c store.Change, items []item, 
 	if !e.guarded(plan.Removes) {
 		return commit(ctx, func(context.Context, *store.Tx) error { return nil })
 	}
-	// What stays on a server it restarts is off while it does (ADR 0147).
-	restarts, err := e.restartEdits(ctx, plan)
-	if err != nil {
-		return err
-	}
-	edits := append(fleetEdits(items), restarts...)
+	edits := fleetEdits(items)
 	if len(edits) == 0 {
 		return commit(ctx, func(context.Context, *store.Tx) error { return nil })
 	}
 	var refused, judged *FleetOutage
-	err = e.fleetProver.Hold(ctx, edits, func(ctx context.Context, judge func(context.Context, *store.Tx) (*FleetOutage, error)) error {
+	err := e.fleetProver.Hold(ctx, edits, func(ctx context.Context, judge func(context.Context, *store.Tx) (*FleetOutage, error)) error {
 		return commit(ctx, func(ctx context.Context, tx *store.Tx) error {
 			outage, err := judge(ctx, tx)
 			if err != nil {
@@ -770,4 +795,20 @@ func keepGapped(edits []Edit, items []item, outage *FleetOutage) ([]Edit, []Note
 		return true
 	})
 	return kept, notes
+}
+
+// departing are the servers items take off a route or a service: what a
+// refusal of them is about, with the domain and the kind of change.
+func departing(items []item) []string {
+	var out []string
+	for i := range items {
+		it := &items[i]
+		for _, s := range it.placed {
+			if !slices.Contains(it.servers, s) && !slices.Contains(out, s) {
+				out = append(out, s)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }
