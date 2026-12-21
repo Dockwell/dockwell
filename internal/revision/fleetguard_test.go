@@ -47,8 +47,10 @@ func (f *fakeProver) Hold(ctx context.Context, _ []FleetEdit, commit func(contex
 func gaps(families ...int) *FleetOutage {
 	o := &FleetOutage{}
 	for _, f := range families {
-		o.Gaps = append(o.Gaps, FleetGap{Domain: "app.example.com", Family: f, Reason: "not_shown",
-			Message: "No other server is shown to serve app.example.com over " + FamilyName(f) + "."})
+		o.Gaps = append(o.Gaps, FleetGap{
+			Domain: "app.example.com", Family: f, Reason: "not_shown",
+			Message: "No other server is shown to serve app.example.com over " + FamilyName(f) + ".",
+		})
 	}
 	return o
 }
@@ -256,8 +258,8 @@ func TestFleetOutageGrewFrom(t *testing.T) {
 type fleetRefuses struct{ refuse bool }
 
 func (f *fleetRefuses) outage(edits []FleetEdit) *FleetOutage {
-	for _, ed := range edits {
-		if f.refuse && slices.Contains(ed.Placed, "srv_A") && !slices.Contains(ed.Servers, "srv_A") {
+	for i := range edits {
+		if ed := &edits[i]; f.refuse && slices.Contains(ed.Placed, "srv_A") && !slices.Contains(ed.Servers, "srv_A") {
 			return gaps(4)
 		}
 	}

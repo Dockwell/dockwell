@@ -260,8 +260,10 @@ func (e *Engine) addReplacement(ctx context.Context, c *lossCandidate) error {
 	ed.Leaving, ed.Servers = nil, servers
 	p, err := e.Propose(ctx, Proposal{
 		Summary: "Add a replica of " + c.move.Service.Name + " beside its lost one", Actor: system.Actor, Via: system.Via, Edits: []Edit{ed},
-		Notes: []Note{{Reason: "lost_replica_kept", Ref: c.move.Service, Names: []string{c.move.SourceName, c.move.TargetName},
-			Message: fmt.Sprintf("%s's replica of %s stays placed until %s is back or the new one on %s serves its domains.", c.move.SourceName, c.move.Service.Name, c.move.SourceName, c.move.TargetName)}},
+		Notes: []Note{{
+			Reason: "lost_replica_kept", Ref: c.move.Service, Names: []string{c.move.SourceName, c.move.TargetName},
+			Message: fmt.Sprintf("%s's replica of %s stays placed until %s is back or the new one on %s serves its domains.", c.move.SourceName, c.move.Service.Name, c.move.SourceName, c.move.TargetName),
+		}},
 	})
 	if err != nil {
 		return err

@@ -202,6 +202,19 @@ func useCatalogDir(t *testing.T, dir string) {
 	t.Cleanup(func() { catalogDirs.Delete(t) })
 }
 
+// fleetGuards are the tests whose control planes keep the fleet guard (ADR 0147).
+// Elsewhere it's let go of as the control plane is made: no stand runs looks or
+// agents' fleet statuses, so it could show no server serves anything, and would
+// refuse every change of a fleet domain a test isn't about.
+var fleetGuards sync.Map // *testing.T to struct{}
+
+// withFleetGuard keeps the fleet guard on the control planes t starts.
+func withFleetGuard(t *testing.T) {
+	t.Helper()
+	fleetGuards.Store(t, struct{}{})
+	t.Cleanup(func() { fleetGuards.Delete(t) })
+}
+
 // beforeRuns are what a test sets on the control planes it starts before they
 // run, such as a publisher's clock and fakes, so no watcher reads them as they
 // are set (check 9's P2).
@@ -445,6 +458,9 @@ func startFullOn(t *testing.T, backend store.Backend, public https.Source, logge
 	srv, err := New(config)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, ok := fleetGuards.Load(t); !ok {
+		engine.SetFleetProver(nil)
 	}
 	if prepare, ok := beforeRuns.Load(t); ok {
 		prepare.(func(*Server))(srv)

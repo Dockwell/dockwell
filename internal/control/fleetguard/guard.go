@@ -115,10 +115,7 @@ func (g *Guard) Outage(ctx context.Context, edits []revision.FleetEdit) (*revisi
 	}
 	out := &revision.FleetOutage{}
 	for _, d := range domains {
-		scopes, err := g.scopes(ctx, d)
-		if err != nil {
-			return nil, err
-		}
+		scopes := g.scopes(ctx, d)
 		live := map[DNSScope]liveRead{}
 		for _, sc := range scopes.all {
 			recs, err := g.DNS.Read(ctx, sc, d.name)
@@ -155,10 +152,7 @@ func (g *Guard) Hold(ctx context.Context, edits []revision.FleetEdit, commit fun
 			})
 		}
 		d := domains[i]
-		scopes, err := g.scopes(ctx, d)
-		if err != nil {
-			return err
-		}
+		scopes := g.scopes(ctx, d)
 		read := func(ctx context.Context) {
 			live := map[DNSScope]liveRead{}
 			for _, sc := range scopes.all {
@@ -185,10 +179,11 @@ func (g *Guard) Hold(ctx context.Context, edits []revision.FleetEdit, commit fun
 // 1 guards domains whose records Dockwell keeps; records you keep, and records
 // Dockwell doesn't keep, are slice 2's.
 func (g *Guard) touched(ctx context.Context, edits []revision.FleetEdit) ([]*domain, error) {
-	byRoute := map[string]revision.FleetEdit{}
+	byRoute := map[string]*revision.FleetEdit{}
 	type svcKey struct{ env, name string }
-	bySvc := map[svcKey]revision.FleetEdit{}
-	for _, ed := range edits {
+	bySvc := map[svcKey]*revision.FleetEdit{}
+	for i := range edits {
+		ed := &edits[i]
 		switch ed.Ref.Kind {
 		case "route":
 			byRoute[ed.ID] = ed
@@ -290,9 +285,9 @@ func (g *Guard) touched(ctx context.Context, edits []revision.FleetEdit) ([]*dom
 				if err != nil {
 					return err
 				}
-				for _, row := range rows {
-					if (row.Type == "A" || row.Type == "AAAA") && strings.EqualFold(row.Name, d.name) {
-						d.receipts = append(d.receipts, row)
+				for i := range rows {
+					if row := &rows[i]; (row.Type == "A" || row.Type == "AAAA") && strings.EqualFold(row.Name, d.name) {
+						d.receipts = append(d.receipts, *row)
 					}
 				}
 			}
@@ -348,7 +343,23 @@ func shrinksRoute(r *route) bool {
 	if !strings.EqualFold(r.before.GetDomain(), r.after.GetDomain()) || (r.before.GetFleet() == nil) != (r.after.GetFleet() == nil) {
 		return true
 	}
-	return !proto.Equal(r.before.GetPublish(), r.after.GetPublish())
+	before, after := r.before.GetPublish(), r.after.GetPublish()
+	if proto.Equal(before, after) {
+		return false
+	}
+	return !onlyAdds(before, after)
+}
+
+// onlyAdds says a publishing change keeps where and how the domain is published,
+// and only adds a provider, as a move's Start does, publishing at its destination
+// beside its source: it takes nothing away.
+func onlyAdds(before, after *resourcev1.RoutePublish) bool {
+	if before.GetProvider() != after.GetProvider() || before.GetWay() != after.GetWay() || before.GetTunnel() != after.GetTunnel() ||
+		after.GetReleasePrevious() || after.GetReleaseMove() || after.GetFinishDnsMove() || after.GetCancelDnsMove() || after.GetReleaseDnsMove() ||
+		len(after.GetTakesOver()) > 0 {
+		return false
+	}
+	return before.GetMove() == nil || proto.Equal(before.GetMove(), after.GetMove())
 }
 
 // lost says some server of before isn't in after.
@@ -363,14 +374,15 @@ type scopeSet struct {
 	failed []string
 }
 
-func (g *Guard) scopes(ctx context.Context, d *domain) (scopeSet, error) {
+func (g *Guard) scopes(ctx context.Context, d *domain) scopeSet {
 	var s scopeSet
 	addTo := func(list *[]DNSScope, sc DNSScope) {
 		if !slices.Contains(*list, sc) {
 			*list = append(*list, sc)
 		}
 	}
-	for _, row := range d.receipts {
+	for i := range d.receipts {
+		row := &d.receipts[i]
 		if row.State == store.CloudflareGone {
 			continue
 		}
@@ -396,7 +408,7 @@ func (g *Guard) scopes(ctx context.Context, d *domain) (scopeSet, error) {
 		}
 	}
 	slices.SortFunc(s.all, func(a, b DNSScope) int { return strings.Compare(a.Kind+a.ZoneID, b.Kind+b.ZoneID) })
-	return s, nil
+	return s
 }
 
 type liveRead struct {
@@ -419,7 +431,8 @@ func (g *Guard) judge(ctx context.Context, d *domain, scopes scopeSet, live map[
 	// The families it must protect, and those it protects only as it can't tell.
 	protect := map[int]bool{}
 	uncertain := map[int]string{}
-	for _, row := range d.receipts {
+	for i := range d.receipts {
+		row := &d.receipts[i]
 		f := familyOfType(row.Type)
 		switch row.State {
 		case store.CloudflarePublished:

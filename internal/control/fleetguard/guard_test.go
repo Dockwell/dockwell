@@ -102,7 +102,8 @@ const domainName = "app.example.com"
 func newStand(t *testing.T, b store.Backend) *stand {
 	t.Helper()
 	db, _ := storetest.Open(t, b)
-	s := &stand{db: db, now: time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC), healthy: map[string]bool{"srv_1": true, "srv_2": true},
+	s := &stand{
+		db: db, now: time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC), healthy: map[string]bool{"srv_1": true, "srv_2": true},
 		dns: &fakeDNS{records: []LiveRecord{
 			{ID: "cf-1", Type: "A", Content: "192.0.2.1", TTL: 60},
 			{ID: "cf-2", Type: "A", Content: "192.0.2.2", TTL: 60},
@@ -436,6 +437,31 @@ func TestAChangeThatShrinksNothingIsNotRead(t *testing.T) {
 		o, err := s.guard.Outage(t.Context(), []revision.FleetEdit{ed})
 		if err != nil || !o.Empty() {
 			t.Fatalf("a join was read: %v %+v", err, o)
+		}
+	})
+}
+
+// A move's Start publishes at its destination beside its source, so it takes
+// nothing away and isn't read; its Finish, which leaves the source, is.
+func TestAMovesStartIsntReadAndItsFinishIs(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		s := newStand(t, b)
+		s.dns.failing = true
+		start := s.takeOff(t, "")
+		start.Servers = []string{"srv_1", "srv_2"}
+		moving := s.route(t)
+		moving.Publish.Move = &resourcev1.RouteDnsMove{Provider: "hz"}
+		start.After = moving
+		if o, err := s.guard.Outage(t.Context(), []revision.FleetEdit{start}); err != nil || !o.Empty() {
+			t.Fatalf("a move's Start was read: %v %+v", err, o)
+		}
+		finish := start
+		finish.Before = moving
+		done := s.route(t)
+		done.Publish.Provider = "hz"
+		finish.After = done
+		if o, err := s.guard.Outage(t.Context(), []revision.FleetEdit{finish}); err != nil || !o.Refused() {
+			t.Fatalf("a move's Finish, with nothing readable, passed: %v %+v", err, o)
 		}
 	})
 }

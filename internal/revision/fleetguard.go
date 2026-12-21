@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -137,7 +138,7 @@ func (o *FleetOutage) notes() []Note {
 		if proxied {
 			n.Message = fmt.Sprintf("%s stops serving %s as this applies. Cloudflare stops sending visitors to %s once its record comes out.", name, l.Domain, name)
 		} else {
-			n.Names = append(n.Names, fmt.Sprint(ttl))
+			n.Names = append(n.Names, strconv.Itoa(ttl))
 			n.Message = fmt.Sprintf("%s stops serving %s as this applies. Visitors may still be sent to it until its record comes out, and for up to %s after as caches expire.", name, l.Domain, cacheWords(ttl))
 		}
 		out = append(out, n)
@@ -453,8 +454,10 @@ func keepGapped(edits []Edit, items []item, outage *FleetOutage) ([]Edit, []Note
 			return false
 		}
 		added := slices.DeleteFunc(slices.Clone(it.placed), func(s string) bool { return slices.Contains(it.servers, s) })
-		notes = append(notes, Note{Reason: "fleet_rollback_kept", Ref: it.ref, Names: append([]string{domain}, added...), ServerIDs: added,
-			Message: fmt.Sprintf("%s keeps its servers as they are, as rolling it back would leave it with no server shown to serve it. Plan it again once another server serves it.", domain)})
+		notes = append(notes, Note{
+			Reason: "fleet_rollback_kept", Ref: it.ref, Names: append([]string{domain}, added...), ServerIDs: added,
+			Message: domain + " keeps its servers as they are, as rolling it back would leave it with no server shown to serve it. Plan it again once another server serves it.",
+		})
 		return true
 	})
 	return kept, notes

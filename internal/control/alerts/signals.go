@@ -127,9 +127,11 @@ func (s *signals) of(ctx context.Context, r rule) ([]finding, error) {
 		var out []finding
 		for _, r := range s.e.FleetRefusals() {
 			family := revision.FamilyName(r.Family)
-			out = append(out, finding{thing: "fleet-unproven:" + r.Summary + "/" + r.Domain + "/" + family, verdict: holds,
+			out = append(out, finding{
+				thing: "fleet-unproven:" + r.Summary + "/" + r.Domain + "/" + family, verdict: holds, since: r.Since,
 				title:  r.Summary + " waits for a server that serves " + r.Domain + " over " + family,
-				detail: strings.TrimSuffix(r.Message, ".") + ". Open the plan to stop serving anyway.", subjectID: r.Domain, subjectName: r.Domain, path: trafficPathOf(r.Domain)})
+				detail: strings.TrimSuffix(r.Message, ".") + ". Open Traffic path to see what each server lacks.", subjectID: r.Domain, subjectName: r.Domain, path: trafficPathOf(r.Domain),
+			})
 		}
 		return out, nil
 	case resourcev1.AlertRule_CONDITION_OWNER_DNS_STALE:
