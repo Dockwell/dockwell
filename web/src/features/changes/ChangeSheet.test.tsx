@@ -611,6 +611,28 @@ describe("the plan sheet", () => {
     await waitFor(() => expect(applies[0]?.acceptFleetOutage).toBe("a1b2c3d4"));
   });
 
+  it("says a drain that runs replacement first keeps its source until the new replica serves (ADR 0147)", async () => {
+    const drain = webPlanned();
+    if (!drain.plan) throw new Error("webPlanned has no plan");
+    drain.plan.notes = [
+      create(PlanNoteSchema, {
+        reason: "drain_replacing",
+        names: ["web", "web-2", "web-1"],
+        message:
+          "web's replica on web-2 stays until the new one on web-1 is shown serving its domains, then comes off in a change of its own",
+      }),
+    ];
+    renderSheet(proposeWeb, {
+      changes: { proposeChange: () => ({ change: drain }), watchChange: feed<WatchChangeResponse>().stream },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+    expect(await within(sheet).findByText("web starts on web-1, then comes off web-2")).toBeInTheDocument();
+    expect(
+      within(sheet).getByText("Its replica on web-2 stays until the new one is shown serving its domains."),
+    ).toBeInTheDocument();
+    expect(within(sheet).queryByRole("button", { name: /Stop serving anyway/ })).not.toBeInTheDocument();
+  });
+
   it("shows the HTTPS line of an unverified DNS release and applies it without a typed code", async () => {
     const user = userEvent.setup();
     const applies: ApplyChangeRequest[] = [];

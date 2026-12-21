@@ -150,7 +150,7 @@ An app's **Placement** sets how many replicas it runs and where ([ADR 0118](adr/
 - A deploy rolls replicas one at a time, and a new one has to pass its health check before the next old one stops.
 - An app with data volumes stays pinned to its server, and the plan says why.
 
-**Cordon** a server to keep new replicas off it. **Drain** a server to move its replicas elsewhere, one at a time, before maintenance. Both can be undone.
+**Cordon** a server to keep new replicas off it. **Drain** a server to move its replicas elsewhere, one at a time, before maintenance. Both can be undone. Where a replica is what a fleet domain is served through and nothing yet shows its new copy serving, the drain starts the copy first, and the old replica comes off in a change of its own once Dockwell sees the copy serve. The server reads as draining until then.
 
 ## Build once, run on several servers
 

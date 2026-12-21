@@ -17992,6 +17992,12 @@ msgstr "它的环境变量会加密后一同进入 Dockwell。任何计划或日
 msgid "Its last reading says so. Applying this stops before it moves, with nothing changed."
 msgstr "这是它最近一次读数显示的。应用此更改会在迁移前停止，不做任何更改。"
 
+msgid "Its new replica on {target} is shown serving its domains."
+msgstr "它在 {target} 上的新副本已被证明在为其域名提供服务。"
+
+msgid "Its replica on {source} stays until the new one is shown serving its domains."
+msgstr "它在 {source} 上的副本会保留，直到新副本被证明在为其域名提供服务。"
+
 msgid "Its volumes are backed up first"
 msgstr "它的卷会先备份"
 
@@ -18374,6 +18380,9 @@ msgstr "Syslog 没有回执"
 
 msgid "Take out the range that covers everything for it to ban anyone."
 msgstr "去掉覆盖所有地址的范围，它才能封禁任何人。"
+
+msgid "Take {service} off {source}"
+msgstr "将 {service} 从 {source} 移除"
 
 msgid "Takes away {names}"
 msgstr "移除 {names}"
@@ -19269,6 +19278,9 @@ msgstr "{server} 使用证书为 {domain} 提供服务后，其记录才会写�
 
 msgid "{service} gets its own fleet address on each server it runs on."
 msgstr "{service} 在它运行的每台服务器上都有自己的集群地址。"
+
+msgid "{service} starts on {target}, then comes off {source}"
+msgstr "{service} 先在 {target} 上启动，再从 {source} 移除"
 
 msgid "{source} keeps the old volumes for 7 days"
 msgstr "{source} 将旧卷保留 7 天"

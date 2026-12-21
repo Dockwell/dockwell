@@ -2544,6 +2544,23 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
               : note.message,
         };
       }
+      case "drain_replacing": {
+        // A drain that runs replacement first (ADR 0147).
+        const [service = "", source = "", target = ""] = note.names;
+        return {
+          key,
+          title: t`${service} starts on ${target}, then comes off ${source}`,
+          detail: t`Its replica on ${source} stays until the new one is shown serving its domains.`,
+        };
+      }
+      case "drain_replaced": {
+        const [service = "", source = "", target = ""] = note.names;
+        return {
+          key,
+          title: t`Take ${service} off ${source}`,
+          detail: t`Its new replica on ${target} is shown serving its domains.`,
+        };
+      }
       case "lost_replica": {
         const [source, destination] = note.names;
         return {

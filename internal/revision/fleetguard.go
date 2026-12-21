@@ -618,16 +618,32 @@ func (e *Engine) keptRefusals(ctx context.Context, failed store.Change, outage *
 	}
 }
 
+// servedRefusals are the refusals kept, but for those of a domain no route
+// answers for any more, as after a restore that brought back older ones.
+func (e *Engine) servedRefusals(ctx context.Context) (map[string]FleetRefusal, error) {
+	var m map[string]FleetRefusal
+	err := e.db.View(ctx, func(tx *store.Tx) (err error) {
+		if m, err = readRefusals(ctx, tx); err != nil || len(m) == 0 {
+			return err
+		}
+		served, err := e.routeDomains(ctx, tx)
+		for k := range m {
+			if !served[strings.ToLower(m[k].Domain)] {
+				delete(m, k)
+			}
+		}
+		return err
+	})
+	return m, err
+}
+
 // FleetRefusals are the refusals CONDITION_FLEET_UNPROVEN holds for: automatic
 // changes refused for FleetRefusalAlertAfter or longer, and tried again since
 // within fleetRefusalForget, and every rollback that kept a domain's servers.
 func (e *Engine) FleetRefusals(ctx context.Context) ([]FleetRefusal, error) {
 	now := e.now()
-	var m map[string]FleetRefusal
-	if err := e.db.View(ctx, func(tx *store.Tx) (err error) {
-		m, err = readRefusals(ctx, tx)
-		return err
-	}); err != nil {
+	m, err := e.servedRefusals(ctx)
+	if err != nil {
 		return nil, err
 	}
 	var out []FleetRefusal
@@ -644,11 +660,8 @@ func (e *Engine) FleetRefusals(ctx context.Context) ([]FleetRefusal, error) {
 // Traffic path: the refused change and its reason.
 func (e *Engine) FleetRefusalOf(ctx context.Context, domain string) (FleetRefusal, bool, error) {
 	now := e.now()
-	var m map[string]FleetRefusal
-	if err := e.db.View(ctx, func(tx *store.Tx) (err error) {
-		m, err = readRefusals(ctx, tx)
-		return err
-	}); err != nil {
+	m, err := e.servedRefusals(ctx)
+	if err != nil {
 		return FleetRefusal{}, false, err
 	}
 	var best FleetRefusal

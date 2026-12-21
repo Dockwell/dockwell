@@ -17997,6 +17997,12 @@ msgstr "Its environment comes into Dockwell with it, sealed. No plan or log show
 msgid "Its last reading says so. Applying this stops before it moves, with nothing changed."
 msgstr "Its last reading says so. Applying this stops before it moves, with nothing changed."
 
+msgid "Its new replica on {target} is shown serving its domains."
+msgstr "Its new replica on {target} is shown serving its domains."
+
+msgid "Its replica on {source} stays until the new one is shown serving its domains."
+msgstr "Its replica on {source} stays until the new one is shown serving its domains."
+
 msgid "Its volumes are backed up first"
 msgstr "Its volumes are backed up first"
 
@@ -18379,6 +18385,9 @@ msgstr "Syslog has no receipt"
 
 msgid "Take out the range that covers everything for it to ban anyone."
 msgstr "Take out the range that covers everything for it to ban anyone."
+
+msgid "Take {service} off {source}"
+msgstr "Take {service} off {source}"
 
 msgid "Takes away {names}"
 msgstr "Takes away {names}"
@@ -19274,6 +19283,9 @@ msgstr "{server}'s records are written once it serves {domain} with its certific
 
 msgid "{service} gets its own fleet address on each server it runs on."
 msgstr "{service} gets its own fleet address on each server it runs on."
+
+msgid "{service} starts on {target}, then comes off {source}"
+msgstr "{service} starts on {target}, then comes off {source}"
 
 msgid "{source} keeps the old volumes for 7 days"
 msgstr "{source} keeps the old volumes for 7 days"
