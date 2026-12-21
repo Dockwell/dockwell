@@ -3673,8 +3673,11 @@ type ApplyChangeRequest struct {
 	Proof string `protobuf:"bytes,3,opt,name=proof,proto3" json:"proof,omitempty"`
 	// Type the first eight characters of the fingerprint to acknowledge a stale PostgreSQL standby.
 	AcknowledgeStalePostgres string `protobuf:"bytes,4,opt,name=acknowledge_stale_postgres,json=acknowledgeStalePostgres,proto3" json:"acknowledge_stale_postgres,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Type the first eight characters of the fingerprint to accept the outage a
+	// plan with fleet_outage states: Stop serving anyway (ADR 0147).
+	AcceptFleetOutage string `protobuf:"bytes,820,opt,name=accept_fleet_outage,json=acceptFleetOutage,proto3" json:"accept_fleet_outage,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *ApplyChangeRequest) Reset() {
@@ -3731,6 +3734,13 @@ func (x *ApplyChangeRequest) GetProof() string {
 func (x *ApplyChangeRequest) GetAcknowledgeStalePostgres() string {
 	if x != nil {
 		return x.AcknowledgeStalePostgres
+	}
+	return ""
+}
+
+func (x *ApplyChangeRequest) GetAcceptFleetOutage() string {
+	if x != nil {
+		return x.AcceptFleetOutage
 	}
 	return ""
 }
@@ -8276,6 +8286,10 @@ type Plan struct {
 	// True when applying this plan arms or loosens automatic database failover,
 	// requiring a fingerprint-bound passkey (ADR 0137, block 690 to 699).
 	ArmsDatabaseFailover bool `protobuf:"varint,690,opt,name=arms_database_failover,json=armsDatabaseFailover,proto3" json:"arms_database_failover,omitempty"`
+	// True when applying it would leave a fleet domain with no server shown to
+	// serve it in an address family it serves now (ADR 0147). Its notes say what
+	// each such domain would lose. It applies only with accept_fleet_outage.
+	FleetOutage bool `protobuf:"varint,820,opt,name=fleet_outage,json=fleetOutage,proto3" json:"fleet_outage,omitempty"`
 	// True when this plan tears down a preview environment whose deletions are
 	// verified against engine-written provenance at apply (ADR 0139).
 	PreviewTeardown bool              `protobuf:"varint,750,opt,name=preview_teardown,json=previewTeardown,proto3" json:"preview_teardown,omitempty"`
@@ -8416,6 +8430,13 @@ func (x *Plan) GetRollout() *PlanRollout {
 func (x *Plan) GetArmsDatabaseFailover() bool {
 	if x != nil {
 		return x.ArmsDatabaseFailover
+	}
+	return false
+}
+
+func (x *Plan) GetFleetOutage() bool {
+	if x != nil {
+		return x.FleetOutage
 	}
 	return false
 }
@@ -19792,12 +19813,13 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\astarted\x18\x97\x01 \x01(\bR\astarted\"l\n" +
 	"\x13ListChangesResponse\x12-\n" +
 	"\achanges\x18\x01 \x03(\v2\x13.dockwell.v1.ChangeR\achanges\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x9a\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xcb\x01\n" +
 	"\x12ApplyChangeRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12 \n" +
 	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\x12\x14\n" +
 	"\x05proof\x18\x03 \x01(\tR\x05proof\x12<\n" +
-	"\x1aacknowledge_stale_postgres\x18\x04 \x01(\tR\x18acknowledgeStalePostgres\".\n" +
+	"\x1aacknowledge_stale_postgres\x18\x04 \x01(\tR\x18acknowledgeStalePostgres\x12/\n" +
+	"\x13accept_fleet_outage\x18\xb4\x06 \x01(\tR\x11acceptFleetOutage\".\n" +
 	"\x1cRetryFleetMoveCleanupRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x1f\n" +
 	"\x1dRetryFleetMoveCleanupResponse\"{\n" +
@@ -20135,7 +20157,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\aaccount\x18\x01 \x01(\tR\aaccount\x12-\n" +
 	"\x05scope\x18\x02 \x01(\x0e2\x17.dockwell.v1.TokenScopeR\x05scope\x12\x12\n" +
 	"\x04host\x18\n" +
-	" \x01(\tR\x04host\"\x91\a\n" +
+	" \x01(\tR\x04host\"\xb5\a\n" +
 	"\x04Plan\x129\n" +
 	"\x18stale_postgres_promotion\x18\xb2\x03 \x01(\bR\x16stalePostgresPromotion\x12 \n" +
 	"\vfingerprint\x18\x01 \x01(\tR\vfingerprint\x122\n" +
@@ -20154,7 +20176,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x06places\x18\t \x03(\v2\x16.dockwell.v1.PlanPlaceR\x06places\x125\n" +
 	"\aremoves\x18\x8c\x01 \x01(\v2\x1a.dockwell.v1.ServerRemovalR\aremoves\x123\n" +
 	"\arollout\x18\x96\x01 \x01(\v2\x18.dockwell.v1.PlanRolloutR\arollout\x125\n" +
-	"\x16arms_database_failover\x18\xb2\x05 \x01(\bR\x14armsDatabaseFailover\x12*\n" +
+	"\x16arms_database_failover\x18\xb2\x05 \x01(\bR\x14armsDatabaseFailover\x12\"\n" +
+	"\ffleet_outage\x18\xb4\x06 \x01(\bR\vfleetOutage\x12*\n" +
 	"\x10preview_teardown\x18\xee\x05 \x01(\bR\x0fpreviewTeardown\x12\x1e\n" +
 	"\n" +
 	"wave_rules\x18\xfd\x05 \x01(\rR\twaveRules\x12G\n" +

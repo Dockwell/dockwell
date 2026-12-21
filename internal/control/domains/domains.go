@@ -41,6 +41,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/resourcepb"
 	"github.com/dockwell/dockwell/internal/resource/route"
+	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -62,6 +63,9 @@ type Servers interface {
 // Handler implements DomainService.
 type Handler struct {
 	CloudTrafficEntry func(context.Context, string) (*dockwellv1.CloudTrafficEntry, error)
+	// FleetRefusal is a change the fleet guard keeps refusing for a domain, for
+	// its traffic path (ADR 0147).
+	FleetRefusal func(context.Context, string) (revision.FleetRefusal, bool, error)
 
 	kinds   *resource.Registry
 	db      *store.DB

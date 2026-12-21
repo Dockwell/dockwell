@@ -717,9 +717,12 @@ function ChangeSheet({
     );
 
   const stalePostgres = plan?.stalePostgresPromotion === true;
-  const confirming = phase === "review" && (stalePostgres || needsConfirming(plan) || Boolean(opening.confirmName));
+  // A plan the fleet guard refused applies only as Stop serving anyway, with its code typed (ADR 0147).
+  const fleetOutage = plan?.fleetOutage === true;
+  const confirming =
+    phase === "review" && (stalePostgres || fleetOutage || needsConfirming(plan) || Boolean(opening.confirmName));
   const confirmWith = confirming
-    ? stalePostgres
+    ? stalePostgres || fleetOutage
       ? shortFingerprint(plan)
       : opening.confirmName || shortFingerprint(plan)
     : "";
@@ -781,6 +784,7 @@ function ChangeSheet({
             fingerprint,
             proof,
             acknowledgeStalePostgres: stalePostgres ? typed.trim() : "",
+            acceptFleetOutage: fleetOutage ? typed.trim() : "",
           }),
       );
       if (generation !== applyGeneration.current) return;
@@ -809,7 +813,7 @@ function ChangeSheet({
     } finally {
       if (generation === applyGeneration.current) setBusy(undefined);
     }
-  }, [change, canApply, busy, client, transport, explain, t, opening, stalePostgres, typed]);
+  }, [change, canApply, busy, client, transport, explain, t, opening, stalePostgres, fleetOutage, typed]);
 
   // Closing lets go of the plan this sheet made, which discards it unless it applied.
   const close = useCallback(() => onClose(change), [onClose, change]);
@@ -878,15 +882,17 @@ function ChangeSheet({
   const serverName = plan?.removes?.serverName;
   // Deleting a cloud provider's connection alone is disconnecting it, as its summary says.
   const disconnects = deleting && changing(plan).length === 1 && changing(plan)[0]?.resource?.kind === "cloud.project";
-  const applyWords = serverName
-    ? t`Remove ${serverName}`
-    : disconnects
-      ? t`Disconnect ${subject}`
-      : deleting
-        ? changing(plan).length === 1
-          ? t`Delete ${subject}`
-          : plural(changing(plan).length, { one: "Delete # resource", other: "Delete # resources" })
-        : t`Apply plan`;
+  const applyWords = fleetOutage
+    ? t`Stop serving anyway`
+    : serverName
+      ? t`Remove ${serverName}`
+      : disconnects
+        ? t`Disconnect ${subject}`
+        : deleting
+          ? changing(plan).length === 1
+            ? t`Delete ${subject}`
+            : plural(changing(plan).length, { one: "Delete # resource", other: "Delete # resources" })
+          : t`Apply plan`;
 
   const applyButton = (
     <Button

@@ -37,10 +37,22 @@ func lossMoveIn(p *planRead) *LossMove {
 	return p.plan.LossMove
 }
 
+// fleetLossEvery is how often RunFleetLoss looks, but where a test asks for
+// sooner.
+const fleetLossEvery = 15 * time.Second
+
+// SetFleetLossEvery has RunFleetLoss look every d, for a test that can't wait 15
+// s. Set it before the control plane runs.
+func (e *Engine) SetFleetLossEvery(d time.Duration) { e.lossEvery.Store(int64(d)) }
+
 // RunFleetLoss checks for eligible losses while the control plane serves.
 func (e *Engine) RunFleetLoss(ctx context.Context) {
 	started := e.now()
-	ticker := time.NewTicker(15 * time.Second)
+	every := fleetLossEvery
+	if d := time.Duration(e.lossEvery.Load()); d > 0 {
+		every = d
+	}
+	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
 		select {

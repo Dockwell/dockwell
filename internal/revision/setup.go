@@ -83,7 +83,8 @@ func Setup(ctx context.Context, db *store.DB, logger *slog.Logger) (bool, error)
 		for i := range revs {
 			r := &revs[i]
 			r.Change, r.Position, r.At = c.ID, i, now
-			if _, err := tx.AddRevision(ctx, *r); err != nil {
+			// The first start's own settings, placed nowhere.
+			if _, err := writeRevision(ctx, keepsServing(tx), *r, false, nil, now); err != nil {
 				return err
 			}
 		}

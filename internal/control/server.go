@@ -70,6 +70,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/files"
 	"github.com/dockwell/dockwell/internal/control/firewall"
 	"github.com/dockwell/dockwell/internal/control/fleet"
+	"github.com/dockwell/dockwell/internal/control/fleetguard"
 	"github.com/dockwell/dockwell/internal/control/githooks"
 	"github.com/dockwell/dockwell/internal/control/github"
 	"github.com/dockwell/dockwell/internal/control/gitkeys"
@@ -604,6 +605,7 @@ func New(cfg Config) (*Server, error) {
 	if cfg.fleetIngress != nil && cfg.publisher != nil {
 		cfg.fleetIngress.records.Recorder = cfg.publisher
 		cfg.fleetIngress.ownerDNS(&cfg)
+		cfg.fleetIngress.guard(&cfg)
 	}
 	var cloudManager *provision.Manager
 	if cfg.Store != nil && cfg.Secrets != nil && cfg.Changes != nil && cfg.Identity != nil && cfg.Fleet != nil && cfg.Agents != nil {
@@ -641,6 +643,18 @@ func New(cfg Config) (*Server, error) {
 			}
 			cfg.fleetIngress.records.External = func(ctx context.Context, domain string) (bool, bool, error) {
 				return cloudOwnsDNS(ctx, cfg.Store, domain)
+			}
+			// The fleet guard proves an entry's family only by a target eligible
+			// for it now (ADR 0147).
+			if g := cfg.fleetIngress.guarded; g != nil {
+				g.Entry = func(ctx context.Context, domain string) (fleetguard.Entry, bool, error) {
+					v4, v6, err := cloudOwnsDNS(ctx, cfg.Store, domain)
+					if err != nil || !v4 && !v6 {
+						return fleetguard.Entry{}, false, err
+					}
+					eligible, pool, ok, err := cloudManager.EligibleTargets(ctx, domain)
+					return fleetguard.Entry{IPv4: v4, IPv6: v6, Eligible: eligible, Pool: pool, Known: ok && err == nil}, true, nil
+				}
 			}
 		}
 	}
@@ -977,6 +991,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		domainHandler.DNS, domainHandler.Certificates = cfg.dns, cfg.certificates
 		domainHandler.Changes, domainHandler.Agents, domainHandler.Auth = ch, cfg.Agents, cfg.Auth
 		domainHandler.PanelDomains = panelDomainsOf(cfg)
+		domainHandler.FleetRefusal = cfg.Changes.FleetRefusalOf
 		if cfg.publisher != nil {
 			domainHandler.Cloudflare = cfg.publisher
 		}
@@ -1299,6 +1314,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			if f.view.Owner != nil {
 				(*alertsOut).OwnerDNS = f.view.Owner.Problems
 			}
+			(*alertsOut).FleetRefusals = f.changes.FleetRefusals
 			(*alertsOut).FleetRecords = func(context.Context) []alerts.RecordsTrouble {
 				var out []alerts.RecordsTrouble
 				for _, t := range f.records.Troubles() {

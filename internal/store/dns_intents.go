@@ -53,3 +53,12 @@ func (t *Tx) EntryDNSIntents(ctx context.Context, routeID string) ([]DNSWriteInt
 	}
 	return intents, rows.Err()
 }
+
+// RouteDNSIntents counts the writes of a route's records that a change began and
+// no answer has settled yet, of any operation: the fleet guard reads each as a
+// record whose state it can't tell (ADR 0147).
+func (t *Tx) RouteDNSIntents(ctx context.Context, routeID string) (int, error) {
+	var n int
+	err := t.queryRow(ctx, "SELECT COUNT(*) FROM dns_write_intents WHERE route_id = ?", routeID).Scan(&n)
+	return n, err
+}

@@ -54,6 +54,8 @@ function conditionTitle(kind: Condition, threshold: number, i18n: I18n): string 
       return i18n._(msg`DNS provider stopped answering`);
     case Condition.OWNER_DNS_STALE:
       return i18n._(msg`DNS records need attention`);
+    case Condition.FLEET_UNPROVEN:
+      return i18n._(msg`Change waits for a serving server`);
     case Condition.DNS_MOVE_PARTIAL:
       return i18n._(msg`DNS provider answers in part`);
   }

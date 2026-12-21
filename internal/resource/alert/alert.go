@@ -300,6 +300,8 @@ func Word(c resourcev1.AlertRule_Condition) string {
 		return "a provider that stops answering during a DNS move"
 	case resourcev1.AlertRule_CONDITION_OWNER_DNS_STALE:
 		return "owner-kept DNS records that need attention"
+	case resourcev1.AlertRule_CONDITION_FLEET_UNPROVEN:
+		return "an automatic change that waits for a server to serve a domain"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL:
 		return "a provider that answers in part during a DNS move"
 	default:
@@ -359,6 +361,8 @@ func Title(r *resourcev1.AlertRule) string {
 		return "DNS provider stopped answering"
 	case resourcev1.AlertRule_CONDITION_OWNER_DNS_STALE:
 		return "DNS records need attention"
+	case resourcev1.AlertRule_CONDITION_FLEET_UNPROVEN:
+		return "Change waits for a serving server"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL:
 		return "DNS provider answers in part"
 	default:
@@ -419,6 +423,8 @@ func Expression(r *resourcev1.AlertRule) string {
 		return "dns.move.provider.answers == none"
 	case resourcev1.AlertRule_CONDITION_OWNER_DNS_STALE:
 		return "dns.owner.stale"
+	case resourcev1.AlertRule_CONDITION_FLEET_UNPROVEN:
+		return "fleet.change.refused >= 30m"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL:
 		return "dns.move.provider.answers == some"
 	default:
@@ -489,6 +495,9 @@ func Defaults() []Default {
 		// A lost create or a server left behind may cost money while it waits, so
 		// an hour of it is worth a word; the hour counts from the store (ADR 0146).
 		{"cloud-needs-review", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_CLOUD_NEEDS_REVIEW, Duration: "1h", Severity: warning, Repeat: "24h"}},
+		// The 30 minutes count from the first refusal, in the engine, so the rule
+		// fires as soon as it sees one (ADR 0147).
+		{"fleet-unproven", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_FLEET_UNPROVEN, Severity: warning, Repeat: "24h"}},
 	}
 	return slices.Clip(rules)
 }

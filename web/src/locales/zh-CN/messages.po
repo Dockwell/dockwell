@@ -908,6 +908,9 @@ msgstr "已将 {name} 添加到隧道 {where}"
 msgid "Alert opened: {title}"
 msgstr "告警触发：{title}"
 
+msgid "An automatic change waits for a server that serves {subject}"
+msgstr "一项自动变更正在等待一台能为 {subject} 提供服务的服务器"
+
 msgid "An update of {subject} is out: {where}"
 msgstr "{subject} 有可用更新：{where}"
 
@@ -4638,6 +4641,9 @@ msgstr "应用有更新"
 msgid "An app is down"
 msgstr "应用宕机"
 
+msgid "An automatic change waits for a server to serve a domain"
+msgstr "自动变更等待服务器为域名提供服务"
+
 msgid "An uptime check fails"
 msgstr "可用性监测失败"
 
@@ -4908,6 +4914,9 @@ msgstr "证书续期失败"
 
 msgid "Change failed"
 msgstr "变更失败"
+
+msgid "Change waits for a serving server"
+msgstr "变更等待可提供服务的服务器"
 
 msgid "Cloud server needs review"
 msgstr "云服务器待审核"
@@ -14949,6 +14958,9 @@ msgstr "留在服务器上"
 msgid "Steps run one at a time on each server, servers side by side."
 msgstr "每台服务器上的步骤依次运行，各服务器同时进行。"
 
+msgid "Stop serving anyway"
+msgstr "仍然停止服务"
+
 msgid "Stopped {name} on {server}"
 msgstr "已在 {server} 上停止 {name}"
 
@@ -17384,6 +17396,9 @@ msgstr "文件中的同名服务会替换它，文件未提到的服务会被删
 msgid "A service of the same name in the file replaces it."
 msgstr "文件中的同名服务会替换它。"
 
+msgid "A write to its records hasn't been answered yet."
+msgstr "对其记录的一次写入尚未得到回应。"
+
 msgid "Activity and the audit log"
 msgstr "动态和审计日志"
 
@@ -17625,6 +17640,9 @@ msgstr "客户端地址完整发送"
 msgid "Clients with their own settings need the new password."
 msgstr "使用独立设置的客户端需要更新密码。"
 
+msgid "Cloudflare stops sending visitors to {server} once its record comes out."
+msgstr "{server} 的记录移除后，Cloudflare 即不再将访客发往它。"
+
 msgid "Connect Cloudflare"
 msgstr "连接 Cloudflare"
 
@@ -17667,6 +17685,15 @@ msgstr "开发者可以在 {zones} 发布域名，并通过 DNS 验证自己在�
 msgid "Docker cleanup permanently removes the selected Docker artifacts"
 msgstr "Docker 清理将永久删除所选 Docker 对象"
 
+msgid "Dockwell can't check IPv6 from the control server."
+msgstr "Dockwell 无法从控制服务器检查 IPv6。"
+
+msgid "Dockwell can't read its records at the DNS provider."
+msgstr "Dockwell 无法在 DNS 服务商处读取其记录。"
+
+msgid "Dockwell can't tell whether its records are live, and no other server is shown to serve it."
+msgstr "Dockwell 无法判断其记录是否生效，且没有其他服务器被证明在为它提供服务。"
+
 msgid "Dockwell checks public DNS and proves the certificate by HTTP on every ingress."
 msgstr "Dockwell 会检查公共 DNS，并通过每台入口服务器上的 HTTP 验证证书。"
 
@@ -17702,6 +17729,9 @@ msgstr "{branch} 有了新提交，Dockwell 随之移动了它。"
 
 msgid "Dockwell removes the webhook from GitLab."
 msgstr "Dockwell 会从 GitLab 移除 Webhook。"
+
+msgid "Dockwell stops keeping its records, so no server can be shown to serve it."
+msgstr "Dockwell 将不再维护其记录，因此无法证明有服务器在为它提供服务。"
 
 msgid "Dockwell stops managing {detail} for {path} at {provider}"
 msgstr "Dockwell 不再管理 {provider} 上 {path} 的 {detail}"
@@ -18077,12 +18107,30 @@ msgstr "备库确认同步复制后，已提交的写入不会丢失。每次写
 msgid "No login or address limit found on the old proxy"
 msgstr "在旧代理上未发现登录或地址限制"
 
+msgid "No other server has an address of that family."
+msgstr "没有其他服务器拥有该地址族的地址。"
+
+msgid "No other server has passed two looks in a row in the last 15 s."
+msgstr "过去 15 秒内没有其他服务器连续两次通过检查。"
+
+msgid "No other server reaches a replica this change keeps."
+msgstr "没有其他服务器能到达此变更保留的副本。"
+
+msgid "No other server's record is live at its DNS provider."
+msgstr "没有其他服务器的记录在其 DNS 提供商处生效。"
+
 msgid "No pair has passed both relay tests yet."
 msgstr "还没有服务器对通过两段中继链路的测试。"
 
 #. placeholder {0}: server.serverName
 msgid "No rule allows the WireGuard tunnel {tunnels} on {0}"
 msgstr "{0} 上没有规则允许 WireGuard 隧道 {tunnels}"
+
+msgid "No server left eligible for its Hetzner entry is shown to serve it."
+msgstr "剩余可用于其 Hetzner 入口的服务器均未被证明在为它提供服务。"
+
+msgid "No server would be left serving it."
+msgstr "将不会剩下任何为它提供服务的服务器。"
 
 msgid "No tested path connects {firstServer} and {secondServer}"
 msgstr "{firstServer} 和 {secondServer} 之间没有通过测试的路径"
@@ -18192,6 +18240,9 @@ msgstr "恢复发行版的补跑和延迟设置"
 
 msgid "Revision {revision} ran different images of {image} on each server, so {name} runs what {image} is now"
 msgstr "修订版本 {revision} 在各服务器上运行的 {image} 镜像不同，因此 {name} 将运行 {image} 当前指向的镜像"
+
+msgid "Rolling it back would leave it with no server shown to serve it."
+msgstr "回滚它会使其没有任何已证明在提供服务的服务器。"
 
 msgid "Rotate anyway gives it a new one, which cuts {apps} off until it's given that."
 msgstr "“仍然轮换”会给它一个新密码，在 {apps} 拿到新密码之前会断开它的连接。"
@@ -18509,6 +18560,9 @@ msgstr "{0} 上的这个 jail 忽略所有地址，所以不会封禁任何人"
 msgid "This jail never bans {never} on {0}"
 msgstr "{0} 上的这个 jail 永不封禁 {never}"
 
+msgid "This leaves {domain} without a server on {family}"
+msgstr "这会使 {domain} 在 {family} 上没有服务器"
+
 #. placeholder {0}: server.serverName
 msgid "This may cut off access to {0}"
 msgstr "这可能切断对 {0} 的访问"
@@ -18629,6 +18683,9 @@ msgstr "DNS 指向 {ip} 的访客将得不到响应。请先从 {domain} 的 DNS
 
 msgid "Visitors DNS still sends to {ip} get no answer."
 msgstr "DNS 仍指向 {ip} 的访客将得不到响应。"
+
+msgid "Visitors may still be sent to it until its record comes out, and for up to {window} after as caches expire."
+msgstr "在其记录移除之前，访客仍可能被发往它；记录移除后，缓存过期前最多还会持续 {window}。"
 
 msgid "Volume data is deleted permanently and cannot be undone."
 msgstr "卷数据将被永久删除且无法撤销。"
@@ -18755,6 +18812,14 @@ msgstr "它运行所在的目录"
 msgid "the tag {0}"
 msgstr "标签 {0}"
 
+#. placeholder {0}: seconds / 3600
+msgid "{0, plural, one {# hour} other {# hours}}"
+msgstr "{0, plural, other {# 小时}}"
+
+#. placeholder {0}: Math.ceil(seconds / 60)
+msgid "{0, plural, one {# minute} other {# minutes}}"
+msgstr "{0, plural, other {# 分钟}}"
+
 #. placeholder {0}: all.length
 msgid "{0, plural, one {# resource} other {# resources}}"
 msgstr "{0, plural, other {# 项资源}}"
@@ -18860,6 +18925,9 @@ msgstr "{path} 的 {detail} 不会在 {provider} 恢复"
 
 msgid "{domain} is served from {on}, each sending requests to the healthy replicas wherever they run."
 msgstr "{domain} 由 {on} 提供服务，每台都会把请求发往正常运行的副本，无论副本在哪台服务器上。"
+
+msgid "{domain} keeps its servers as they are"
+msgstr "{domain} 保持其服务器不变"
 
 msgid "{domain} leaves Cloudflare's proxy for DNS-only records at {toProvider}"
 msgstr "{domain} 将离开 Cloudflare 代理，改用 {toProvider} 的仅 DNS 记录"
@@ -19139,6 +19207,9 @@ msgstr "{project} 已在运行 {names}，此计划会删除 {deleted}"
 msgid "{role} on {db} ({value})"
 msgstr "{db} 上的 {role}（{value}）"
 
+msgid "{seconds, plural, one {# second} other {# seconds}}"
+msgstr "{seconds, plural, other {# 秒}}"
+
 msgid "{serverShown} keeps {name}'s data for 7 days, then deletes it"
 msgstr "{serverShown} 会将 {name} 的数据保留 7 天，之后再删除"
 
@@ -19175,6 +19246,9 @@ msgstr "{server} 会继续为 {domain} 提供服务，直到 DNS 不再指向它
 msgid "{server} may have held the administrator password for {database}"
 msgstr "{server} 可能保存过 {database} 的管理员密码"
 
+msgid "{server} stops serving {domain} as this applies"
+msgstr "应用此变更时，{server} 停止为 {domain} 提供服务"
+
 msgid "{server} waits for {domain}'s certificate."
 msgstr "{server} 正在等待 {domain} 的证书。"
 
@@ -19192,6 +19266,12 @@ msgstr "{server} 使用证书为 {domain} 提供服务后，其记录才会写�
 
 msgid "{service} gets its own fleet address on each server it runs on."
 msgstr "{service} 在它运行的每台服务器上都有自己的集群地址。"
+
+msgid "{service} is unavailable until it starts there."
+msgstr "{service} 在那里启动之前不可用。"
+
+msgid "{service} restarts on {where}"
+msgstr "{service} 在 {where} 上重启"
 
 msgid "{source} keeps the old volumes for 7 days"
 msgstr "{source} 将旧卷保留 7 天"
@@ -26764,6 +26844,12 @@ msgstr "尚未提供服务"
 msgid "Not serving {domain} yet"
 msgstr "尚未提供 {domain}"
 
+msgid "Not shown over IPv6, as Dockwell can't check IPv6 from the control server"
+msgstr "未在 IPv6 上得到证明，因为 Dockwell 无法从控制服务器检查 IPv6"
+
+msgid "Not shown over every family: no two looks in a row in the last 15 s"
+msgstr "并非每个地址族都得到证明：过去 15 秒内没有连续两次检查通过"
+
 msgid "Out while {name} is down"
 msgstr "{name} 宕机期间已移出"
 
@@ -26818,6 +26904,9 @@ msgstr "正在读取流量路径"
 
 msgid "Ready to switch in {span} · {at}"
 msgstr "{span} 后可切换 · {at}"
+
+msgid "Refused: {change}"
+msgstr "已拒绝：{change}"
 
 msgid "Releasing {zone} DNS · {countText}"
 msgstr "正在解除 {zone} 的 DNS 管理 · {countText}"
@@ -26886,6 +26975,9 @@ msgstr "共享证书 {siblingCertVisibleList} 还涵盖了 {standaloneZone} 以�
 msgid "Shared certificate {siblingCertVisibleList} is still on {fromLabel} after {standaloneZone} switched to {toLabel}. Move zone {standaloneZone} or have an install admin update the certificate before finishing."
 msgstr "{standaloneZone} 切换到 {toLabel} 后，共享证书 {siblingCertVisibleList} 仍在 {fromLabel} 上。请在完成前迁移区域 {standaloneZone}，或请安装管理员先更新证书。"
 
+msgid "Shown serving over {families} {seconds} s ago"
+msgstr "{seconds} 秒前已证明通过 {families} 提供服务"
+
 msgid "Switching {standaloneZone}'s nameservers now would take {siblingVisibleList} offline because they are still on {fromLabel}."
 msgstr "现在切换 {standaloneZone} 的名称服务器会导致 {siblingVisibleList} 离线，因为它们仍在 {fromLabel} 上。"
 
@@ -26897,6 +26989,9 @@ msgstr "TTL"
 
 msgid "Take over and replace"
 msgstr "接管并替换"
+
+msgid "Take {names} off again"
+msgstr "再次移除 {names}"
 
 msgid "The Hetzner Cloud entry still carries traffic until Dockwell restores direct DNS."
 msgstr "在 Dockwell 恢复直连 DNS 之前，流量仍由 Hetzner Cloud 入口承载。"

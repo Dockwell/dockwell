@@ -66,6 +66,16 @@ type stubChanges struct {
 	watchOf func(id string, send func(*dockwellv1.Change) error) error
 	// get, when set, answers GetChange.
 	get func(id string) *dockwellv1.Change
+	// apply, when set, sees each ApplyChange, which it refuses.
+	apply func(*dockwellv1.ApplyChangeRequest)
+}
+
+func (s *stubChanges) ApplyChange(_ context.Context, req *connect.Request[dockwellv1.ApplyChangeRequest]) (*connect.Response[dockwellv1.ApplyChangeResponse], error) {
+	if s.apply == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not in this test"))
+	}
+	s.apply(req.Msg)
+	return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("stopped at apply"))
 }
 
 func (s *stubChanges) WatchChange(_ context.Context, req *connect.Request[dockwellv1.WatchChangeRequest], stream *connect.ServerStream[dockwellv1.WatchChangeResponse]) error {

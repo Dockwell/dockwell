@@ -17,9 +17,11 @@ import (
 	"github.com/dockwell/dockwell/internal/control/agentapi"
 	"github.com/dockwell/dockwell/internal/control/certificates"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
+	"github.com/dockwell/dockwell/internal/control/fleetguard"
 	"github.com/dockwell/dockwell/internal/control/fleetingress"
 	"github.com/dockwell/dockwell/internal/control/health"
 	meshcontrol "github.com/dockwell/dockwell/internal/control/mesh"
+	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
@@ -33,6 +35,9 @@ type fleetIngress struct {
 	records *fleetingress.Records
 	view    *fleetingress.View
 	changes *revision.Engine
+	// guarded is the fleet guard the engine asks, once the publisher is there
+	// (ADR 0147).
+	guarded *fleetguard.Guard
 	// watch stands in for changes.WatchAll, and wake for waking both keepers, in a
 	// test.
 	watch func(context.Context) <-chan revision.Update
@@ -333,4 +338,27 @@ func ownerRemovalNotes(ctx context.Context, o *fleetingress.OwnerDNS, id string)
 		}
 	}
 	return notes, nil
+}
+
+// guard has the engine refuse a change that would leave a fleet domain with no
+// server shown to serve it in an address family (ADR 0147): what's shown comes
+// from the record keeper's evidence and each ingress's own status, and DNS is
+// read live through the publisher, under its leases.
+func (f *fleetIngress) guard(cfg *Config) {
+	g := &fleetguard.Guard{
+		DB: cfg.Store, Decoder: cfg.Secrets, Records: f.records, DNS: publish.FleetDNS{P: cfg.publisher},
+		Status: func(ctx context.Context, server string) (*agentv1.FleetStatusResult, time.Time, error) {
+			st := f.view.Statuses.Get(ctx, server)
+			return st.Result, st.ReadAt, st.Err
+		},
+		Names: func() map[string]string {
+			out := map[string]string{}
+			for _, s := range f.view.Servers() {
+				out[s.GetId()] = s.GetName()
+			}
+			return out
+		},
+	}
+	f.guarded = g
+	f.changes.SetFleetProver(g)
 }

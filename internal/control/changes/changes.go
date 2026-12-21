@@ -747,6 +747,14 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 	if promotes && r.Plan.HasStalePostgresPromotion() && !strings.EqualFold(strings.TrimSpace(req.Msg.GetAcknowledgeStalePostgres()), r.Fingerprint[:min(8, len(r.Fingerprint))]) {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("type the plan's confirmation code to accept the risk of promoting a stale PostgreSQL standby"), "needs_confirmation")
 	}
+	// Stop serving anyway: a plan the fleet guard refused applies only with its
+	// code typed, and then only while its outage hasn't grown (ADR 0147).
+	if r.State == store.ChangePlanned && r.Plan.FleetOutage.Refused() {
+		if !strings.EqualFold(strings.TrimSpace(req.Msg.GetAcceptFleetOutage()), r.Fingerprint[:min(8, len(r.Fingerprint))]) {
+			return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("this plan leaves a fleet domain with no server shown to serve it, so it applies only as Stop serving anyway. Type the plan's confirmation code to accept the outage it states"), "needs_confirmation")
+		}
+		who.AcceptsFleetOutage = true
+	}
 	pushPermission := r.State == store.ChangePlanned && r.Plan.ChangesRegistryPushPermission()
 	if pushPermission && (p.Token != nil || p.Session.ID == "") {
 		return nil, authapi.ReasonError(connect.CodePermissionDenied, errors.New("sign in to change a registry login's push permission"), authapi.ReasonNeedsSession)
@@ -2247,6 +2255,7 @@ func planProto(r *revision.Record) *dockwellv1.Plan {
 	out.WaveRules, out.WaveConstraints = p.WaveRules, p.WaveConstraints
 	out.StalePostgresPromotion = p.HasStalePostgresPromotion()
 	out.ArmsDatabaseFailover = p.HasDatabaseFailoverArm()
+	out.FleetOutage = p.FleetOutage.Refused()
 	out.PreviewTeardown = p.PreviewTeardown
 	if rm := p.Removes; rm != nil {
 		out.Removes = &dockwellv1.ServerRemoval{ServerId: rm.Server, ServerName: rm.Name, Compromised: rm.Compromised}

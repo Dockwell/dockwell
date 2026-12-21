@@ -670,6 +670,7 @@ export function TrafficPathView({
             </span>
             <Trans>Ingress</Trans>
           </h3>
+          <RefusedChange path={path} />
           <p className="traffic-step-sub">
             {path.oneServer ? (
               server ? (
@@ -2146,6 +2147,7 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
       ) : null}
       {/* Its badge marks the state; this says why, in ink, as what to read next. */}
       {look.reason ? <span className="traffic-reason">{look.reason}</span> : null}
+      <ProofLine ingress={ingress} />
       {look.oldAgent && mayUpdate ? (
         <span className="traffic-actions">
           <UpgradeAgentLink serverIds={[ingress.serverId]} />
@@ -2156,6 +2158,87 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
         </span>
       ) : null}
     </li>
+  );
+}
+
+/**
+ * A change the fleet guard refused for this domain, and why (ADR 0147). Where
+ * it left servers on the domain, as a refused rollback does, taking them off
+ * again is one fresh plan away.
+ */
+function RefusedChange({ path }: { path: Path }) {
+  const { t, i18n } = useLingui();
+  const sheet = useChangeSheet();
+  const transport = useTransport();
+  const may = useMay()(
+    DomainService.method.planFleetDomain,
+    path.environmentId ? { environment: path.environmentId } : undefined,
+  ).allowed;
+  if (!path.refusedChange) return null;
+  const off = path.refusedServerIds;
+  const keep = path.ingress.map((i) => i.serverId).filter((id) => !off.includes(id));
+  const names = new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(
+    path.ingress.filter((i) => off.includes(i.serverId)).map((i) => i.serverName),
+  );
+  const change = path.refusedChange;
+  return (
+    <Callout tone="warning" title={t`Refused: ${change}`}>
+      <p>{path.refusedReason}</p>
+      {may && names && keep.length > 0 ? (
+        <Button
+          onClick={() =>
+            sheet.open({
+              kind: "plan",
+              make: () =>
+                createClient(DomainService, transport).planFleetDomain({
+                  domain: path.domain,
+                  fleet: true,
+                  serverIds: keep,
+                }),
+            })
+          }
+        >
+          {t`Take ${names} off again`}
+        </Button>
+      ) : null}
+    </Callout>
+  );
+}
+
+/**
+ * Whether a server is shown to serve the domain in each family, as the fleet
+ * guard counts it before a change takes another server off (ADR 0147): two looks
+ * of that family in a row, both within 15 s. What a refusal points at.
+ */
+function ProofLine({ ingress }: { ingress: TrafficIngress }) {
+  const { t, i18n } = useLingui();
+  const ago = (at: Date) => Math.max(0, Math.round((Date.now() - at.getTime()) / 1000));
+  const shown: string[] = [];
+  let latest: Date | undefined;
+  for (const [family, at] of [
+    ["IPv4", ingress.provenIpv4At],
+    ["IPv6", ingress.provenIpv6At],
+  ] as const) {
+    if (!at) continue;
+    shown.push(family);
+    const when = timestampDate(at);
+    if (!latest || when > latest) latest = when;
+  }
+  const families = new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(shown);
+  const seconds = latest ? ago(latest) : 0;
+  const why =
+    ingress.unprovenReason === "Dockwell can't check IPv6 from the control server"
+      ? t`Not shown over IPv6, as Dockwell can't check IPv6 from the control server`
+      : ingress.unprovenReason
+        ? t`Not shown over every family: no two looks in a row in the last 15 s`
+        : "";
+  if (!latest && !why) return null;
+  return (
+    <span className="traffic-meta traffic-proof">
+      {latest ? t`Shown serving over ${families} ${seconds} s ago` : null}
+      {latest && why ? " · " : null}
+      {why}
+    </span>
   );
 }
 

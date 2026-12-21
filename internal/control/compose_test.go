@@ -141,6 +141,7 @@ func (f *fullServer) addServerNamed(t *testing.T, name string, more func() []res
 		s.onePanel = func(ctx context.Context) (*agentv1.ReadOnePanelResult, error) { return onepanel.Read(ctx, root) }
 	}
 	s.panels = f.panelReader(client).Read
+	f.fakes.Store(joined.Server.ID, s)
 	s.connect(t, f)
 	f.lastDocker = s
 	return e

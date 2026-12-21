@@ -19,6 +19,7 @@ import (
 	logapi "github.com/dockwell/dockwell/internal/control/logs"
 	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/host"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
@@ -58,7 +59,7 @@ func newDNSStandOn(t *testing.T, backend store.Backend, prepare func(*fullServer
 	}
 	b := signedIn(t, f)
 	ing := &routesInMemory{routes: map[resource.Ref]*resourcev1.Route{}}
-	f.addServerWith(t, func() []resource.Type { return []resource.Type{&route.Driver{Ingress: ing}} })
+	f.addServerWith(t, func() []resource.Type { return []resource.Type{&host.Driver{}, &route.Driver{Ingress: ing}} })
 	s := &dnsStand{f: f, ing: ing, b: b, person: changeClient(b, b.origin)}
 	token := createToken(t, b, dockwellv1.TokenScope_TOKEN_SCOPE_READ_WRITE)
 	s.script = changeClient(bearer{token: token, rt: b.client.Transport}, b.origin)

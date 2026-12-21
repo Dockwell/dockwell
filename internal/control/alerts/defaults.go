@@ -39,6 +39,7 @@ var later = map[string]string{
 	"dns-move-coverage":    "alerts.defaults.dns-move-coverage",
 	"dns-move-partial":     "alerts.defaults.dns-move-partial",
 	"cloud-needs-review":   "alerts.defaults.cloud-needs-review",
+	"fleet-unproven":       "alerts.defaults.fleet-unproven",
 }
 
 var defaultRuleNames = func() map[string]bool {

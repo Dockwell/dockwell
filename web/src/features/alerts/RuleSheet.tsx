@@ -81,6 +81,11 @@ export const CONDITIONS: readonly { condition: Condition; label: MessageDescript
   { condition: Condition.CERTIFICATE_FAILED, label: msg`A certificate can't be renewed`, name: "certificate-failed" },
   { condition: Condition.DOMAIN_UNPUBLISHED, label: msg`A published domain goes missing`, name: "domain-unpublished" },
   { condition: Condition.OWNER_DNS_STALE, label: msg`DNS records need attention`, name: "owner-dns-stale" },
+  {
+    condition: Condition.FLEET_UNPROVEN,
+    label: msg`An automatic change waits for a server to serve a domain`,
+    name: "fleet-unproven",
+  },
   { condition: Condition.DNS_MOVE_STALLED, label: msg`A DNS move stalls`, name: "dns-move-stalled" },
   {
     condition: Condition.DNS_MOVE_COVERAGE,

@@ -868,6 +868,9 @@ message ApplyChangeRequest {
   string proof = 3;
   // Type the first eight characters of the fingerprint to acknowledge a stale PostgreSQL standby.
   string acknowledge_stale_postgres = 4;
+  // Type the first eight characters of the fingerprint to accept the outage a
+  // plan with fleet_outage states: Stop serving anyway (ADR 0147).
+  string accept_fleet_outage = 820;
 }
 
 // RetryFleetMoveCleanupRequest names the already cut-over change to finish.
@@ -2013,6 +2016,10 @@ message Plan {
   // True when applying this plan arms or loosens automatic database failover,
   // requiring a fingerprint-bound passkey (ADR 0137, block 690 to 699).
   bool arms_database_failover = 690;
+  // True when applying it would leave a fleet domain with no server shown to
+  // serve it in an address family it serves now (ADR 0147). Its notes say what
+  // each such domain would lose. It applies only with accept_fleet_outage.
+  bool fleet_outage = 820;
   // True when this plan tears down a preview environment whose deletions are
   // verified against engine-written provenance at apply (ADR 0139).
   bool preview_teardown = 750;

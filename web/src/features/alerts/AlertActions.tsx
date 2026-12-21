@@ -297,6 +297,22 @@ export function AlertActions({ alert, size = "sm" }: { alert: Alert; size?: "sm"
     case Condition.CATALOG_SOURCE_STUCK:
       actions = [to("sources", "/catalog/sources", t`Open Catalog sources`)];
       break;
+    case Condition.FLEET_UNPROVEN:
+      // The refused change is planned again on each try; Traffic path says what each server lacks (ADR 0147).
+      actions = alert.subjectId
+        ? [
+            <RouterButtonLink
+              key="traffic"
+              to="/domains"
+              search={{ traffic: alert.subjectId }}
+              icon="arrow-right"
+              size={size}
+            >
+              <Trans>Open Traffic path</Trans>
+            </RouterButtonLink>,
+          ]
+        : [];
+      break;
     case Condition.DNS_MOVE_STALLED:
     case Condition.DNS_MOVE_COVERAGE:
     case Condition.OWNER_DNS_STALE:

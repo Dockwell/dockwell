@@ -566,6 +566,71 @@ describe("the plan sheet", () => {
     await waitFor(() => expect(applies[0]?.fingerprint).toBe("a1b2c3d4e5f60718293a4b5c6d7e8f90"));
   });
 
+  it("offers a plan the fleet guard refused only as Stop serving anyway, with its outage and its code", async () => {
+    const user = userEvent.setup();
+    const applies: ApplyChangeRequest[] = [];
+    const refused = webPlanned();
+    if (!refused.plan) throw new Error("webPlanned has no plan");
+    refused.plan.fleetOutage = true;
+    refused.plan.notes = [
+      create(PlanNoteSchema, {
+        reason: "fleet_outage",
+        names: ["app.example.com", "IPv6", "ipv6_unchecked"],
+        message:
+          "Dockwell can't check IPv6 from the control server, so no server is shown to serve app.example.com over IPv6.",
+      }),
+      create(PlanNoteSchema, {
+        reason: "fleet_cache_window",
+        names: ["app.example.com", "web-2", "300"],
+        serverIds: ["srv_2"],
+      }),
+    ];
+    renderSheet(proposeWeb, {
+      changes: {
+        proposeChange: () => ({ change: refused }),
+        watchChange: feed<WatchChangeResponse>().stream,
+        applyChange: (req) => {
+          applies.push(req);
+          return { change: refused };
+        },
+      },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+    expect(within(sheet).getByRole("alert")).toHaveTextContent(
+      "This leaves app.example.com without a server on IPv6Dockwell can't check IPv6 from the control server.",
+    );
+    expect(sheet).toHaveTextContent(
+      "Visitors may still be sent to it until its record comes out, and for up to 5 minutes after as caches expire.",
+    );
+    const stop = await within(sheet).findByRole("button", { name: /Stop serving anyway/ });
+    expect(stop).toBeDisabled();
+    await user.type(within(sheet).getByLabelText("Type a1b2c3d4 to apply it"), "a1b2c3d4");
+    expect(stop).toBeEnabled();
+    await expectAccessible(document.body);
+    await user.click(stop);
+    await waitFor(() => expect(applies[0]?.acceptFleetOutage).toBe("a1b2c3d4"));
+  });
+
+  it("states a move as a restart, with ordinary approval and no typed code (ADR 0147)", async () => {
+    const drain = webPlanned();
+    if (!drain.plan) throw new Error("webPlanned has no plan");
+    drain.plan.notes = [
+      create(PlanNoteSchema, {
+        reason: "fleet_restart",
+        names: ["web", "web-1", "unavailable"],
+        message: "web restarts on web-1. web is unavailable until it starts there.",
+      }),
+    ];
+    renderSheet(proposeWeb, {
+      changes: { proposeChange: () => ({ change: drain }), watchChange: feed<WatchChangeResponse>().stream },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+    expect(await within(sheet).findByText("web restarts on web-1")).toBeInTheDocument();
+    expect(within(sheet).getByText("web is unavailable until it starts there.")).toBeInTheDocument();
+    expect(within(sheet).queryByRole("button", { name: /Stop serving anyway/ })).not.toBeInTheDocument();
+    expect(within(sheet).queryByLabelText(/^Type /)).not.toBeInTheDocument();
+  });
+
   it("shows the HTTPS line of an unverified DNS release and applies it without a typed code", async () => {
     const user = userEvent.setup();
     const applies: ApplyChangeRequest[] = [];

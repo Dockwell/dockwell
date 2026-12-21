@@ -18,6 +18,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/host"
+	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/secrets/secretstest"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
@@ -35,7 +36,7 @@ func setupFleet(t *testing.T, b store.Backend, free map[string]float64) (*Engine
 		}
 	})
 	_, f, db, _ := setupAt(t, b, ids...)
-	kinds := testKinds().With(&host.Driver{})
+	kinds := testKinds().With(&host.Driver{}, &route.Driver{})
 	ok := &hostsDo{unit: func(context.Context, string) error { return nil }}
 	for id, s := range f {
 		local := s.agent.(resource.Local)
@@ -48,7 +49,7 @@ func setupFleet(t *testing.T, b store.Backend, free map[string]float64) (*Engine
 // fleetEngine is an engine over the fleet f, reading each server's free memory as
 // free says, as a control plane that starts again makes one.
 func fleetEngine(db *store.DB, f fleet, free map[string]float64) *Engine {
-	kinds := testKinds().With(&host.Driver{})
+	kinds := testKinds().With(&host.Driver{}, &route.Driver{})
 	e := New(db, kinds, f, secretstest.Keeper(db, kinds), slog.New(slog.DiscardHandler))
 	e.SetLive(func() map[string]Live {
 		out := map[string]Live{}

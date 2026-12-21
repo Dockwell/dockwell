@@ -202,6 +202,10 @@ const (
 type By struct {
 	Actor string
 	Via   string // ViaPanel, ViaAPI, ViaCLI or ViaAutomatic
+	// AcceptsFleetOutage says the person typed the plan's code to stop serving
+	// anyway: the fleet guard lets through the outage its plan states, as long
+	// as it hasn't grown (ADR 0147).
+	AcceptsFleetOutage bool
 }
 
 // system is Dockwell acting on its own.
@@ -236,15 +240,21 @@ type Agents interface {
 
 // Engine plans, applies and undoes changes.
 type Engine struct {
-	ownerDNSIngress        func(string) (string, []string, bool)
-	exportChanged          func(context.Context)
-	drainInventory         drainInventory
-	controlProbe           ControlProbe
-	drainHistory           drainHistoryCache
-	dockerProbe            func(context.Context, string, string, []string) bool
-	dockerRestored         func(context.Context, resource.Ref, string) bool
-	lossAdmissionChecked   atomic.Bool
-	lossAdmissionNeeded    atomic.Bool
+	// fleetProver is the control plane's side of the fleet guard, and refusals
+	// the automatic changes it keeps refusing (ADR 0147).
+	fleetProver          FleetProver
+	refusals             fleetRefusals
+	ownerDNSIngress      func(string) (string, []string, bool)
+	exportChanged        func(context.Context)
+	drainInventory       drainInventory
+	controlProbe         ControlProbe
+	drainHistory         drainHistoryCache
+	dockerProbe          func(context.Context, string, string, []string) bool
+	dockerRestored       func(context.Context, resource.Ref, string) bool
+	lossAdmissionChecked atomic.Bool
+	lossAdmissionNeeded  atomic.Bool
+	// lossEvery is how often RunFleetLoss looks where a test set it.
+	lossEvery              atomic.Int64
 	fleetJoiningMu         sync.Mutex
 	fleetJoining           map[string]int
 	cacheReplicaACL        func(context.Context, string, string) error
@@ -837,7 +847,12 @@ type Intent struct {
 
 // Plan is what applying a change would do.
 type Plan struct {
-	SendCertificate string `json:",omitempty"`
+	// FleetOutage is what applying it would cost fleet domains, as reviewed: the
+	// families it leaves with no server shown to serve them, and the records of
+	// servers it takes off them (ADR 0147). It describes live state, not what the
+	// change does, so the fingerprint doesn't cover it; applying compares it.
+	FleetOutage     *FleetOutage `json:",omitempty"`
+	SendCertificate string       `json:",omitempty"`
 	// Join is the server a join adds to fleet domains (ADR 0145), whose commit
 	// checks the plan again for a join's own steps.
 	Join string `json:",omitempty"`
@@ -1824,6 +1839,12 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	if err := e.checkRestores(ctx, plan, items, false); err != nil {
 		return nil, err
 	}
+	// What it would cost fleet domains, as reviewed: a plan that leaves one with no
+	// server shown to serve it in a family applies only with that accepted (ADR 0147).
+	if plan.FleetOutage, err = e.planFleetOutage(ctx, items, p.Removes); err != nil {
+		return nil, err
+	}
+	plan.Notes = append(plan.Notes, plan.FleetOutage.notes()...)
 	// What planning noted itself, such as a route proven by DNS that gets no key.
 	p.Notes = append(slices.Clone(p.Notes), plan.Notes...)
 	for i := range items {
@@ -5855,6 +5876,23 @@ func (e *Engine) rollBack(ctx context.Context, failed store.Change, edits []Edit
 	if err != nil {
 		return nil, err
 	}
+	// A rollback passes the fleet guard as any change does. Route memberships it
+	// would leave with no server shown to serve their domain stay as the failed
+	// change left them, and the rest rolls back (ADR 0147).
+	var kept []Note
+	outage, err := e.planFleetOutage(ctx, items, nil)
+	if err != nil {
+		return nil, err
+	} else if outage.Refused() {
+		if edits, kept = keepGapped(edits, items, outage); len(edits) == 0 {
+			// Nothing else to roll back: the memberships stay, and say so.
+			e.keptRefusals(ctx, failed, outage, kept)
+			return nil, fault.New(ErrFleetOutage, "%s", kept[0].Message)
+		}
+		if items, err = e.items(waitsForNone(ctx, failed.ID), edits, true); err != nil {
+			return nil, err
+		}
+	}
 	e.markMadeForRoute(items)
 	// What a move of the failed change stopped, and its dump, the rollback's step of
 	// the database finishes, as nothing else starts what a move stopped.
@@ -5900,10 +5938,14 @@ func (e *Engine) rollBack(ctx context.Context, failed store.Change, edits []Edit
 		}
 		asked.plan.JoinUndone = took.plan.Join
 	}
-	r, err := e.commitOwned(ctx, c, asked, items, system, &newChangePlan{because: because, summaryMessage: wrappedSummary(changesummary.RollBack, took.plan)})
+	r, err := e.commitOwned(ctx, c, asked, items, system, &newChangePlan{because: because, notes: kept, summaryMessage: wrappedSummary(changesummary.RollBack, took.plan)})
 	if err != nil {
 		e.letGo(ctx, c.ID)
+		return r, err
 	}
+	// The memberships it kept hold the domain's condition until a change for the
+	// domain commits, and Traffic path offers taking them off again (ADR 0147).
+	e.keptRefusals(ctx, failed, outage, kept)
 	return r, err
 }
 
@@ -6080,370 +6122,374 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		}
 	}
 	enqueuedCI := false
-	err = e.reviseWithDNSGuard(ctx, items, func(tx *store.RevisionTx) error {
-		if create != nil {
-			if err := e.recordPlanned(ctx, tx, c, items); err != nil {
-				return err
+	var reviewedOutage *FleetOutage
+	if asked != nil && asked.plan != nil {
+		reviewedOutage = asked.plan.FleetOutage
+	}
+	err = e.guardCommit(ctx, c, items, plan, reviewedOutage, by, func(ctx context.Context, fence func(context.Context, *store.Tx) error) error {
+		return e.reviseWithDNSGuard(ctx, items, fence, func(tx *store.RevisionTx) error {
+			gate := passed(tx)
+			if create != nil {
+				if err := e.recordPlanned(ctx, tx, c, items); err != nil {
+					return err
+				}
 			}
-		}
-		if asked != nil && asked.plan != nil {
-			if err := asked.plan.CatalogOrigin.Check(ctx, tx.Tx); err != nil {
-				return err
+			if asked != nil && asked.plan != nil {
+				if err := asked.plan.CatalogOrigin.Check(ctx, tx.Tx); err != nil {
+					return err
+				}
 			}
-		}
-		if recovery := promotionRecoveryIn(asked); recovery != nil {
-			if _, err := e.promotionRecoverySource(ctx, tx.Tx, recovery); err != nil {
-				return err
+			if recovery := promotionRecoveryIn(asked); recovery != nil {
+				if _, err := e.promotionRecoverySource(ctx, tx.Tx, recovery); err != nil {
+					return err
+				}
 			}
-		}
 
-		if !rollback {
-			if asked != nil && asked.plan != nil && asked.plan.PreviewProvenance != nil {
-				meta := asked.plan.PreviewProvenance
-				if prev, err := tx.GetPreviewByEnvironment(ctx, meta.EnvironmentID); err == nil && store.PreviewIsClosed(prev.State) {
-					return fault.New(ErrStale, "preview %s is already %s, so this pending change cannot be applied. Discard this change or open a new preview instead", prev.EnvironmentName, prev.State)
-				} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+			if !rollback {
+				if asked != nil && asked.plan != nil && asked.plan.PreviewProvenance != nil {
+					meta := asked.plan.PreviewProvenance
+					if prev, err := tx.GetPreviewByEnvironment(ctx, meta.EnvironmentID); err == nil && store.PreviewIsClosed(prev.State) {
+						return fault.New(ErrStale, "preview %s is already %s, so this pending change cannot be applied. Discard this change or open a new preview instead", prev.EnvironmentName, prev.State)
+					} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+						return err
+					}
+				}
+				if asked != nil && asked.plan != nil && asked.plan.PreviewDeployGuard != nil {
+					if err := verifyPreviewTarget(ctx, tx.Tx, asked.plan.PreviewDeployGuard, asked.plan.PreviewProvenance); err != nil {
+						return err
+					}
+				}
+				if asked != nil && asked.plan != nil && asked.plan.PreviewTeardown && asked.plan.PreviewTeardownInfo != nil {
+					td := asked.plan.PreviewTeardownInfo
+					if _, err := e.verifyPreviewTeardown(ctx, tx.Tx, td.EnvironmentID, td.Generation, items, plan); err != nil {
+						return err
+					}
+				}
+				if err := e.checkFleetCacheReview(ctx, tx.Tx, plan.FleetMove); err != nil {
+					return err
+				}
+				if err := e.checkLossCommit(ctx, tx.Tx, plan.LossMove); err != nil {
+					return err
+				}
+				if err := holds(ctx, tx.Tx, c, plan); err != nil {
+					return err
+				}
+				if err := checkCloudDetach(ctx, tx.Tx, plan); err != nil {
+					return err
+				}
+				for _, verify := range verifyCloud {
+					if err := verify(tx.Tx); err != nil {
+						return err
+					}
+				}
+			}
+			// Nothing may have moved since the change was read, or for a
+			// rollback since it was planned.
+			if err := e.unmoved(ctx, tx.Tx, c, items); err != nil {
+				return err
+			}
+			if err := e.checkDrains(ctx, tx.Tx, items); err != nil {
+				return err
+			}
+			if err := e.keepDatabaseCopiesOnRemoval(ctx, tx, items, plan.Removes); err != nil {
+				return err
+			}
+			if err := e.keepPromotedDatabaseCopies(ctx, tx, items, rollback); err != nil {
+				return err
+			}
+			if err := e.checkMeshPaths(items, create == nil); err != nil {
+				return err
+			}
+			// Nor may a server it adds a replica on have been cordoned, drained or
+			// taken out of its pool since (ADR 0118).
+			if !rollback {
+				if err := e.stillTakes(ctx, tx.Tx, c, plan); err != nil {
+					return err
+				}
+				if err := drainSees(ctx, tx.Tx, plan); err != nil {
+					return err
+				}
+				// Nor may a server a join adds have been cordoned, drained or set to
+				// leave since, or lost the answering an owner-kept route needs (ADR 0145).
+				if err := e.stillJoins(ctx, tx.Tx, c, plan, items); err != nil {
 					return err
 				}
 			}
-			if asked != nil && asked.plan != nil && asked.plan.PreviewDeployGuard != nil {
-				if err := verifyPreviewTarget(ctx, tx.Tx, asked.plan.PreviewDeployGuard, asked.plan.PreviewProvenance); err != nil {
+			// A kind's cap holds as the change commits, not only as it was planned:
+			// plans made side by side each counted the same, and this transaction,
+			// held under e.mu, is the one count no other apply runs beside. A
+			// rollback isn't counted: it puts back what its change removed, which may
+			// overshoot the cap by that much when another apply filled the room
+			// meanwhile, and refusing it would refuse its other edits too (ADR 0066).
+			if !rollback {
+				if err := e.capsHeld(ctx, tx.Tx, items); err != nil {
 					return err
 				}
 			}
-			if asked != nil && asked.plan != nil && asked.plan.PreviewTeardown && asked.plan.PreviewTeardownInfo != nil {
-				td := asked.plan.PreviewTeardownInfo
-				if _, err := e.verifyPreviewTeardown(ctx, tx.Tx, td.EnvironmentID, td.Generation, items, plan); err != nil {
-					return err
+			// Two plans can each see a ClickHouse service without a link. Check
+			// again while committing so only one can give an app its administrator.
+			// A cache's reader may also have moved since the link edit was planned.
+			reviewed := plan.Notes
+			if asked != nil && asked.plan != nil {
+				reviewed = asked.plan.Notes
+			}
+			retired, err := e.retiredCopyDeleteNotes(ctx, tx.Tx, items, plan.Removes)
+			if err != nil {
+				return err
+			}
+			for i := range retired {
+				note := &retired[i]
+				if !slices.ContainsFunc(reviewed, func(n Note) bool {
+					return n.Reason == note.Reason && n.Ref == note.Ref && slices.Equal(retiredCopyNoteNames(&n), retiredCopyNoteNames(note))
+				}) {
+					return fault.New(ErrPlanChanged, "%s now holds the old primary's data. Review this change again", note.Ref.Name)
 				}
 			}
-			if err := e.checkFleetCacheReview(ctx, tx.Tx, plan.FleetMove); err != nil {
-				return err
-			}
-			if err := e.checkLossCommit(ctx, tx.Tx, plan.LossMove); err != nil {
-				return err
-			}
-			if err := holds(ctx, tx.Tx, c, plan); err != nil {
-				return err
-			}
-			if err := checkCloudDetach(ctx, tx.Tx, plan); err != nil {
-				return err
-			}
-			for _, verify := range verifyCloud {
-				if err := verify(tx.Tx); err != nil {
-					return err
+			for i := range items {
+				it := &items[i]
+				link, ok := it.spec.(*resourcev1.Link)
+				if !ok {
+					continue
+				}
+				if link.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE {
+					if err := e.checkLinkUser(ctx, tx.Tx, items, it, link); err != nil {
+						return err
+					}
+				}
+				if !rollback {
+					note, err := e.cacheLinkEditNote(ctx, tx.Tx, items, it, link)
+					if err != nil {
+						return err
+					}
+					if note.Reason != "" && !slices.ContainsFunc(reviewed, func(n Note) bool {
+						return n.Reason == note.Reason && n.Ref == note.Ref
+					}) {
+						return fault.New(ErrPlanChanged, "%s now has a reader on another server. Review a new plan for the cache password", note.Ref.Name)
+					}
 				}
 			}
-		}
-		// Nothing may have moved since the change was read, or for a
-		// rollback since it was planned.
-		if err := e.unmoved(ctx, tx.Tx, c, items); err != nil {
-			return err
-		}
-		if err := e.checkDrains(ctx, tx.Tx, items); err != nil {
-			return err
-		}
-		if err := e.keepDatabaseCopiesOnRemoval(ctx, tx, items, plan.Removes); err != nil {
-			return err
-		}
-		if err := e.keepPromotedDatabaseCopies(ctx, tx, items, rollback); err != nil {
-			return err
-		}
-		if err := e.checkMeshPaths(items, create == nil); err != nil {
-			return err
-		}
-		// Nor may a server it adds a replica on have been cordoned, drained or
-		// taken out of its pool since (ADR 0118).
-		if !rollback {
-			if err := e.stillTakes(ctx, tx.Tx, c, plan); err != nil {
-				return err
-			}
-			if err := drainSees(ctx, tx.Tx, plan); err != nil {
-				return err
-			}
-			// Nor may a server a join adds have been cordoned, drained or set to
-			// leave since, or lost the answering an owner-kept route needs (ADR 0145).
-			if err := e.stillJoins(ctx, tx.Tx, c, plan, items); err != nil {
-				return err
-			}
-		}
-		// A kind's cap holds as the change commits, not only as it was planned:
-		// plans made side by side each counted the same, and this transaction,
-		// held under e.mu, is the one count no other apply runs beside. A
-		// rollback isn't counted: it puts back what its change removed, which may
-		// overshoot the cap by that much when another apply filled the room
-		// meanwhile, and refusing it would refuse its other edits too (ADR 0066).
-		if !rollback {
-			if err := e.capsHeld(ctx, tx.Tx, items); err != nil {
-				return err
-			}
-		}
-		// Two plans can each see a ClickHouse service without a link. Check
-		// again while committing so only one can give an app its administrator.
-		// A cache's reader may also have moved since the link edit was planned.
-		reviewed := plan.Notes
-		if asked != nil && asked.plan != nil {
-			reviewed = asked.plan.Notes
-		}
-		retired, err := e.retiredCopyDeleteNotes(ctx, tx.Tx, items, plan.Removes)
-		if err != nil {
-			return err
-		}
-		for i := range retired {
-			note := &retired[i]
-			if !slices.ContainsFunc(reviewed, func(n Note) bool {
-				return n.Reason == note.Reason && n.Ref == note.Ref && slices.Equal(retiredCopyNoteNames(&n), retiredCopyNoteNames(note))
-			}) {
-				return fault.New(ErrPlanChanged, "%s now holds the old primary's data. Review this change again", note.Ref.Name)
-			}
-		}
-		for i := range items {
-			it := &items[i]
-			link, ok := it.spec.(*resourcev1.Link)
-			if !ok {
-				continue
-			}
-			if link.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE {
-				if err := e.checkLinkUser(ctx, tx.Tx, items, it, link); err != nil {
+			for i := range items {
+				it := &items[i]
+				if !it.changes() {
+					continue
+				}
+				if rt, ok := it.spec.(*resourcev1.Route); ok && rt.GetPublish().GetReleaseDnsMove() {
+					if p, ok := e.publisher.(DNSReleaseCommitter); ok {
+						if err := p.PrepareDNSRelease(ctx, tx.Tx, c.ID, publishRouteOf(it, "")); err != nil {
+							return err
+						}
+					}
+				}
+				if rt, ok := it.spec.(*resourcev1.Route); ok && rt.GetFleet().GetAddressSlot() != 0 {
+					err := tx.ReserveFleetAddress(ctx, it.ref.Scope, rt.GetService(), rt.GetFleet().GetAddressSlot())
+					if errors.Is(err, store.ErrFleetAddressSlot) {
+						return fault.New(ErrStale, "%s", err.Error())
+					}
+					if err != nil {
+						return err
+					}
+				}
+				// Sealed for the revision it makes: the next after its base,
+				// which unmoved found the latest in this transaction.
+				number := it.base + 1
+				spec, err := e.stored(ctx, tx.Tx, it, store.InRevision(it.id, string(it.ref.Kind), number))
+				if err != nil {
 					return err
+				}
+				source, err := e.composeSource(ctx, tx.Tx, it, number)
+				if err != nil {
+					return err
+				}
+				rev, err := writeRevision(ctx, gate, store.NewRevision{
+					Kind: string(it.ref.Kind), Scope: it.ref.Scope, Name: it.ref.Name, ID: it.id, Number: number,
+					Spec: spec, ComposeSource: source, Change: c.ID, Position: i, At: now, Uses: storeUses(e.usesOf(it, it.spec)),
+				}, true, it.servers, now)
+				if err != nil {
+					return err
+				}
+				it.id, it.rev = rev.ID, rev.Revision
+				if it.ref.Kind == dnsprovider.Kind {
+					current, _ := it.current.(*resourcev1.DnsProvider)
+					next, _ := it.spec.(*resourcev1.DnsProvider)
+					var fingerprint string
+					if dnsprovider.IsGuarded(next.GetProvider()) {
+						fingerprint = dnsprovider.CredentialFingerprint(next)
+					}
+					if fingerprint != "" || dnsprovider.IsGuarded(current.GetProvider()) {
+						if err := tx.BindDNSScope(ctx, rev.ID, fingerprint); err != nil {
+							return err
+						}
+					}
+				}
+				// Keep database_failover_state's high-water generation in lockstep with
+				// the committed replica revision in the same transaction (ADR 0137 H4).
+				if rep, ok := it.spec.(*resourcev1.PostgresReplica); ok && rep.GetFailoverGeneration() > 0 && rep.GetDatabaseId() != "" {
+					if _, err := tx.AdoptDatabaseFailoverGeneration(ctx, rep.GetDatabaseId(), rep.GetFailoverGeneration(), now); err != nil {
+						return err
+					}
+				}
+				var clearEvidenceFor string
+				switch next := it.spec.(type) {
+				case *resourcev1.Service:
+					if prior, ok := it.current.(*resourcev1.Service); ok &&
+						prior.GetDatabaseFailover().GetEnabled() && !next.GetDatabaseFailover().GetEnabled() {
+						clearEvidenceFor = rev.ID
+					}
+				case *resourcev1.PostgresReplica:
+					prior, _ := it.current.(*resourcev1.PostgresReplica)
+					if (next.GetPromoted() && !prior.GetPromoted()) ||
+						(prior.GetAutomaticFailover() && !next.GetAutomaticFailover()) {
+						clearEvidenceFor = next.GetDatabaseId()
+					}
+				case nil:
+					if it.ref.Kind == "service" {
+						clearEvidenceFor = rev.ID
+					} else if prior, ok := it.current.(*resourcev1.PostgresReplica); ok && prior.GetAutomaticFailover() {
+						clearEvidenceFor = prior.GetDatabaseId()
+					}
+				}
+				if clearEvidenceFor != "" {
+					if err := tx.DeleteDatabaseFailoverEvidence(ctx, clearEvidenceFor); err != nil {
+						return err
+					}
+				}
+				// A hook leaves with the source it followed. Undo doesn't restore
+				// its credential (ADR 0046 and ADR 0113).
+				if spec == nil || gitHookSourceChanged(it.current, it.spec) {
+					if err := forgetHooks(ctx, tx, rev.ID, c.ID, by, now, spec == nil); err != nil {
+						return err
+					}
 				}
 			}
 			if !rollback {
-				note, err := e.cacheLinkEditNote(ctx, tx.Tx, items, it, link)
+				if err := e.forgetPreviewZoneKeys(ctx, tx.Tx, items); err != nil {
+					return err
+				}
+				for _, envID := range newlyProtectedEnvironments(items) {
+					if _, err := tx.RevokeOpenPreviewSharedValues(ctx, envID, by.Actor, now); err != nil {
+						return err
+					}
+					// H1: durably record strip-owed on every non-closed preview with
+					// shared-values in the exact transaction that protects the source.
+					if _, err := tx.MarkPreviewSharedStripOwed(ctx, envID); err != nil {
+						return err
+					}
+				}
+				if asked != nil && asked.plan != nil && asked.plan.PreviewShareOp != nil {
+					op := asked.plan.PreviewShareOp
+					action := "preview.value_shared"
+					reason := "shared"
+					if op.Create != nil {
+						if err := tx.CreatePreviewSharedValue(ctx, *op.Create); err != nil {
+							return err
+						}
+					}
+					if op.RevokeID != "" {
+						action = "preview.value_unshared"
+						reason = "unshared"
+						if _, err := tx.RevokePreviewSharedValue(ctx, op.RevokeID, by.Actor, now); err != nil {
+							return err
+						}
+					}
+					// L4: write share/unshare audit event at apply time, not at plan time.
+					detail, _ := json.Marshal(map[string]any{
+						"project":            op.ProjectID,
+						"source_environment": op.SourceEnvID,
+						"environment":        op.Kind + ":" + op.Name,
+						"change":             c.ID,
+						"reason":             reason,
+					})
+					if err := tx.RecordEvent(ctx, store.Event{
+						ID:      id.New(id.Event),
+						At:      now,
+						Actor:   by.Actor,
+						Action:  action,
+						Subject: op.Kind + ":" + op.Name,
+						Detail:  string(detail),
+						Surface: by.Via,
+					}); err != nil {
+						return err
+					}
+				}
+			}
+			if !rollback && asked != nil && asked.plan != nil && asked.plan.PreviewProvenance != nil {
+				meta := *asked.plan.PreviewProvenance
+				for _, seed := range meta.Seeds {
+					if err := tx.PutPreviewSeed(ctx, meta.EnvironmentID, c.ID, seed); err != nil {
+						return err
+					}
+				}
+				if len(issuedPreviewCreds) > 0 {
+					merged := make(map[string]string, len(meta.Credentials)+len(issuedPreviewCreds))
+					for k, v := range meta.Credentials {
+						merged[k] = v
+					}
+					for k, v := range issuedPreviewCreds {
+						merged[k] = v
+					}
+					meta.Credentials = merged
+				}
+				rows := previewProvenanceForItems(items, &meta, c.ID)
+				for i := range rows {
+					if err := tx.RecordPreviewResource(ctx, rows[i]); err != nil {
+						return err
+					}
+				}
+			}
+			// How the routes it leaves automatic prove their domains, as it decided,
+			// with the revisions that make them (ADR 0088).
+			if err := KeepProofs(ctx, tx.Tx, plan.Proofs()); err != nil {
+				return err
+			}
+			if removal := plan.Removes; removal != nil {
+				if err := tx.PutSetting(ctx, store.SettingServerRemoval(removal.Server), []byte(c.ID)); err != nil {
+					return err
+				}
+			}
+			// A server that may be compromised is out of the fleet from now on,
+			// before any step (ADR 0090).
+			if r := plan.Removes; r != nil && r.Compromised {
+				if err := e.revoke(ctx, tx.Tx, c, r.Server, true); err != nil {
+					return err
+				}
+			}
+			// Close the gap between planning and admission. A placement committed in
+			// that gap must invalidate the review before the change starts.
+			if plan.WaveRules != 0 {
+				current, err := e.dockerTopologyIn(ctx, tx.Tx, plan, false)
 				if err != nil {
 					return err
 				}
-				if note.Reason != "" && !slices.ContainsFunc(reviewed, func(n Note) bool {
-					return n.Reason == note.Reason && n.Ref == note.Ref
-				}) {
-					return fault.New(ErrPlanChanged, "%s now has a reader on another server. Review a new plan for the cache password", note.Ref.Name)
+				if !sameTopology(current, plan.WaveConstraints) {
+					return fault.New(ErrPlanChanged, "The fleet placement changed. Review a new rollout plan")
 				}
 			}
-		}
-		for i := range items {
-			it := &items[i]
-			if !it.changes() {
-				continue
+			if err := checkEngineHolds(ctx, tx.Tx, c.ID, plan); err != nil {
+				return err
 			}
-			if rt, ok := it.spec.(*resourcev1.Route); ok && rt.GetPublish().GetReleaseDnsMove() {
-				if p, ok := e.publisher.(DNSReleaseCommitter); ok {
-					if err := p.PrepareDNSRelease(ctx, tx.Tx, c.ID, publishRouteOf(it, "")); err != nil {
-						return err
-					}
-				}
+			if err := tx.StartApplying(ctx, c.ID, by.Actor, by.Via, record, now); err != nil {
+				return err
 			}
-			if rt, ok := it.spec.(*resourcev1.Route); ok && rt.GetFleet().GetAddressSlot() != 0 {
-				err := tx.ReserveFleetAddress(ctx, it.ref.Scope, rt.GetService(), rt.GetFleet().GetAddressSlot())
-				if errors.Is(err, store.ErrFleetAddressSlot) {
-					return fault.New(ErrStale, "%s", err.Error())
-				}
-				if err != nil {
-					return err
-				}
-			}
-			// Sealed for the revision it makes: the next after its base,
-			// which unmoved found the latest in this transaction.
-			number := it.base + 1
-			spec, err := e.stored(ctx, tx.Tx, it, store.InRevision(it.id, string(it.ref.Kind), number))
+			enqueued, err := tx.EnqueueCIStatusForChange(ctx, c.ID, store.CIStatusApplying, store.CIStatusEnqueueOpts{
+				ChangeURL: e.changeURL(c.ID),
+				Summary:   c.Summary,
+			}, now)
 			if err != nil {
 				return err
 			}
-			source, err := e.composeSource(ctx, tx.Tx, it, number)
+			var touchedServices []string
+			for i := range items {
+				if items[i].ref.Kind == "service" && items[i].id != "" {
+					touchedServices = append(touchedServices, items[i].id)
+				}
+			}
+			supersededCI, err := tx.CIStatusEnqueueDiscardedForPlanned(ctx, touchedServices, c.ID, "Superseded by "+c.ID, e.changeURL, now)
 			if err != nil {
 				return err
 			}
-			rev, err := tx.AddRevision(ctx, store.NewRevision{
-				Kind: string(it.ref.Kind), Scope: it.ref.Scope, Name: it.ref.Name, ID: it.id, Number: number,
-				Spec: spec, ComposeSource: source, Change: c.ID, Position: i, At: now, Uses: storeUses(e.usesOf(it, it.spec)),
-			})
-			if err != nil {
-				return err
-			}
-			it.id, it.rev = rev.ID, rev.Revision
-			if it.ref.Kind == dnsprovider.Kind {
-				current, _ := it.current.(*resourcev1.DnsProvider)
-				next, _ := it.spec.(*resourcev1.DnsProvider)
-				var fingerprint string
-				if dnsprovider.IsGuarded(next.GetProvider()) {
-					fingerprint = dnsprovider.CredentialFingerprint(next)
-				}
-				if fingerprint != "" || dnsprovider.IsGuarded(current.GetProvider()) {
-					if err := tx.BindDNSScope(ctx, rev.ID, fingerprint); err != nil {
-						return err
-					}
-				}
-			}
-			if err := tx.PlaceRevision(ctx, rev.ID, rev.Revision, it.servers, now); err != nil {
-				return err
-			}
-			// Keep database_failover_state's high-water generation in lockstep with
-			// the committed replica revision in the same transaction (ADR 0137 H4).
-			if rep, ok := it.spec.(*resourcev1.PostgresReplica); ok && rep.GetFailoverGeneration() > 0 && rep.GetDatabaseId() != "" {
-				if _, err := tx.AdoptDatabaseFailoverGeneration(ctx, rep.GetDatabaseId(), rep.GetFailoverGeneration(), now); err != nil {
-					return err
-				}
-			}
-			var clearEvidenceFor string
-			switch next := it.spec.(type) {
-			case *resourcev1.Service:
-				if prior, ok := it.current.(*resourcev1.Service); ok &&
-					prior.GetDatabaseFailover().GetEnabled() && !next.GetDatabaseFailover().GetEnabled() {
-					clearEvidenceFor = rev.ID
-				}
-			case *resourcev1.PostgresReplica:
-				prior, _ := it.current.(*resourcev1.PostgresReplica)
-				if (next.GetPromoted() && !prior.GetPromoted()) ||
-					(prior.GetAutomaticFailover() && !next.GetAutomaticFailover()) {
-					clearEvidenceFor = next.GetDatabaseId()
-				}
-			case nil:
-				if it.ref.Kind == "service" {
-					clearEvidenceFor = rev.ID
-				} else if prior, ok := it.current.(*resourcev1.PostgresReplica); ok && prior.GetAutomaticFailover() {
-					clearEvidenceFor = prior.GetDatabaseId()
-				}
-			}
-			if clearEvidenceFor != "" {
-				if err := tx.DeleteDatabaseFailoverEvidence(ctx, clearEvidenceFor); err != nil {
-					return err
-				}
-			}
-			// A hook leaves with the source it followed. Undo doesn't restore
-			// its credential (ADR 0046 and ADR 0113).
-			if spec == nil || gitHookSourceChanged(it.current, it.spec) {
-				if err := forgetHooks(ctx, tx, rev.ID, c.ID, by, now, spec == nil); err != nil {
-					return err
-				}
-			}
-		}
-		if !rollback {
-			if err := e.forgetPreviewZoneKeys(ctx, tx.Tx, items); err != nil {
-				return err
-			}
-			for _, envID := range newlyProtectedEnvironments(items) {
-				if _, err := tx.RevokeOpenPreviewSharedValues(ctx, envID, by.Actor, now); err != nil {
-					return err
-				}
-				// H1: durably record strip-owed on every non-closed preview with
-				// shared-values in the exact transaction that protects the source.
-				if _, err := tx.MarkPreviewSharedStripOwed(ctx, envID); err != nil {
-					return err
-				}
-			}
-			if asked != nil && asked.plan != nil && asked.plan.PreviewShareOp != nil {
-				op := asked.plan.PreviewShareOp
-				action := "preview.value_shared"
-				reason := "shared"
-				if op.Create != nil {
-					if err := tx.CreatePreviewSharedValue(ctx, *op.Create); err != nil {
-						return err
-					}
-				}
-				if op.RevokeID != "" {
-					action = "preview.value_unshared"
-					reason = "unshared"
-					if _, err := tx.RevokePreviewSharedValue(ctx, op.RevokeID, by.Actor, now); err != nil {
-						return err
-					}
-				}
-				// L4: write share/unshare audit event at apply time, not at plan time.
-				detail, _ := json.Marshal(map[string]any{
-					"project":            op.ProjectID,
-					"source_environment": op.SourceEnvID,
-					"environment":        op.Kind + ":" + op.Name,
-					"change":             c.ID,
-					"reason":             reason,
-				})
-				if err := tx.RecordEvent(ctx, store.Event{
-					ID:      id.New(id.Event),
-					At:      now,
-					Actor:   by.Actor,
-					Action:  action,
-					Subject: op.Kind + ":" + op.Name,
-					Detail:  string(detail),
-					Surface: by.Via,
-				}); err != nil {
-					return err
-				}
-			}
-		}
-		if !rollback && asked != nil && asked.plan != nil && asked.plan.PreviewProvenance != nil {
-			meta := *asked.plan.PreviewProvenance
-			for _, seed := range meta.Seeds {
-				if err := tx.PutPreviewSeed(ctx, meta.EnvironmentID, c.ID, seed); err != nil {
-					return err
-				}
-			}
-			if len(issuedPreviewCreds) > 0 {
-				merged := make(map[string]string, len(meta.Credentials)+len(issuedPreviewCreds))
-				for k, v := range meta.Credentials {
-					merged[k] = v
-				}
-				for k, v := range issuedPreviewCreds {
-					merged[k] = v
-				}
-				meta.Credentials = merged
-			}
-			rows := previewProvenanceForItems(items, &meta, c.ID)
-			for i := range rows {
-				if err := tx.RecordPreviewResource(ctx, rows[i]); err != nil {
-					return err
-				}
-			}
-		}
-		// How the routes it leaves automatic prove their domains, as it decided,
-		// with the revisions that make them (ADR 0088).
-		if err := KeepProofs(ctx, tx.Tx, plan.Proofs()); err != nil {
-			return err
-		}
-		if removal := plan.Removes; removal != nil {
-			if err := tx.PutSetting(ctx, store.SettingServerRemoval(removal.Server), []byte(c.ID)); err != nil {
-				return err
-			}
-		}
-		// A server that may be compromised is out of the fleet from now on,
-		// before any step (ADR 0090).
-		if r := plan.Removes; r != nil && r.Compromised {
-			if err := e.revoke(ctx, tx.Tx, c, r.Server, true); err != nil {
-				return err
-			}
-		}
-		// Close the gap between planning and admission. A placement committed in
-		// that gap must invalidate the review before the change starts.
-		if plan.WaveRules != 0 {
-			current, err := e.dockerTopologyIn(ctx, tx.Tx, plan, false)
-			if err != nil {
-				return err
-			}
-			if !sameTopology(current, plan.WaveConstraints) {
-				return fault.New(ErrPlanChanged, "The fleet placement changed. Review a new rollout plan")
-			}
-		}
-		if err := checkEngineHolds(ctx, tx.Tx, c.ID, plan); err != nil {
-			return err
-		}
-		if err := tx.StartApplying(ctx, c.ID, by.Actor, by.Via, record, now); err != nil {
-			return err
-		}
-		enqueued, err := tx.EnqueueCIStatusForChange(ctx, c.ID, store.CIStatusApplying, store.CIStatusEnqueueOpts{
-			ChangeURL: e.changeURL(c.ID),
-			Summary:   c.Summary,
-		}, now)
-		if err != nil {
-			return err
-		}
-		var touchedServices []string
-		for i := range items {
-			if items[i].ref.Kind == "service" && items[i].id != "" {
-				touchedServices = append(touchedServices, items[i].id)
-			}
-		}
-		supersededCI, err := tx.CIStatusEnqueueDiscardedForPlanned(ctx, touchedServices, c.ID, "Superseded by "+c.ID, e.changeURL, now)
-		if err != nil {
-			return err
-		}
-		enqueuedCI = enqueued || supersededCI
-		return nil
+			enqueuedCI = enqueued || supersededCI
+			return nil
+		})
 	})
 	if err != nil {
 		if e.previewCreds != nil {
@@ -8087,14 +8133,13 @@ func (e *Engine) pulledNewer(ctx context.Context, changeID string, items []item,
 			if err != nil {
 				return err
 			}
-			made, err := tx.AddRevision(ctx, store.NewRevision{
+			// The same spec on the same servers, with the digest a pull found: it
+			// changes nothing the fleet guard reads.
+			made, err := writeRevision(ctx, keepsServing(tx), store.NewRevision{
 				Kind: string(it.ref.Kind), Scope: it.ref.Scope, Name: it.ref.Name, ID: it.id, Number: number,
 				Spec: spec, ComposeSource: source, Change: changeID, Position: slices.IndexFunc(items, func(o item) bool { return o.id == it.id }), At: now, Uses: storeUses(e.usesOf(it, it.spec)),
-			})
+			}, true, it.servers, now)
 			if err != nil {
-				return err
-			}
-			if err := tx.PlaceRevision(ctx, made.ID, made.Revision, it.servers, now); err != nil {
 				return err
 			}
 			rev = made.Revision

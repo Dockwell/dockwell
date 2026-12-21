@@ -1427,6 +1427,13 @@ message TrafficPath {
   bool one_server = 662;
   // A restore holds provider work until an install admin resumes it (#1296).
   bool dns_work_held = 780;
+  // A change the fleet guard keeps refusing for this domain, by its summary, and
+  // why (ADR 0147): an automatic one it has refused, or a rollback that kept the
+  // servers in refused_server_ids, as taking them off would leave the domain with
+  // no server shown to serve it. Empty while there's none.
+  string refused_change = 825;
+  string refused_reason = 826;
+  repeated string refused_server_ids = 827;
 }
 
 // CertificateWait identifies the public address holding up a fleet renewal.
@@ -2164,6 +2171,12 @@ message TrafficIngress {
   bool stale = 7;
   // For TRAFFIC_PROBLEM_INGRESS, what its agent says.
   string message = 8;
+  // When it was last shown to serve the domain over IPv4 and over IPv6, by two
+  // looks of that family in a row within 15 s (ADR 0147). Unset while it isn't.
+  google.protobuf.Timestamp proven_ipv4_at = 821;
+  google.protobuf.Timestamp proven_ipv6_at = 822;
+  // Why it isn't shown to serve over a family it has an address of, in words.
+  string unproven_reason = 823;
 }
 
 // TrafficRoute is one route of a fleet domain.

@@ -142,7 +142,7 @@ type DNSRemovalGuard interface {
 // Fence every removed route before entering the revision body. On a busy
 // set, roll back and drop the engine lock before waiting, without replaying
 // any revision work. The lease deadline only applies to the guard.
-func (e *Engine) reviseWithDNSGuard(ctx context.Context, items []item, commit func(*store.RevisionTx) error) error {
+func (e *Engine) reviseWithDNSGuard(ctx context.Context, items []item, fence func(context.Context, *store.Tx) error, commit func(*store.RevisionTx) error) error {
 	guard, ok := e.publisher.(DNSRemovalGuard)
 	var removed []string
 	if ok {
@@ -157,6 +157,15 @@ func (e *Engine) reviseWithDNSGuard(ctx context.Context, items []item, commit fu
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		return e.db.Revise(ctx, func(tx *store.RevisionTx) error {
+			// The fleet guard's leases are still its own, or nothing is written;
+			// releasing them here lets the removal's handover below take them in
+			// this same transaction (ADR 0147).
+			if err := fence(wait, tx.Tx); err != nil {
+				if errors.Is(err, store.ErrDNSLease) {
+					return fault.New(ErrStale, "another change took a fleet domain's DNS records while this one was checked, so nothing changed. Apply it again")
+				}
+				return err
+			}
 			for _, id := range removed {
 				if err := guard.CheckDNSRemoval(wait, tx.Tx, id); err != nil {
 					if errors.Is(err, store.ErrDNSLease) {
