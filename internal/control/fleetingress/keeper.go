@@ -1535,16 +1535,22 @@ func (k *Keeper) Drain(ctx context.Context, ref resource.Ref, server string, rol
 	if !k.protectedReplica(replica) {
 		return nil, errors.New("legacy fleet traffic cannot be fenced, so the replica stays running. Complete the fleet address cutover and retry the change")
 	}
+	var leaving []Address
+	if k.Health != nil {
+		leaving = k.Health.Addresses(ref, server)
+		// A copy already gone, placed nowhere a route reads and with no address
+		// left, has nothing left to fence: as a Docker upgrade finds a replica the
+		// reconciler took off since its review (ADR 0147).
+		if len(leaving) == 0 && !slices.ContainsFunc(k.routesOf(replica.Environment, replica.Service), func(r Route) bool { return slices.Contains(r.Replicas, server) }) {
+			return func(bool) {}, nil
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
 	if preserve {
 		if err := k.checkDrainCoverage(ctx, replica); err != nil {
 			return nil, err
 		}
-	}
-	var leaving []Address
-	if k.Health != nil {
-		leaving = k.Health.Addresses(ref, server)
 	}
 	k.mu.Lock()
 	k.draining[replica]++

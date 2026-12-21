@@ -15,7 +15,6 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/resource/host"
-	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -58,7 +57,7 @@ func (h *Hub) ReadLabels(ctx context.Context) error {
 		if labels, err = loadLabels(ctx, tx, h.logger); err != nil {
 			return err
 		}
-		sched, err = loadScheduling(ctx, tx, h.logger, &h.drainsRead)
+		sched, err = loadScheduling(ctx, tx, h.logger, &h.drainsRead, h.Draining)
 		return err
 	}); err != nil {
 		return err
@@ -92,7 +91,7 @@ type scheduling struct {
 // loadScheduling reads each server's cordon from its host, and the servers each
 // applying change drains from its plan. A record the hub can't read is logged and
 // left out.
-func loadScheduling(ctx context.Context, tx *store.Tx, logger *slog.Logger, seen *drainsRead) (scheduling, error) {
+func loadScheduling(ctx context.Context, tx *store.Tx, logger *slog.Logger, seen *drainsRead, drainingNow func(context.Context, *store.Tx) (map[string]string, error)) (scheduling, error) {
 	out := scheduling{cordoned: map[string]bool{}, drains: map[string]string{}}
 	hosts, err := tx.ListKind(ctx, string(host.Kind))
 	if err != nil {
@@ -148,13 +147,16 @@ func loadScheduling(ctx context.Context, tx *store.Tx, logger *slog.Logger, seen
 			out.drains[s] = id
 		}
 	}
-	// A drain that runs replacement first drains its servers until each source
-	// comes off, after its own change has applied (ADR 0147).
-	tracked, err := revision.TrackedDrains(ctx, tx)
-	if err != nil {
-		logger.WarnContext(ctx, "can't read the drains waiting on a replacement, so their servers don't read as draining", slog.String("error", err.Error()))
+	// A drain leaves its server draining after its own change has applied,
+	// while copies come off it (ADR 0147).
+	var draining map[string]string
+	if drainingNow != nil {
+		var err error
+		if draining, err = drainingNow(ctx, tx); err != nil {
+			logger.WarnContext(ctx, "can't read which servers drain, so they don't read as draining", slog.String("error", err.Error()))
+		}
 	}
-	for s, id := range tracked {
+	for s, id := range draining {
 		if _, ok := out.drains[s]; !ok {
 			out.drains[s] = id
 		}

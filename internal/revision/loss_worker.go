@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"slices"
 	"time"
@@ -46,8 +45,8 @@ const fleetLossEvery = 15 * time.Second
 // s. Set it before the control plane runs.
 func (e *Engine) SetFleetLossEvery(d time.Duration) { e.lossEvery.Store(int64(d)) }
 
-// RunFleetLoss checks for eligible losses while the control plane serves, and
-// finishes drains that wait on a replacement.
+// RunFleetLoss reconciles replicas while the control plane serves: lost ones,
+// drained ones and surplus ones (ADR 0147).
 func (e *Engine) RunFleetLoss(ctx context.Context) {
 	started := e.now()
 	every := fleetLossEvery
@@ -62,16 +61,11 @@ func (e *Engine) RunFleetLoss(ctx context.Context) {
 			return
 		case <-ticker.C:
 			if err := e.checkFleetLoss(ctx, started); err != nil && ctx.Err() == nil {
-				e.logger.WarnContext(ctx, "could not check fleet loss recovery", "error", err)
+				e.logger.WarnContext(ctx, "could not move replicas towards what their services ask for", "error", err)
 			}
-			// A drain's replacements, once shown serving, let their sources go
-			// (ADR 0147).
-			if err := e.finishDrains(ctx); err != nil && ctx.Err() == nil {
-				e.logger.WarnContext(ctx, "could not finish draining replicas", "error", err)
-			}
-			// A reboot or an upgrade that waited on them goes on.
-			if err := e.resumeGated(ctx); err != nil && ctx.Err() == nil && !errors.Is(err, ErrPending) {
-				e.logger.WarnContext(ctx, "could not resume a change that waited for a replacement", "error", err)
+			// A restart that waited for a serving copy to come off goes on (ADR 0147).
+			if err := e.resumeServing(ctx); err != nil && ctx.Err() == nil {
+				e.logger.WarnContext(ctx, "could not go on with a restart that waited for a serving copy", "error", err)
 			}
 		}
 	}
@@ -79,7 +73,6 @@ func (e *Engine) RunFleetLoss(ctx context.Context) {
 
 type lossCandidate struct {
 	move    LossMove
-	edit    Edit
 	blocked string
 }
 
@@ -123,11 +116,35 @@ func (e *Engine) lossLive() map[string]Live {
 	return live
 }
 
+// checkFleetLoss is the worker's tick: it finds the copies on lost servers that
+// recovery may move, raises or resolves the alerts of those it can't, and runs
+// the reconciler over every service with them, a draining copy or a surplus
+// (ADR 0147).
 func (e *Engine) checkFleetLoss(ctx context.Context, started time.Time) error {
+	lost, candidates, live, err := e.lostCopies(ctx, started)
+	if err != nil {
+		return err
+	}
+	if err := e.resolveBlockedLossAlerts(ctx, live, candidates); err != nil {
+		return err
+	}
+	for i := range candidates {
+		if c := &candidates[i]; c.blocked != "" {
+			if err := e.recordLossAlert(ctx, &c.move, "", false); err != nil {
+				return err
+			}
+		}
+	}
+	return e.reconcile(ctx, lost)
+}
+
+// lostCopies are the copies on lost servers that recovery may move, by service
+// ID and server, and the candidates whose alerts the worker keeps.
+func (e *Engine) lostCopies(ctx context.Context, started time.Time) (map[string]map[string]*lostCopy, []lossCandidate, map[string]Live, error) {
 	now := e.now()
 	live := e.lossLive()
 	if len(live) < 2 || now.Sub(started) < minLossBound*time.Second {
-		return e.resolveBlockedLossAlerts(ctx, live, nil)
+		return nil, nil, live, nil
 	}
 	var sources []string
 	for server, l := range live {
@@ -138,12 +155,13 @@ func (e *Engine) checkFleetLoss(ctx context.Context, started time.Time) error {
 		}
 	}
 	if len(sources) == 0 {
-		return e.resolveBlockedLossAlerts(ctx, live, nil)
+		return nil, nil, live, nil
 	}
 	slices.Sort(sources)
 	e.warmPlaced(ctx, sources)
 
 	var candidates []lossCandidate
+	lost := map[string]map[string]*lostCopy{}
 	err := e.db.View(ctx, func(tx *store.Tx) error {
 		fleet, err := e.fleetOf(ctx, tx)
 		if err != nil {
@@ -178,7 +196,7 @@ func (e *Engine) checkFleetLoss(ctx context.Context, started time.Time) error {
 				}
 				svc, _ := it.current.(*spec.Service)
 				bound := policyForLoss(svc.GetPlacement(), pool, pools.GetPools())
-				if !lossAllowed(now, started, bound, server, fleet, live) || !e.qualifiesForLoss(ctx, tx, it, svc, server, bound) {
+				if !lossAllowed(now, started, bound, server, fleet, live) || !e.qualifiesForLoss(ctx, it, svc, server, bound) {
 					continue
 				}
 				m := LossMove{Source: server, ServiceID: it.id, Service: it.ref, Bound: bound, Since: live[server].LastSeen}
@@ -187,135 +205,36 @@ func (e *Engine) checkFleetLoss(ctx context.Context, started time.Time) error {
 				var why *scheduler.Refusal
 				source := serverNamesList(fleet, []string{server})
 				m.SourceName = source
+				c := lostCopy{edit: Edit{Ref: it.ref, Spec: it.current, Base: it.base, Leaving: []string{server}}}
 				switch {
 				case errors.As(err, &why):
 					m.Detail = fmt.Sprintf("%s is unreachable. %s has one fewer available replica. Add capacity in its placement or reconnect %s. %s", source, it.ref.Name, source, why.Message)
 					candidates = append(candidates, lossCandidate{move: m, blocked: why.Message})
 				case err != nil:
 					return err
-				case len(result.Add) == 0 && len(result.Remove) == 1:
-					// Its replacement runs already, beside it, as a refused recovery
-					// added it first (ADR 0147): only the copy goes.
-					m.Detail = fmt.Sprintf("%s was unreachable for at least %s. Its replica of %s comes off it, as a replacement runs elsewhere.",
-						source, human.Duration(time.Duration(bound)*time.Second), it.ref.Name)
-					candidates = append(candidates, lossCandidate{move: m, edit: Edit{Ref: it.ref, Spec: it.current, Base: it.base, Leaving: []string{server}}})
 				case len(result.Add) == 1 && len(result.Remove) == 1:
 					m.Target = result.Add[0].Server
 					m.TargetName = result.Add[0].Name
 					m.Detail = fmt.Sprintf("%s was unreachable for at least %s. %s moved from %s to %s. %s",
 						source, human.Duration(time.Duration(bound)*time.Second), it.ref.Name, source, result.Add[0].Name, result.Add[0].Reason)
-					candidates = append(candidates, lossCandidate{move: m, edit: Edit{Ref: it.ref, Spec: it.current, Base: it.base, Leaving: []string{server}}})
+					candidates = append(candidates, lossCandidate{move: m})
+				default:
+					m.Detail = fmt.Sprintf("%s was unreachable for at least %s. Its replica of %s comes off it, as enough others run elsewhere.",
+						source, human.Duration(time.Duration(bound)*time.Second), it.ref.Name)
+					candidates = append(candidates, lossCandidate{move: m})
+				}
+				if why == nil {
+					c.move = m
+					if lost[it.id] == nil {
+						lost[it.id] = map[string]*lostCopy{}
+					}
+					lost[it.id][server] = &c
 				}
 			}
 		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	if err := e.resolveBlockedLossAlerts(ctx, live, candidates); err != nil {
-		return err
-	}
-	for i := range candidates {
-		c := &candidates[i]
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if c.blocked != "" {
-			if err := e.recordLossAlert(ctx, &c.move, "", false); err != nil {
-				return err
-			}
-			continue
-		}
-		if _, online := e.agents.Agent(c.move.Source); online {
-			continue
-		}
-		p := Proposal{
-			Summary: "Replace lost replica of " + c.move.Service.Name, Actor: system.Actor, Via: system.Via,
-			Edits: []Edit{c.edit}, Drains: []string{c.move.Source}, LossMove: &c.move,
-			Notes: []Note{{Reason: "lost_replica", Ref: c.move.Service, Names: []string{c.move.SourceName, c.move.TargetName}, Message: c.move.Detail}},
-		}
-		sources := []string{c.move.Source}
-		if c.move.Target == "" {
-			// Its replacement runs already, beside the copy, as a refused recovery
-			// added it first: the copy goes once the guard lets it, and nothing is
-			// proposed until then (ADR 0147).
-			if err := e.takeOffReplaced(ctx, p, "loss", sources); err != nil && ctx.Err() == nil {
-				e.logger.WarnContext(ctx, "can't take a lost replica off yet", slog.String("service", c.move.Service.Name), slog.String("error", err.Error()))
-			}
-			continue
-		}
-		// The fleet guard refuses the move: the lost server's copy may be what a
-		// fleet domain is still served through. Its additive half goes first, the
-		// replacement beside the copy, which shrinks nothing; the copy goes in a
-		// change of its own once the guard lets it (ADR 0147).
-		outage, err := e.wouldRefuse(ctx, p.Edits)
-		if err != nil {
-			continue
-		}
-		if outage.Refused() {
-			e.fleetRefused(ctx, store.Change{Summary: p.Summary, Actor: SystemActor}, outage, system, "loss", sources)
-			if err := e.addReplacement(ctx, c); err != nil {
-				e.logger.WarnContext(ctx, "can't add the replacement of a lost replica beside it", slog.String("service", c.move.Service.Name), slog.String("error", err.Error()))
-			}
-			continue
-		}
-		plan, err := e.Propose(ctx, p)
-		if err != nil {
-			continue
-		} // an applying change or a more recent revision won
-		if plan.FleetOutage.Refused() {
-			_ = e.Discard(ctx, plan.Change, system)
-			continue
-		}
-		err = e.Start(ctx, plan.Change, system)
-		if err != nil && !errors.Is(err, ErrPending) {
-			_ = e.Discard(ctx, plan.Change, system)
-		}
-	}
-	return nil
-}
-
-// addReplacement runs a lost replica's replacement beside it, on the server the
-// scheduler chose, and leaves the lost server's copy placed: the first step of
-// replacement first, which takes nothing away (ADR 0147). The change tracks the
-// replacement in the transaction that places it, and the recovery the scheduler
-// plans again finds it there, and only takes the copy off.
-func (e *Engine) addReplacement(ctx context.Context, c *lossCandidate) error {
-	var ed Edit
-	var reps []Replacement
-	if err := e.db.View(ctx, func(tx *store.Tx) error {
-		it, err := e.lossService(ctx, tx, c.move.ServiceID)
-		if err != nil {
-			return err
-		}
-		if slices.Contains(it.placed, c.move.Target) {
-			return nil
-		}
-		ed, reps = replacementEdit(&it, []string{c.move.Source}, []string{c.move.Target}, false)
-		return nil
-	}); err != nil || reps == nil {
-		return err
-	}
-	p, err := e.Propose(ctx, Proposal{
-		Summary: "Add a replica of " + c.move.Service.Name + " beside its lost one", Actor: system.Actor, Via: system.Via, Edits: []Edit{ed}, Replaces: reps,
-		Notes: []Note{{
-			Reason: "lost_replica_kept", Ref: c.move.Service, Names: []string{c.move.SourceName, c.move.TargetName},
-			Message: fmt.Sprintf("%s's replica of %s stays placed until %s is back or the new one on %s serves its domains.", c.move.SourceName, c.move.Service.Name, c.move.SourceName, c.move.TargetName),
-		}},
-	})
-	if err != nil {
-		return err
-	}
-	if p.FleetOutage.Refused() {
-		_ = e.Discard(ctx, p.Change, system)
-		return nil
-	}
-	if err := e.Start(ctx, p.Change, system); err != nil && !errors.Is(err, ErrPending) {
-		_ = e.Discard(ctx, p.Change, system)
-		return err
-	}
-	return nil
+	return lost, candidates, live, err
 }
 
 func validateLossPlacement(move *LossMove, items []item) error {
@@ -411,20 +330,10 @@ func (e *Engine) recordLossAlert(ctx context.Context, move *LossMove, change str
 	})
 }
 
-func (e *Engine) qualifiesForLoss(ctx context.Context, tx *store.Tx, it item, svc *spec.Service, server string, bound uint32) bool {
-	// One replica more than asked for counts only as the replacement a refused
-	// recovery added beside the lost copy, tracked as such, which only takes the
-	// copy off now (ADR 0147).
-	want := int(svc.GetPlacement().GetReplicas())
+func (e *Engine) qualifiesForLoss(ctx context.Context, it item, svc *spec.Service, server string, bound uint32) bool {
+	// Whether it's one copy too many or too few is the reconciler's to read from
+	// placement (ADR 0147): what qualifies is the copy.
 	if bound < minLossBound || !slices.Contains(it.placed, server) {
-		return false
-	}
-	if len(it.placed) == want+1 {
-		r, ok := replacementOf(ctx, tx, it.id, server)
-		if !ok || r.Drain || !slices.Contains(it.placed, r.Target) {
-			return false
-		}
-	} else if len(it.placed) != want {
 		return false
 	}
 	intent := resource.RunIntent(svc)
@@ -475,7 +384,7 @@ func (e *Engine) resolveBlockedLossAlerts(ctx context.Context, live map[string]L
 			}
 			svc, _ := it.current.(*spec.Service)
 			bound := policyForLoss(svc.GetPlacement(), fleet[source].Labels["pool"], pools.GetPools())
-			if !e.qualifiesForLoss(ctx, tx, it, svc, a.ServerID, bound) {
+			if !e.qualifiesForLoss(ctx, it, svc, a.ServerID, bound) {
 				recovered = append(recovered, a.ID)
 			}
 		}

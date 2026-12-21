@@ -222,28 +222,45 @@ func (e *Engine) dockerTopologyIn(ctx context.Context, tx *store.Tx, p *Plan, pr
 	return constraints, nil
 }
 
-// expectedTopology is what the plan's reviewed topology becomes once each source
-// it waits on has come off, in a change of its own (ADR 0147): that server leaves
-// its service's rule, and a rule left on no server the plan restarts goes.
-func (p *Plan) expectedTopology() []*v1.WaveConstraint {
-	if !slices.ContainsFunc(p.Replaces, func(r Replacement) bool { return r.Hold }) {
-		return p.WaveConstraints
+// onlyLeftRestarting says now is reviewed but for copies that came off the
+// servers the plan restarts, as the reconciler takes them off a server whose
+// restart waits for them (ADR 0147): a service's rule may lose those servers,
+// or go where none of its copies is left on one, and nothing else may differ.
+func onlyLeftRestarting(now, reviewed []*v1.WaveConstraint, restarts []string) bool {
+	key := func(w *v1.WaveConstraint) string {
+		return w.GetKind() + "\x00" + w.GetScope() + "\x00" + w.GetName() + "\x00" + w.GetPath() + "\x00" + w.GetDatabaseId()
 	}
-	restarts := p.disruptiveServers()
-	var out []*v1.WaveConstraint
-	for _, w := range p.WaveConstraints {
-		next := proto.CloneOf(w)
-		for _, r := range p.Replaces {
-			if r.Hold && (w.GetKind() == string(serviceKind) || w.GetKind() == "primary") && w.GetScope() == r.Ref.Scope && w.GetName() == r.Ref.Name {
-				next.Servers = slices.DeleteFunc(next.Servers, func(s string) bool { return s == r.Source })
-			}
-		}
-		if w.GetKind() != "pool" && !slices.ContainsFunc(next.Servers, func(s string) bool { return slices.Contains(restarts, s) }) {
+	left := map[string]*v1.WaveConstraint{}
+	for _, w := range now {
+		left[key(w)] = w
+	}
+	for _, r := range reviewed {
+		k := key(r)
+		n, ok := left[k]
+		delete(left, k)
+		if ok && proto.Equal(n, r) {
 			continue
 		}
-		out = append(out, next)
+		if r.GetKind() != string(serviceKind) && r.GetKind() != "primary" {
+			return false
+		}
+		// Gone from the topology: none of its copies is on a server the plan
+		// restarts any more.
+		if !ok {
+			continue
+		}
+		rest := proto.CloneOf(n)
+		rest.Servers = r.GetServers()
+		if !proto.Equal(rest, r) {
+			return false
+		}
+		servers := n.GetServers()
+		if slices.ContainsFunc(servers, func(s string) bool { return !slices.Contains(r.GetServers(), s) }) ||
+			slices.ContainsFunc(r.GetServers(), func(s string) bool { return !slices.Contains(servers, s) && !slices.Contains(restarts, s) }) {
+			return false
+		}
 	}
-	return out
+	return len(left) == 0
 }
 
 func sameTopology(a, b []*v1.WaveConstraint) bool {
@@ -531,22 +548,26 @@ func (g *dockerGateError) Error() string { return g.note.Message }
 const dockerFresh = 2 * DefaultGateWait
 
 func (e *Engine) dockerGate(ctx context.Context, p *Plan, server string) error {
-	// The rules are as reviewed, or, once each source a replacement-first drain
-	// waited on has come off in its own change, as that leaves them (ADR 0147).
+	// A copy a fleet route sends to that the plan doesn't keep through the
+	// restart is waited for, at every dispatch, until the reconciler has taken it
+	// off (ADR 0147).
+	if why, err := e.holdsServingCopies(ctx, p, server); err != nil {
+		return err
+	} else if why != nil {
+		return &dockerGateError{why}
+	}
 	rules := p.WaveConstraints
 	checkPlacement := func() error {
 		now, err := e.dockerTopology(ctx, p, false)
 		if err != nil {
 			return err
 		}
-		switch expected := p.expectedTopology(); {
-		case sameTopology(now, p.WaveConstraints):
-			rules = p.WaveConstraints
-		case sameTopology(now, expected):
-			rules = expected
-		default:
+		if !sameTopology(now, p.WaveConstraints) && !onlyLeftRestarting(now, p.WaveConstraints, p.disruptiveServers()) {
 			return &dockerGateError{dockerNote("docker_placement", "Pool membership or service, database or ingress placement changed. Stop and review a new plan")}
 		}
+		// Availability is checked against placement as it is now: a copy that
+		// came off a server isn't waited for there (ADR 0147).
+		rules = now
 		return nil
 	}
 	if err := checkPlacement(); err != nil {

@@ -305,10 +305,7 @@ type Engine struct {
 	imageVolumes ImageVolumes
 	volumesRead  map[string]volumesRead
 	// drainsRead is what each change drains, by its ID, read once (ADR 0118).
-	drainsRead map[string][]string
-	// gated are the changes waiting, before a server restarts, for a
-	// replacement to serve and its source to come off (ADR 0147).
-	gated         map[string]bool
+	drainsRead    map[string][]string
 	replicaHealth ReplicaHealth
 	// replicaDrain takes a replica out of every ingress before a step stops it
 	// (SetReplicaDrain, ADR 0120), under pmu.
@@ -720,12 +717,9 @@ type Proposal struct {
 	previewStripSharedValues bool
 	LossMove                 *LossMove
 	FleetMove                *FleetMove
-	// Replaces are the replacements it adds beside their sources, which its
-	// commit tracks for the change that takes each source off (ADR 0147).
-	Replaces []Replacement
-	// Finishes is the drain whose source this change takes off, its second
-	// step, which an undo of the drain takes back with it (ADR 0147).
-	Finishes       string
+	// Reconciles says Dockwell proposes it to move copies towards what their
+	// services ask for: a drain's, a recovery's or a surplus's (ADR 0147).
+	Reconciles     bool
 	Summary        string // what it is for, in the actor's words
 	SummaryMessage *dockwellv1.ChangeSummary
 	// ClientSummaryMessage describes an API proposal and is checked against its edits.
@@ -876,11 +870,12 @@ type Plan struct {
 	FleetBuilds       []resource.FleetBuild        `json:",omitempty"`
 	LossMove          *LossMove                    `json:",omitempty"`
 	FleetMove         *FleetMove                   `json:",omitempty"`
-	// Replaces are the replacements it adds beside their sources, and
-	// Finishes the drain whose source it takes off (ADR 0147).
-	Replaces       []Replacement `json:",omitempty"`
-	Finishes       string        `json:",omitempty"`
-	Change         string        // the planned change's ID, to apply or discard
+	// Reconciles says Dockwell proposed it to move copies towards what their
+	// services ask for; Stays are the services that stay on a server it
+	// restarts, through the restart, as the person reviewed (ADR 0147).
+	Reconciles     bool           `json:",omitempty"`
+	Stays          []resource.Ref `json:",omitempty"`
+	Change         string         // the planned change's ID, to apply or discard
 	Summary        string
 	SummaryMessage *dockwellv1.ChangeSummary `json:",omitempty"`
 	Reverts        string                    // the change this undoes or rolls back, if any
@@ -1854,7 +1849,16 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	}
 	// What it would cost fleet domains, as reviewed: a plan that leaves one with no
 	// server shown to serve it in a family applies only with that accepted (ADR 0147).
-	if plan.FleetOutage, err = e.planFleetOutage(ctx, items, p.Removes); err != nil {
+	// What stays on a server it restarts is off while it does, which a person
+	// reviews as any outage (ADR 0147).
+	if plan.Stays, err = e.staysOn(ctx, plan, items); err != nil {
+		return nil, err
+	}
+	restarts, err := e.restartEdits(ctx, plan)
+	if err != nil {
+		return nil, err
+	}
+	if plan.FleetOutage, err = e.planFleetOutage(ctx, items, p.Removes, restarts); err != nil {
 		return nil, err
 	}
 	plan.Notes = append(plan.Notes, plan.FleetOutage.notes()...)
@@ -1982,7 +1986,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	plan.CatalogOrigin = p.CatalogOrigin
 	plan.PromotionRecovery = p.promotionRecovery
 	plan.Drains = slices.Clone(p.Drains)
-	plan.Replaces, plan.Finishes = slices.Clone(p.Replaces), p.Finishes
+	plan.Reconciles = p.Reconciles
 	if plan.Gains, err = e.gainsOf(ctx, items); err != nil {
 		return nil, err
 	}
@@ -5894,7 +5898,7 @@ func (e *Engine) rollBack(ctx context.Context, failed store.Change, edits []Edit
 	// would leave with no server shown to serve their domain stay as the failed
 	// change left them, and the rest rolls back (ADR 0147).
 	var kept []Note
-	outage, err := e.planFleetOutage(ctx, items, nil)
+	outage, err := e.planFleetOutage(ctx, items, nil, nil)
 	if err != nil {
 		return nil, err
 	} else if outage.Refused() {
@@ -6052,9 +6056,7 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	// What it drains, and where it gives replicas, are as reviewed (ADR 0118).
 	if asked != nil && asked.plan != nil {
 		plan.Drains, plan.Gains, plan.DrainSaw, plan.Defers = slices.Clone(asked.plan.Drains), slices.Clone(asked.plan.Gains), slices.Clone(asked.plan.DrainSaw), slices.Clone(asked.plan.Defers)
-		if !rollback {
-			plan.Replaces = slices.Clone(asked.plan.Replaces)
-		}
+		plan.Reconciles, plan.Stays = asked.plan.Reconciles, slices.Clone(asked.plan.Stays)
 	}
 	if plan.FleetMove != nil && !rollback {
 		if err := e.validateFleetMoveSteps(ctx, plan); err != nil {
@@ -6146,15 +6148,6 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	err = e.guardCommit(ctx, c, items, plan, reviewedOutage, by, func(ctx context.Context, fence func(context.Context, *store.Tx) error) error {
 		return e.reviseWithDNSGuard(ctx, items, fence, func(tx *store.RevisionTx) error {
 			gate := passed(tx)
-			// The replacements it places are tracked, and those it settles let
-			// go, in the transaction that writes its revisions (ADR 0147).
-			removed := ""
-			if plan.Removes != nil {
-				removed = plan.Removes.Server
-			}
-			if err := commitReplacements(ctx, tx.Tx, c, plan.Replaces, items, removed); err != nil {
-				return err
-			}
 			if create != nil {
 				if err := e.recordPlanned(ctx, tx, c, items); err != nil {
 					return err
@@ -7755,7 +7748,6 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	}
 
 	drainRecorded := false
-	gatedAt := ""
 	recordUnchanged := func(hosts bool) {
 		// Where a revision needed no step, the server already has it. So does one a
 		// pull found nothing newer on, where another server's pull made a revision
@@ -7793,27 +7785,6 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 				deferred[rest.server] = true
 			}
 			break
-		}
-		// A reboot or a Docker upgrade that drains replacement first waits, before
-		// any server restarts, until each source has come off through the fleet
-		// guard. It stays applying, and the worker that takes the sources
-		// off resumes it (ADR 0147).
-		if onHostAlone(q.step) && len(plan.Replaces) > 0 && !IsRollback(c) {
-			why, err := e.replacementsWait(ctx, c.ID, plan.Replaces)
-			if err != nil {
-				return err
-			}
-			if why == "" {
-				e.ungate(c.ID)
-			} else {
-				_, u := e.step(c.ID, q.index, StepWaiting, why)
-				waits = append(waits, u)
-				for _, rest := range queue[qi:] {
-					deferred[rest.server] = true
-				}
-				gatedAt = q.name
-				break
-			}
 		}
 		// A host gate can suspend this run before the post-loop bookkeeping.
 		// The drain is complete here, including replicas that needed no step.
@@ -7933,21 +7904,6 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		if err := e.recordLossAlert(ctx, move, c.ID, true); err != nil {
 			e.logger.WarnContext(ctx, "could not record fleet loss alert", "error", err)
 		}
-	}
-	if gatedAt != "" && len(pending) == 0 {
-		e.pmu.Lock()
-		if e.gated == nil {
-			e.gated = map[string]bool{}
-		}
-		e.gated[c.ID] = true
-		e.pmu.Unlock()
-		if e.recordProgress(ctx, c.ID) {
-			for _, u := range waits {
-				e.announce(c.ID, u)
-			}
-		}
-		e.logger.InfoContext(ctx, "a change waits for a replacement to serve before its server restarts", slog.String("change", c.ID), slog.String("server", gatedAt))
-		return fault.New(ErrPending, "%s restarts once each replacement serves and its replica there comes off", gatedAt)
 	}
 	if len(pending) > 0 {
 		if cutover {
@@ -8818,7 +8774,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 	// keeps its order and its wait for a server that's away (ADR 0118).
 	if planned != nil && planned.plan != nil {
 		plan.LossMove = planned.plan.LossMove
-		plan.Replaces = slices.Clone(planned.plan.Replaces)
+		plan.Reconciles, plan.Stays = planned.plan.Reconciles, slices.Clone(planned.plan.Stays)
 		plan.Drains, plan.Gains, plan.DrainSaw, plan.Defers = slices.Clone(planned.plan.Drains), slices.Clone(planned.plan.Gains), slices.Clone(planned.plan.DrainSaw), slices.Clone(planned.plan.Defers)
 	}
 	// A change that rolls out takes each server's step once: one that ended, as a
@@ -10163,7 +10119,7 @@ func (e *Engine) reverse(ctx context.Context, changeID string) ([]Edit, error) {
 			if err != nil {
 				return err
 			}
-			finished, err := onlyFinishedSince(ctx, tx, rev, latest, changeID)
+			finished, err := onlyReconciledSince(ctx, tx, rev, latest)
 			if err != nil {
 				return err
 			}
@@ -10213,10 +10169,11 @@ func (e *Engine) reverse(ctx context.Context, changeID string) ([]Edit, error) {
 	return edits, err
 }
 
-// onlyFinishedSince says each revision of rev's resource since rev, up to
-// latest, came from a change that finished drain changeID, its second step
-// (ADR 0147): the drain is undone whole, with them.
-func onlyFinishedSince(ctx context.Context, tx *store.Tx, rev *store.Revision, latest store.Resource, changeID string) (bool, error) {
+// onlyReconciledSince says each revision of rev's resource since rev, up to
+// latest, came from the reconciler moving copies towards what the service asks
+// for (ADR 0147): what a person changed is undone whole, with what followed
+// from it on its own.
+func onlyReconciledSince(ctx context.Context, tx *store.Tx, rev *store.Revision, latest store.Resource) (bool, error) {
 	if latest.Revision <= rev.Revision || latest.ID != rev.ID {
 		return false, nil
 	}
@@ -10229,7 +10186,13 @@ func onlyFinishedSince(ctx context.Context, tx *store.Tx, rev *store.Revision, l
 		if err != nil {
 			return false, err
 		}
-		if p := readPlan(c); p == nil || p.plan == nil || p.plan.Finishes != changeID {
+		// A rollback of the reconciler's own change is its too.
+		if IsRollback(c) {
+			if c, err = tx.GetChange(ctx, c.Reverts); err != nil {
+				return false, err
+			}
+		}
+		if p := readPlan(c); p == nil || p.plan == nil || !p.plan.Reconciles {
 			return false, nil
 		}
 	}

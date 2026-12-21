@@ -72,15 +72,15 @@ func (h *Handler) PlanDockerUpgrade(ctx context.Context, req *connect.Request[v1
 		}
 	}
 	var drains []string
-	var replaces []revision.Replacement
 	if m.Drain || m.CheckDrain {
 		h.engine.WarmDrain(ctx, ids)
 		var moves []revision.Edit
 		var notes []revision.Note
 		if len(ids) > 0 {
 			// Replacement first where the fleet guard would refuse a move: the
-			// upgrade of a server waits for each source there to come off (ADR 0147).
-			moves, notes, replaces, err = h.engine.RebootDrainEdits(ctx, ids)
+			// upgrade of a server waits until no copy a fleet route sends to is
+			// left there but what the plan keeps through it (ADR 0147).
+			moves, notes, err = h.engine.RebootDrainEdits(ctx, ids)
 			if err != nil {
 				return nil, h.rpcError(ctx, err)
 			}
@@ -108,7 +108,7 @@ func (h *Handler) PlanDockerUpgrade(ctx context.Context, req *connect.Request[v1
 	if len(edits) == 0 {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New(strings.Join(refused, ". ")), "docker_unavailable")
 	}
-	proposal := revision.Proposal{Drains: drains, Replaces: replaces, Summary: strings.TrimSpace(m.Summary), Actor: who.Actor, Via: who.Via, Edits: edits, Notes: set.notes, Rollout: set.rollout}
+	proposal := revision.Proposal{Drains: drains, Summary: strings.TrimSpace(m.Summary), Actor: who.Actor, Via: who.Via, Edits: edits, Notes: set.notes, Rollout: set.rollout}
 	if proposal.Summary == "" {
 		proposal.SummaryMessage = changesummary.New(changesummary.UpgradeDocker, map[string]string{"servers": set.on(""), "version": to})
 		proposal.Summary = changesummary.English(proposal.SummaryMessage)

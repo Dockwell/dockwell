@@ -614,9 +614,9 @@ func TestARebootWaitsForItsReplacementThroughTheGuard(t *testing.T) {
 	if err := ms.applyWithPasskey(t, ch); err != nil {
 		t.Fatal(err)
 	}
-	waitChange(t, ms.person, ch.GetId(), "the reboot to wait for web to serve from hz-1", func(c *dockwellv1.Change) bool {
+	waitChange(t, ms.person, ch.GetId(), "the reboot to wait for web to come off move-2", func(c *dockwellv1.Change) bool {
 		return slices.ContainsFunc(c.GetSteps(), func(st *dockwellv1.StepProgress) bool {
-			return st.GetState() == dockwellv1.StepState_STEP_STATE_WAITING && st.GetMessage() == "Waiting for web to serve from hz-1"
+			return st.GetState() == dockwellv1.StepState_STEP_STATE_WAITING && strings.HasPrefix(st.GetMessage(), "Waiting for web to come off move-2")
 		})
 	})
 	both := sortedStrings(ms.server, ms.second)
@@ -664,4 +664,57 @@ func TestARebootWaitsForItsReplacementThroughTheGuard(t *testing.T) {
 	if ms.boots.reboots != 1 {
 		t.Errorf("move-2 was asked to restart %d times, want once", ms.boots.reboots)
 	}
+}
+
+// A reboot of the one server a pinned app a fleet route sends to runs on is
+// reviewed as an outage: its plan is refused, applying it without the plan's
+// code is refused, and the server restarts only once the person stops serving
+// anyway, the pinned copy the plan's own acknowledged exception (the re-check's
+// pinned reboot).
+func TestAPinnedRebootIsAnAcknowledgedOutage(t *testing.T) {
+	const domain, name = "pinned.example.com", "pinned"
+	ms, statuses := guardedFleet(t, func(srv *Server) {
+		srv.changes.SetDockerChecks(
+			func(context.Context, string, string, []string) bool { return true },
+			func(context.Context, resource.Ref, string) bool { return true },
+		)
+	})
+	apply(t, ms.person, propose(t, ms.person, "Run web", &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: "service", Scope: ms.env, Name: "web"},
+		Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Service{Service: &resourcev1.Service{
+			Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "ghcr.io/acme/shop:1.4"}},
+		}}},
+		Servers: []string{ms.second},
+	}))
+	ms.seedLiveFleetDomainOnCloudflare(t, name, domain)
+	statuses.serve(ms.env, name, true, ms.server, ms.second)
+	ms.look(t)
+	res, err := ms.person.PlanReboot(t.Context(), connect.NewRequest(&dockwellv1.PlanRebootRequest{ServerIds: []string{ms.second}, Drain: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := res.Msg.GetChange()
+	if !ch.GetPlan().GetFleetOutage() {
+		t.Fatalf("rebooting the only server of a pinned fleet app planned as fine: %v", ch.GetPlan().GetNotes())
+	}
+	if err := ms.applyWithPasskey(t, ch); err == nil || !strings.Contains(err.Error(), "Stop serving anyway") {
+		t.Fatalf("the reboot applied without its code: %v", err)
+	}
+	ms.boots.mu.Lock()
+	early := ms.boots.reboots
+	ms.boots.mu.Unlock()
+	if early != 0 {
+		t.Fatal("move-2 restarted though the reboot was refused")
+	}
+	fp := ch.GetPlan().GetFingerprint()
+	if _, err := ms.person.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{
+		Id: ch.GetId(), Fingerprint: fp, Proof: rootProof(t, ms.b, ch), AcceptFleetOutage: fp[:8],
+	})); err != nil {
+		t.Fatalf("stopping serving anyway: %v", err)
+	}
+	waitChange(t, ms.person, ch.GetId(), "move-2 to restart once the outage was accepted", func(*dockwellv1.Change) bool {
+		ms.boots.mu.Lock()
+		defer ms.boots.mu.Unlock()
+		return ms.boots.reboots > 0
+	})
 }

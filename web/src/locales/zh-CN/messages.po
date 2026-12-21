@@ -2433,6 +2433,9 @@ msgstr "为 {name} 添加免费测试地址"
 msgid "Add a replica of {name} beside its lost one"
 msgstr "在丢失的副本旁为 {name} 添加一个副本"
 
+msgid "Add a replica of {name} to drain {server}"
+msgstr "添加 {name} 的副本以排空 {server}"
+
 msgid "Add a {engine} replica on {server}"
 msgstr "在 {server} 上添加 {engine} 副本"
 
@@ -3185,6 +3188,9 @@ msgstr "将 {count} 个网站切换到 PHP {php}"
 
 msgid "Take over ufw on {name}"
 msgstr "接管 {name} 上的 ufw 规则"
+
+msgid "Take the extra replica of {name} off {server}"
+msgstr "将 {name} 的多余副本从 {server} 移除"
 
 msgid "Turn off DNSSEC before moving {domain} DNS"
 msgstr "在迁移 {domain} 的 DNS 前关闭 DNSSEC"
@@ -15754,6 +15760,9 @@ msgstr "面板域名将暂时无法访问。请通过 localhost:7600 使用验�
 msgid "Volumes use local storage. The build cache stays and builds wait."
 msgstr "卷使用本地存储。构建缓存会保留，构建将等待。"
 
+msgid "Waiting for {name} to come off {peer}, once another server is shown serving it"
+msgstr "等待 {name} 从 {peer} 移除，待另一台服务器被证明在为其提供服务"
+
 msgid "Waits for its database lease"
 msgstr "等待数据库租约"
 
@@ -17953,6 +17962,9 @@ msgstr "它以特权模式运行，可使用服务器上的所有设备和能力
 msgid "It runs on its schedule, and whenever someone runs it now. Whatever it runs, it runs with everything root can do there."
 msgstr "它按计划运行，也会在有人立即运行时运行。无论运行什么，它都拥有 root 在那里的全部权限。"
 
+msgid "It runs on more servers than it asks for."
+msgstr "它运行的服务器数量多于所要求的数量。"
+
 msgid "It runs through the Compose project {project}. Until Dockwell changes its image, anything done to it in 1Panel acts on this container. After that, 1Panel shows it in error, as it can't find the container. Leave that as it is: Start, Rebuild, Upgrade or editing its settings there starts a second copy, on the same folders and under the same name. Don't uninstall it in 1Panel, at either point: that deletes {where}, which holds what this service mounts."
 msgstr "它通过 Compose 项目 {project} 运行。在 Dockwell 更换它的镜像之前，在 1Panel 中对它的任何操作都会作用于这个容器。更换之后，1Panel 会显示它出错，因为找不到这个容器。不要理会这个状态：在那里启动、重建、升级或编辑其设置都会启动第二个副本，使用相同的目录和相同的名称。无论何时都不要在 1Panel 中卸载它：那会删除 {where}，其中保存着此服务挂载的内容。"
 
@@ -17995,14 +18007,14 @@ msgstr "它的环境变量会加密后一同进入 Dockwell。任何计划或日
 msgid "Its last reading says so. Applying this stops before it moves, with nothing changed."
 msgstr "这是它最近一次读数显示的。应用此更改会在迁移前停止，不做任何更改。"
 
-msgid "Its new replica on {target} is shown serving its domains."
-msgstr "它在 {target} 上的新副本已被证明在为其域名提供服务。"
+msgid "Its leaving replica comes off once that one is shown serving its domains."
+msgstr "待该副本被证明在为其域名提供服务后，它正在离开的副本会被移除。"
 
 msgid "Its replica on {source} stays until the new one is shown serving its domains."
 msgstr "它在 {source} 上的副本会保留，直到新副本被证明在为其域名提供服务。"
 
-msgid "Its replica on {source} stays."
-msgstr "它在 {source} 上的副本保留。"
+msgid "Its replicas on {target} are shown serving its domains."
+msgstr "它在 {target} 上的副本已被证明在为其域名提供服务。"
 
 msgid "Its volumes are backed up first"
 msgstr "它的卷会先备份"
@@ -18389,6 +18401,9 @@ msgstr "去掉覆盖所有地址的范围，它才能封禁任何人。"
 
 msgid "Take {service} off {source}"
 msgstr "将 {service} 从 {source} 移除"
+
+msgid "Take {service}'s extra replica off {server}"
+msgstr "将 {service} 的多余副本从 {server} 移除"
 
 msgid "Takes away {names}"
 msgstr "移除 {names}"
@@ -19282,14 +19297,14 @@ msgstr "{server} 的代理版本过旧，无法检查 {app} 能否连到 {databa
 msgid "{server}'s records are written once it serves {domain} with its certificate."
 msgstr "{server} 使用证书为 {domain} 提供服务后，其记录才会写入。"
 
-msgid "{service} comes off {target} again"
-msgstr "{service} 再次从 {target} 移除"
-
 msgid "{service} gets its own fleet address on each server it runs on."
 msgstr "{service} 在它运行的每台服务器上都有自己的集群地址。"
 
 msgid "{service} starts on {target}, then comes off {source}"
 msgstr "{service} 先在 {target} 上启动，再从 {source} 移除"
+
+msgid "{service} starts on {where} first"
+msgstr "{service} 先在 {where} 上启动"
 
 msgid "{source} keeps the old volumes for 7 days"
 msgstr "{source} 将旧卷保留 7 天"

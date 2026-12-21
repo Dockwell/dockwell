@@ -141,6 +141,10 @@ type Hub struct {
 	now    func() time.Time
 	// drainsRead is what each applying change drains, read once (ADR 0118).
 	drainsRead drainsRead
+	// Draining reads which servers drain, beyond a change that applies: a
+	// drain whose copies still come off its server (ADR 0147). Set it before
+	// the hub runs.
+	Draining func(context.Context, *store.Tx) (map[string]string, error)
 
 	// saving keeps a server's proofs landing in the order they were weighed. It's
 	// taken before mu, and held across a write to the store, which mu never is.
@@ -213,7 +217,7 @@ func New(ctx context.Context, db *store.DB, logger *slog.Logger) (*Hub, error) {
 		if err != nil {
 			return err
 		}
-		sched, err := loadScheduling(ctx, tx, logger, &h.drainsRead)
+		sched, err := loadScheduling(ctx, tx, logger, &h.drainsRead, h.Draining)
 		if err != nil {
 			return err
 		}

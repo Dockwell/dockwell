@@ -472,8 +472,8 @@ func TestARefusedRecoveryAddsOnceAndRetriesOnlyTheRemoval(t *testing.T) {
 		if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_A", "srv_B"}) {
 			t.Fatalf("placed on %v", got)
 		}
-		if strings.Contains(logged.String(), "can't add the replacement") {
-			t.Errorf("retried the additive half: %s", logged.String())
+		if strings.Contains(logged.String(), "can't move a replica") {
+			t.Errorf("retried a step it couldn't take: %s", logged.String())
 		}
 		adds := 0
 		if err := db.View(ctx, func(tx *store.Tx) error {
@@ -501,9 +501,9 @@ func TestARefusedRecoveryAddsOnceAndRetriesOnlyTheRemoval(t *testing.T) {
 	})
 }
 
-// One replica more than asked for is taken off a lost server only where it's a
-// tracked replacement: an extra replica for any other reason isn't.
-func TestAnUntrackedExtraReplicaIsntRecovered(t *testing.T) {
+// A copy on a lost server beyond what the service asks for comes off with no
+// replacement: enough others run (ADR 0147, by reconciliation).
+func TestALostCopyBeyondWhatsAskedComesOff(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		e, f, db := setupFleet(t, b, map[string]float64{"srv_A": 0.8, "srv_B": 0.5, "srv_C": 0.2})
 		ctx := t.Context()
@@ -529,8 +529,8 @@ func TestAnUntrackedExtraReplicaIsntRecovered(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.Wait()
-		if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_A", "srv_B"}) {
-			t.Fatalf("an untracked extra replica was taken for a replacement: %v", got)
+		if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_B"}) {
+			t.Fatalf("the lost copy beyond what web asks for stayed, or was replaced: %v", got)
 		}
 	})
 }

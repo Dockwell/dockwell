@@ -561,6 +561,17 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     "k",
     ([, name = ""], i18n) => i18n._(msg`Add a replica of ${name} beside its lost one`),
   ],
+  // The reconciler's own steps (ADR 0147).
+  [
+    /^Add a replica of (\S+) to drain (.+)$/,
+    "k",
+    ([, name = "", server = ""], i18n) => i18n._(msg`Add a replica of ${name} to drain ${server}`),
+  ],
+  [
+    /^Take the extra replica of (\S+) off (.+)$/,
+    "k",
+    ([, name = "", server = ""], i18n) => i18n._(msg`Take the extra replica of ${name} off ${server}`),
+  ],
   // A drain's second step, once its replacement is shown serving (ADR 0147).
   [
     /^Finish draining (.+?): take (\S+) off it$/,

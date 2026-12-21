@@ -2438,6 +2438,9 @@ msgstr "Add a free test address to {name}"
 msgid "Add a replica of {name} beside its lost one"
 msgstr "Add a replica of {name} beside its lost one"
 
+msgid "Add a replica of {name} to drain {server}"
+msgstr "Add a replica of {name} to drain {server}"
+
 msgid "Add a {engine} replica on {server}"
 msgstr "Add a {engine} replica on {server}"
 
@@ -3190,6 +3193,9 @@ msgstr "Switch {count} websites to PHP {php}"
 
 msgid "Take over ufw on {name}"
 msgstr "Take over ufw on {name}"
+
+msgid "Take the extra replica of {name} off {server}"
+msgstr "Take the extra replica of {name} off {server}"
 
 msgid "Turn off DNSSEC before moving {domain} DNS"
 msgstr "Turn off DNSSEC before moving {domain} DNS"
@@ -15759,6 +15765,9 @@ msgstr "The panel domain goes offline. Connect through localhost:7600 with a cod
 msgid "Volumes use local storage. The build cache stays and builds wait."
 msgstr "Volumes use local storage. The build cache stays and builds wait."
 
+msgid "Waiting for {name} to come off {peer}, once another server is shown serving it"
+msgstr "Waiting for {name} to come off {peer}, once another server is shown serving it"
+
 msgid "Waits for its database lease"
 msgstr "Waits for its database lease"
 
@@ -17958,6 +17967,9 @@ msgstr "It runs in privileged mode, which gives it every device and capability o
 msgid "It runs on its schedule, and whenever someone runs it now. Whatever it runs, it runs with everything root can do there."
 msgstr "It runs on its schedule, and whenever someone runs it now. Whatever it runs, it runs with everything root can do there."
 
+msgid "It runs on more servers than it asks for."
+msgstr "It runs on more servers than it asks for."
+
 msgid "It runs through the Compose project {project}. Until Dockwell changes its image, anything done to it in 1Panel acts on this container. After that, 1Panel shows it in error, as it can't find the container. Leave that as it is: Start, Rebuild, Upgrade or editing its settings there starts a second copy, on the same folders and under the same name. Don't uninstall it in 1Panel, at either point: that deletes {where}, which holds what this service mounts."
 msgstr "It runs through the Compose project {project}. Until Dockwell changes its image, anything done to it in 1Panel acts on this container. After that, 1Panel shows it in error, as it can't find the container. Leave that as it is: Start, Rebuild, Upgrade or editing its settings there starts a second copy, on the same folders and under the same name. Don't uninstall it in 1Panel, at either point: that deletes {where}, which holds what this service mounts."
 
@@ -18000,14 +18012,14 @@ msgstr "Its environment comes into Dockwell with it, sealed. No plan or log show
 msgid "Its last reading says so. Applying this stops before it moves, with nothing changed."
 msgstr "Its last reading says so. Applying this stops before it moves, with nothing changed."
 
-msgid "Its new replica on {target} is shown serving its domains."
-msgstr "Its new replica on {target} is shown serving its domains."
+msgid "Its leaving replica comes off once that one is shown serving its domains."
+msgstr "Its leaving replica comes off once that one is shown serving its domains."
 
 msgid "Its replica on {source} stays until the new one is shown serving its domains."
 msgstr "Its replica on {source} stays until the new one is shown serving its domains."
 
-msgid "Its replica on {source} stays."
-msgstr "Its replica on {source} stays."
+msgid "Its replicas on {target} are shown serving its domains."
+msgstr "Its replicas on {target} are shown serving its domains."
 
 msgid "Its volumes are backed up first"
 msgstr "Its volumes are backed up first"
@@ -18394,6 +18406,9 @@ msgstr "Take out the range that covers everything for it to ban anyone."
 
 msgid "Take {service} off {source}"
 msgstr "Take {service} off {source}"
+
+msgid "Take {service}'s extra replica off {server}"
+msgstr "Take {service}'s extra replica off {server}"
 
 msgid "Takes away {names}"
 msgstr "Takes away {names}"
@@ -19287,14 +19302,14 @@ msgstr "{server}'s agent is too old to check whether {app} reaches {database}"
 msgid "{server}'s records are written once it serves {domain} with its certificate."
 msgstr "{server}'s records are written once it serves {domain} with its certificate."
 
-msgid "{service} comes off {target} again"
-msgstr "{service} comes off {target} again"
-
 msgid "{service} gets its own fleet address on each server it runs on."
 msgstr "{service} gets its own fleet address on each server it runs on."
 
 msgid "{service} starts on {target}, then comes off {source}"
 msgstr "{service} starts on {target}, then comes off {source}"
+
+msgid "{service} starts on {where} first"
+msgstr "{service} starts on {where} first"
 
 msgid "{source} keeps the old volumes for 7 days"
 msgstr "{source} keeps the old volumes for 7 days"

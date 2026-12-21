@@ -425,7 +425,15 @@ func (e *Engine) runDocker(ctx context.Context, c store.Change, p *Plan) error {
 					}
 					var release func()
 					if dispatch && !u.Transaction.KeepsRunning {
-						f, err := e.dockerDrain(life, p.WaveConstraints, s.Server)
+						// The fence reads placement as it is at dispatch: a copy the
+						// reconciler took off since review isn't there to drain
+						// (ADR 0147).
+						rules, err := e.dockerTopology(life, p, false)
+						if err != nil {
+							drainErr, waitIndex = err, i
+							break
+						}
+						f, err := e.dockerDrain(life, rules, s.Server)
 						if err != nil {
 							drainErr, waitIndex = err, i
 							break

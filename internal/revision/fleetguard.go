@@ -296,12 +296,13 @@ func (e *Engine) guarded(removal *Removal) bool {
 	return e.fleetProver != nil && (removal == nil || !removal.Compromised)
 }
 
-// planFleetOutage is what planning a change says of fleet domains.
-func (e *Engine) planFleetOutage(ctx context.Context, items []item, removal *Removal) (*FleetOutage, error) {
+// planFleetOutage is what planning a change says of fleet domains, with more:
+// what it takes off servers without editing a service, as a restart does.
+func (e *Engine) planFleetOutage(ctx context.Context, items []item, removal *Removal, more []FleetEdit) (*FleetOutage, error) {
 	if !e.guarded(removal) {
 		return nil, nil
 	}
-	edits := fleetEdits(items)
+	edits := append(fleetEdits(items), more...)
 	if len(edits) == 0 {
 		return nil, nil
 	}
@@ -380,12 +381,17 @@ func (e *Engine) guardCommit(ctx context.Context, c store.Change, items []item, 
 	if !e.guarded(plan.Removes) {
 		return commit(ctx, func(context.Context, *store.Tx) error { return nil })
 	}
-	edits := fleetEdits(items)
+	// What stays on a server it restarts is off while it does (ADR 0147).
+	restarts, err := e.restartEdits(ctx, plan)
+	if err != nil {
+		return err
+	}
+	edits := append(fleetEdits(items), restarts...)
 	if len(edits) == 0 {
 		return commit(ctx, func(context.Context, *store.Tx) error { return nil })
 	}
 	var refused, judged *FleetOutage
-	err := e.fleetProver.Hold(ctx, edits, func(ctx context.Context, judge func(context.Context, *store.Tx) (*FleetOutage, error)) error {
+	err = e.fleetProver.Hold(ctx, edits, func(ctx context.Context, judge func(context.Context, *store.Tx) (*FleetOutage, error)) error {
 		return commit(ctx, func(ctx context.Context, tx *store.Tx) error {
 			outage, err := judge(ctx, tx)
 			if err != nil {
@@ -450,6 +456,9 @@ type FleetRefusal struct {
 	// domain commits.
 	Kept      bool     `json:",omitempty"`
 	ServerIDs []string `json:",omitempty"`
+	// Routes are the domain's routes, by ID, as it was refused: the domain it's
+	// of, which a hostname made again by other routes isn't (ADR 0147).
+	Routes []string `json:",omitempty"`
 }
 
 // FleetRefusalAlertAfter is how long an automatic change is refused before
@@ -522,7 +531,12 @@ func (e *Engine) changeRefusals(ctx context.Context, change func(map[string]Flee
 				return err
 			}
 			for k := range m {
-				if !served[strings.ToLower(m[k].Domain)] {
+				r := m[k]
+				if len(r.Routes) == 0 {
+					r.Routes = served[strings.ToLower(r.Domain)]
+					m[k] = r
+				}
+				if !r.of(served) {
 					delete(m, k)
 				}
 			}
@@ -537,6 +551,9 @@ func (e *Engine) changeRefusals(ctx context.Context, change func(map[string]Flee
 		b, err := json.Marshal(m)
 		if err != nil {
 			return err
+		}
+		if was, err := tx.GetSetting(ctx, fleetRefusalsSetting); err == nil && string(was) == string(b) || errors.Is(err, store.ErrNotFound) && len(m) == 0 {
+			return nil
 		}
 		return tx.PutSetting(ctx, fleetRefusalsSetting, b)
 	})
@@ -570,14 +587,13 @@ func (e *Engine) fleetRefused(ctx context.Context, c store.Change, outage *Fleet
 // the same servers off one of those domains, and every kept rollback's of them.
 // A refusal of another domain, or of another change, keeps its clock.
 func (e *Engine) fleetPassed(ctx context.Context, outage *FleetOutage, kind string, servers []string) {
-	if outage == nil || len(outage.Touched) == 0 {
-		return
-	}
 	servers = sortedCopy(servers)
+	// Every commit purges the refusals of domains whose routes are gone, as
+	// changeRefusals does, whatever it touched.
 	err := e.changeRefusals(ctx, func(m map[string]FleetRefusal) {
 		for k := range m {
 			r := m[k]
-			if !slices.ContainsFunc(outage.Touched, func(d string) bool { return strings.EqualFold(d, r.Domain) }) {
+			if outage == nil || !slices.ContainsFunc(outage.Touched, func(d string) bool { return strings.EqualFold(d, r.Domain) }) {
 				continue
 			}
 			if r.Kept || r.Kind == kind && slices.Equal(r.ServerIDs, servers) {
@@ -628,7 +644,7 @@ func (e *Engine) servedRefusals(ctx context.Context) (map[string]FleetRefusal, e
 		}
 		served, err := e.routeDomains(ctx, tx)
 		for k := range m {
-			if !served[strings.ToLower(m[k].Domain)] {
+			if r := m[k]; len(r.Routes) > 0 && !r.of(served) || len(r.Routes) == 0 && len(served[strings.ToLower(r.Domain)]) == 0 {
 				delete(m, k)
 			}
 		}
@@ -687,13 +703,21 @@ func routeDomain(ed FleetEdit) string {
 	return rt.GetDomain()
 }
 
-// routeDomains are the domains routes answer for now, lowercased.
-func (e *Engine) routeDomains(ctx context.Context, tx *store.Tx) (map[string]bool, error) {
+// of says the refusal is still of a domain served: one of the routes it was
+// refused for still answers for its hostname.
+func (r FleetRefusal) of(served map[string][]string) bool {
+	now := served[strings.ToLower(r.Domain)]
+	return slices.ContainsFunc(r.Routes, func(id string) bool { return slices.Contains(now, id) })
+}
+
+// routeDomains are the routes that answer for each domain now, by ID, the
+// domains lowercased.
+func (e *Engine) routeDomains(ctx context.Context, tx *store.Tx) (map[string][]string, error) {
 	rows, err := tx.ListKind(ctx, string(routeKind))
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]bool{}
+	out := map[string][]string{}
 	for i := range rows {
 		if rows[i].Spec == nil {
 			continue
@@ -703,7 +727,8 @@ func (e *Engine) routeDomains(ctx context.Context, tx *store.Tx) (map[string]boo
 			return nil, err
 		}
 		if rt, ok := it.current.(*resourcev1.Route); ok && rt.GetDomain() != "" {
-			out[strings.ToLower(rt.GetDomain())] = true
+			d := strings.ToLower(rt.GetDomain())
+			out[d] = append(out[d], rows[i].ID)
 		}
 	}
 	return out, nil
