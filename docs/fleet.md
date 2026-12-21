@@ -389,6 +389,18 @@ In **Integrations**, find **DigitalOcean Droplets** and choose **Connect Digital
 - When removing a server, select **Delete at DigitalOcean too** to delete it after evacuation. This also deletes its local disks and backups stored only there. Snapshots made from it stay at DigitalOcean and are still billed; the plan counts them. A server you remove but keep at DigitalOcean stays on **Servers**, under **Kept outside the fleet**, with what it's billed and **Delete at DigitalOcean**.
 - Viewers see that a create needs review, not its candidates, addresses, tags or prices.
 
+## Create servers at Vultr
+
+In **Integrations**, find **Vultr** and choose **Connect Vultr** ([ADR 0146](adr/0146-servers-at-digitalocean-and-vultr.md)). Enter an API key. A key reaches the whole Vultr account, so use a Vultr user with a policy for compute instances, and under **API access control** in Vultr allow only the addresses the sheet lists (**Copy addresses** copies them). Vultr has no scopes to read, so the sheet shows creating, deleting and tagging servers as not checked. A key refused from an address you haven't allowed says which addresses to allow.
+
+- Vultr has no account ID. A new key must read every server Dockwell recorded there; while there's none, the plan shows the account's name and email for you to confirm.
+- On **Servers**, choose **Create on Vultr**. Pick a region, a plan of at least 2 vCPU, 2 GB and 20 GB, and Ubuntu or Debian, Ubuntu 24.04 first. The plan lists Vultr's monthly price; Vultr bills from creation while the instance exists, stopped or not. Dockwell never keeps or logs the root password Vultr returns.
+- A lost create, a deletion Vultr hasn't confirmed, and **Delete at Vultr too** work as at DigitalOcean. Snapshots made at Vultr stay, and are still billed.
+
+### When a key is revoked
+
+If the key a provider's servers were made with is revoked or can no longer read them, an install admin can open the provider's card in **Integrations** and select **Retire what Dockwell can't check** while replacing the key or disconnecting. Retiring deletes and adopts nothing: it closes Dockwell's records of those servers, says they may still exist and be billed, and keeps an alert up for 7 days. Each retired server stays on **Servers** as **Retired, may still be billed**, with **Check at <provider>**, until a key for the same account finds it gone.
+
 ## Not yet
 
 - Returning a pair on its own when an endpoint is behind NAT, shared with another peer, or open to any source. For now, choose **Switch to** on the pair.
