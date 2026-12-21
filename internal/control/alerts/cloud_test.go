@@ -29,6 +29,10 @@ func TestACloudServerNeedingReviewHoldsFromTheStoresTime(t *testing.T) {
 		failed := attempted.Add(30 * time.Minute)
 		if err := db.Update(ctx, func(tx *store.Tx) error {
 			for _, a := range []store.CloudAsset{
+				{ResourceID: "fen_unsure", Kind: "fleet.entry", Name: "shop.example.com", Provider: "digitalocean", AttemptedAt: attempted, State: "unsure"},
+				{ResourceID: "fen_cleanup", Kind: "fleet.entry", Name: "app.example.com", Provider: "digitalocean", FailedAt: failed, State: "cleanup"},
+				{ResourceID: "fen_retired/2", Kind: "fleet.entry", Name: "old.example.com", Provider: "digitalocean", ExpiresAt: time.Now().Add(-time.Hour), State: "retired"},
+				{ResourceID: "fen_old/2", Kind: "fleet.entry", Name: "expired.example.com", Provider: "digitalocean", ExpiresAt: time.Now().Add(-8 * 24 * time.Hour), State: "retired"},
 				{ResourceID: "csv_lost", ChangeID: "chg_1", Marker: "dw-1", Kind: "cloud.server", Name: "web-4", Location: "fra1", Provider: "digitalocean", AttemptedAt: attempted, State: "unsure"},
 				{ResourceID: "csv_left", ChangeID: "chg_2", Marker: "dw-2", Kind: "cloud.server", Name: "web-5", Location: "fra1", Provider: "digitalocean", ProviderKey: "502", ProviderClaim: "502", ExpiresAt: expired, FailedAt: failed, State: "cleanup"},
 				{ResourceID: "csv_retired", ChangeID: "chg_5", Marker: "dw-5", Kind: "cloud.server", Name: "web-8", Location: "fra", Provider: "vultr", ExpiresAt: time.Now().Add(-time.Hour).UTC().Truncate(time.Millisecond), State: "retired"},
@@ -46,12 +50,21 @@ func TestACloudServerNeedingReviewHoldsFromTheStoresTime(t *testing.T) {
 		}
 		for restart := range 2 {
 			got, err := (&signals{e: &Evaluator{DB: db}}).cloudNeedsReview(ctx)
-			if err != nil || len(got) != 4 {
+			if err != nil || len(got) != 7 {
 				t.Fatalf("findings after %d restarts: %+v, %v", restart, got, err)
 			}
 			byThing := map[string]finding{}
 			for _, f := range got {
 				byThing[f.thing] = f
+			}
+			if f := byThing["cloud:fen_unsure"]; !f.since.Equal(attempted) || !strings.Contains(f.title, "reserved IP") {
+				t.Errorf("lost reserved IP: %+v", f)
+			}
+			if f := byThing["cloud:fen_cleanup"]; !f.since.Equal(failed) || f.path != "/servers" {
+				t.Errorf("reserved IP cleanup: %+v", f)
+			}
+			if f := byThing["cloud:fen_retired/2"]; !strings.Contains(f.detail, "billed") {
+				t.Errorf("retirement: %+v", f)
 			}
 			if f := byThing["cloud:csv_lost"]; f.verdict != holds || !f.since.Equal(attempted) || f.title != "DigitalOcean didn't say whether it created web-4" || f.path != "/servers" {
 				t.Errorf("the lost create: %+v", f)

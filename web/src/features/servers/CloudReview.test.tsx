@@ -77,6 +77,46 @@ describe("cloud servers that need review (ADR 0146)", () => {
     expect(within(sheet).getByRole("button", { name: "Review deletion" })).toBeInTheDocument();
   });
 
+  it("keeps unknown, retired and unassigned reserved IPs distinct", async () => {
+    const user = userEvent.setup();
+    const domain = "shop.example.com";
+    const u = { provider: "digitalocean", domain, name: domain };
+    renderAt("/servers", {
+      servers: {
+        ...servers(),
+        listCloudReview: () => ({
+          entries: [{ provider: "digitalocean", name: domain }],
+          unresolved: [
+            {
+              ...u,
+              receipt: "fen_old/4",
+              failure: "Retired at DigitalOcean. Check whether 203.0.113.9 is still billed.",
+            },
+            {
+              ...u,
+              receipt: "fen_lost",
+              candidates: [{ id: "203.0.113.10" }, { id: "203.0.113.11", holder: "web-1" }],
+            },
+            {
+              ...u,
+              receipt: "fen_offline",
+              domain: "offline.example.com",
+              failure: "Unavailable",
+              candidates: [{ id: "203.0.113.12" }],
+            },
+          ],
+        }),
+      },
+    });
+    await screen.findByText("203.0.113.9 may still be billed at DigitalOcean.");
+    expect(screen.getByText("DigitalOcean couldn't be read. Check the account before reviewing.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    const sheet = await screen.findByRole("dialog");
+    expect(within(sheet).getByText("203.0.113.10 · Unassigned")).toBeInTheDocument();
+    expect(within(sheet).getByText("203.0.113.11 on web-1")).toBeInTheDocument();
+    expect(within(sheet).queryByText(/203\.0\.113\.12/)).not.toBeInTheDocument();
+  });
+
   it("gives someone below an admin a count, and never reads what an admin reviews", async () => {
     const listCloudReview = vi.fn(() => review);
     renderAt("/servers", {
@@ -150,7 +190,7 @@ describe("billed servers stay in view until DigitalOcean confirms them gone (ADR
 });
 
 describe("DigitalOcean on Integrations (ADR 0146)", () => {
-  it("asks for a custom-scoped token, lists the 11 scopes to copy, and links to make one", async () => {
+  it("asks for a custom-scoped token, lists the 16 scopes to copy, and links to make one", async () => {
     const user = userEvent.setup();
     renderAt("/settings/integrations", {
       servers: { listCloudAccounts: () => ({ providers: [{ provider: "digitalocean", connected: false }] }) },
@@ -161,7 +201,7 @@ describe("DigitalOcean on Integrations (ADR 0146)", () => {
     const sheet = await screen.findByRole("dialog", { name: "Connect DigitalOcean" });
     expect(within(sheet).getByText("Use a custom-scoped token")).toBeInTheDocument();
     for (const scope of DIGITALOCEAN_SCOPES) expect(within(sheet).getByText(scope)).toBeInTheDocument();
-    expect(within(sheet).getAllByRole("listitem")).toHaveLength(11);
+    expect(within(sheet).getAllByRole("listitem")).toHaveLength(16);
     expect(within(sheet).getByRole("button", { name: "Copy scopes" })).toBeInTheDocument();
     expect(within(sheet).getByRole("link", { name: "Make a token" })).toHaveAttribute(
       "href",

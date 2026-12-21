@@ -63,14 +63,16 @@ type Manager struct {
 	// addresses to close manual-DNS compromised-server alerts once DNS moves off
 	// the detached/removed entry and removed server (ADR 0138, V3). Nil uses
 	// dnsproviders.LookupPublicAddresses (1.1.1.1, 8.8.8.8, 9.9.9.9).
-	LookupPublic    func(ctx context.Context, domain string) ([]string, error)
-	Logger          *slog.Logger
-	entryOperations sync.Map
-	targetChecks    sync.Map
-	budget          requestBudget
-	doBudget        doBudget
-	vultrBudget     vultrBudget
-	entryDrain      time.Duration
+	LookupPublic       func(ctx context.Context, domain string) ([]string, error)
+	Logger             *slog.Logger
+	entryOperations    sync.Map
+	probingAddress     sync.Map
+	targetChecks       sync.Map
+	budget             requestBudget
+	doBudget           doBudget
+	vultrBudget        vultrBudget
+	entryDrain         time.Duration
+	entryProbeInterval time.Duration
 }
 
 func (m *Manager) provider(token string) Provider {
@@ -676,6 +678,9 @@ func (m *Manager) namedAsset(ctx context.Context, kind resource.Kind, name strin
 			return err
 		}
 		a, err = tx.CloudAsset(ctx, row.ID)
+		if err == nil && kind == cloud.EntryKind && store.HistoricalEntry(a.State) {
+			return store.ErrNotFound
+		}
 		return err
 	})
 	return row, a, err

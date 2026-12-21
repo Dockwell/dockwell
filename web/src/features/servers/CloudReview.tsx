@@ -7,6 +7,7 @@ import { Button, Callout, Icon, Sheet } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
+import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useDnsProviders } from "../dns/dns";
@@ -73,6 +74,61 @@ export function CloudReviewRows({ provider, inFleet }: { provider: string; inFle
     <>
       {(review.data?.unresolved ?? []).map((u) => {
         const name = u.name;
+        if (u.domain) {
+          const domain = u.domain;
+          // A retired receipt can share its domain with a new live entry.
+          // Never link its billing warning to the new entry's actions.
+          if (u.failure.startsWith("Retired")) {
+            const ip = u.failure.match(/(?:[0-9]+\.){3}[0-9]+/)?.[0];
+            return (
+              <Callout key={u.receipt} tone="warning" title={t`${domain} was retired at ${title}`}>
+                {ip ? t`${ip} may still be billed at DigitalOcean.` : t`An unassigned address can still be billed.`}
+              </Callout>
+            );
+          }
+          const entry = review.data?.entries.find((e) => e.name === domain);
+          const ip = entry?.addresses[0];
+          if (entry?.cleanupNeeded || entry?.needsReview || u.deleting.length > 0)
+            return (
+              <Callout
+                key={u.receipt}
+                tone="warning"
+                title={t`Reserved IP for ${domain}`}
+                actions={
+                  entry &&
+                  !u.deleting.length && (
+                    <RouterButtonLink to="/domains" search={{ traffic: domain }}>
+                      {entry.cleanupNeeded ? t`Review deletion` : t`Review`}
+                    </RouterButtonLink>
+                  )
+                }
+              >
+                {ip ? t`${ip} may still be billed at DigitalOcean.` : t`DigitalOcean hasn't confirmed deletion.`}
+              </Callout>
+            );
+          return (
+            <Callout
+              key={u.receipt}
+              tone="warning"
+              title={t`Review the reserved IP create for ${domain}`}
+              actions={
+                u.failure ? (
+                  <Button size="sm" onClick={refresh}>
+                    <Trans>Check again</Trans>
+                  </Button>
+                ) : (
+                  <Button size="sm" onClick={() => setResolving(u)}>
+                    <Trans>Review</Trans>
+                  </Button>
+                )
+              }
+            >
+              {u.failure
+                ? t`DigitalOcean couldn't be read. Check the account before reviewing.`
+                : t`An unassigned address can still be billed.`}
+            </Callout>
+          );
+        }
         if (u.deleting.length > 0) {
           const list = u.deleting.join(", ");
           if (held)
@@ -236,7 +292,9 @@ function ResolveSheet({
       }
     >
       <fieldset className="cloud-fields">
-        <legend className="dw-field-label">{t`Servers with its tag at ${title}`}</legend>
+        <legend className="dw-field-label">
+          {create.domain ? t`Reserved IPs at DigitalOcean` : t`Servers with its tag at ${title}`}
+        </legend>
         {create.candidates.length === 0 && <p className="dw-text-caption">{t`None found yet.`}</p>}
         {create.candidates.map((c) => {
           const id = c.id;
@@ -253,9 +311,9 @@ function ResolveSheet({
                 }
               />
               <span>
-                {t`ID ${id}`}
+                {create.domain ? (c.holder ? t`${id} on ${c.holder}` : t`${id} · Unassigned`) : t`ID ${id}`}
                 {made ? ` · ${made}` : ""}
-                {c.ipv4 ? ` · ${c.ipv4}` : ""}
+                {!create.domain && c.ipv4 ? ` · ${c.ipv4}` : ""}
               </span>
             </label>
           );

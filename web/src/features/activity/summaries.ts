@@ -713,6 +713,22 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     ([, name = ""], i18n) => i18n._(msg`Use ${name} for every project`),
   ],
   [/^Connect Hetzner Cloud$/, "", (_, i18n) => i18n._(msg`Connect Hetzner Cloud`)],
+  [
+    /^Add a reserved IP at DigitalOcean for (\S+)$/,
+    "d",
+    ([, domain = ""], i18n) => i18n._(msg`Add a reserved IP at DigitalOcean for ${domain}`),
+  ],
+  [
+    /^Use servers' own records for (\S+)$/,
+    "d",
+    ([, domain = ""], i18n) => i18n._(msg`Use servers' own records for ${domain}`),
+  ],
+  [/^Keep (\S+) on (\S+)$/, "ww", ([, ip = "", holder = ""], i18n) => i18n._(msg`Keep ${ip} on ${holder}`)],
+  [
+    /^Resolve the reserved IP create for (\S+)$/,
+    "d",
+    ([, domain = ""], i18n) => i18n._(msg`Resolve the reserved IP create for ${domain}`),
+  ],
   [/^Connect DigitalOcean$/, "", (_, i18n) => i18n._(msg`Connect DigitalOcean`)],
   [/^Connect Vultr$/, "", (_, i18n) => i18n._(msg`Connect Vultr`)],
   [

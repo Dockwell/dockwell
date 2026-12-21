@@ -150,7 +150,7 @@ service ChangeService {
     };
   }
 
-  // PlanFleetEntry prepares a change for review before writing to Hetzner.
+  // PlanFleetEntry prepares a change for review before writing to the provider.
   rpc PlanFleetEntry(PlanFleetEntryRequest) returns (PlanFleetEntryResponse) {
     option (dockwell.v1.effect) = EFFECT_PLAN;
     option (dockwell.v1.min_role) = NEEDS_ADMIN;
@@ -4316,6 +4316,12 @@ message PlanFleetEntryRequest {
   string load_balancer_type = 4;
   bool floating_ip = 5;
   bool remove = 6;
+  // Empty keeps the original Hetzner entry.
+  string provider = 830;
+  // Stop managing the address without deleting it on removal.
+  bool keep_address = 831;
+  // The server whose assignment the admin reviewed.
+  string accept_holder = 832;
 }
 
 // PlanFleetEntryResponse carries the fleet entry plan for review.

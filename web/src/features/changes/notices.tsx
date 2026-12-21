@@ -1027,6 +1027,8 @@ export function useRisks(plan: Plan | undefined, applied = false, options?: Risk
         record_unreadable: t`Dockwell can't read its records at the DNS provider.`,
         record_unresolved: t`A write to its records hasn't been answered yet.`,
         no_address: t`No other server has an address of that family.`,
+        entry_unknown: t`Dockwell cannot verify the reserved IP holder at DigitalOcean.`,
+        entry_busy: t`No other proven server has room for the DigitalOcean reserved IP.`,
         no_target: t`No server left eligible for its Hetzner entry is shown to serve it.`,
         released: t`Dockwell stops keeping its records, so no server can be shown to serve it.`,
         uncertain: t`Dockwell can't tell whether its records are live, and no other server is shown to serve it.`,
@@ -1311,6 +1313,39 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     const key = `note-${i}`;
     const name = note.resource?.name ?? "";
     switch (note.reason) {
+      case "reserved_ip_price":
+        return {
+          key,
+          title: t`DigitalOcean lists a reserved IP as free while it's assigned to a Droplet, and $5.00 a month while it isn't. It's billed until Dockwell deletes it.`,
+        };
+      case "reserved_ip_risk":
+        return {
+          key,
+          title: t`DigitalOcean gives a reserved IP no name or tag. If it's deleted outside Dockwell and the same address is reserved again in this account, Dockwell can't tell them apart.`,
+        };
+      case "reserved_ip_traffic":
+        return {
+          key,
+          title: t`IPv4 visitors reach one server through the reserved IP. IPv6 visitors keep their direct records. Moving it to another server can interrupt IPv4 connections.`,
+        };
+      case "reserved_ip_move": {
+        const [from, to] = note.names;
+        return {
+          key,
+          title: t`The reserved IP moves from ${from} to ${to} as this applies. IPv4 visitors may get no answer until DigitalOcean finishes the move.`,
+        };
+      }
+      case "reserved_ip_keep":
+      case "reserved_ip_delete": {
+        const [ip] = note.names;
+        return {
+          key,
+          title:
+            note.reason === "reserved_ip_keep"
+              ? t`Restore healthy direct records and wait 60 s. ${ip} stays at DigitalOcean. It's billed $5.00 a month while it isn't assigned to a Droplet.`
+              : t`Restore healthy direct records, wait 60 s for cached lookups, then unassign and delete ${ip} at DigitalOcean.`,
+        };
+      }
       case "drain_events": {
         const [host, ...sources] = note.names;
         const what =

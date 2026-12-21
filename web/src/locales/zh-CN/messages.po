@@ -2430,6 +2430,9 @@ msgstr "添加 Dockwell 自带的应用目录，跟随 {branch}"
 msgid "Add a free test address to {name}"
 msgstr "为 {name} 添加免费测试地址"
 
+msgid "Add a reserved IP at DigitalOcean for {domain}"
+msgstr "为 {domain} 在 DigitalOcean 添加预留 IP"
+
 msgid "Add a {engine} replica on {server}"
 msgstr "在 {server} 上添加 {engine} 副本"
 
@@ -2765,6 +2768,9 @@ msgstr "{name} 的副本保持原位"
 msgid "Keep the changes made to {name} outside Dockwell"
 msgstr "保留在 Dockwell 之外对 {name} 所做的更改"
 
+msgid "Keep {ip} on {holder}"
+msgstr "将 {ip} 保留在 {holder} 上"
+
 msgid "Keep {project}'s new owner password"
 msgstr "保存 {project} 的新所有者密码"
 
@@ -2950,6 +2956,9 @@ msgstr "更换 DigitalOcean 令牌"
 
 msgid "Replace the Vultr API key"
 msgstr "更换 Vultr API 密钥"
+
+msgid "Resolve the reserved IP create for {domain}"
+msgstr "处理为 {domain} 创建预留 IP 的请求"
 
 msgid "Resolve {name}'s create at DigitalOcean"
 msgstr "处理 {name} 在 DigitalOcean 的创建"
@@ -3263,6 +3272,9 @@ msgstr "使用 Compose 模板 {name}"
 
 msgid "Use automatic certificate for {domain}"
 msgstr "为 {domain} 使用自动证书"
+
+msgid "Use servers' own records for {domain}"
+msgstr "为 {domain} 使用服务器自己的记录"
 
 msgid "Use the pool's policy for {name}"
 msgstr "{name} 使用资源池的策略"
@@ -3585,6 +3597,9 @@ msgstr "审核入口移除计划"
 
 msgid "Turn off DNSSEC"
 msgstr "关闭 DNSSEC"
+
+msgid "Use servers' own records"
+msgstr "使用服务器自己的记录"
 
 #. placeholder {0}: batch.joinableUnjoined
 msgid "{0, plural, one {Add # domain to move} other {Add # domains to move}}"
@@ -16351,11 +16366,17 @@ msgstr "在 Vultr"
 msgid "Cloudflare"
 msgstr "Cloudflare"
 
+msgid "Create a reserved IP for {name}"
+msgstr "为 {name} 创建预留 IP"
+
 msgid "Create the Hetzner entry for {name}"
 msgstr "为 {name} 创建 Hetzner 入口"
 
 msgid "Create {name} at {providerName}"
 msgstr "在 {providerName} 创建 {name}"
+
+msgid "Created a reserved IP for {name}"
+msgstr "已为 {name} 创建预留 IP"
 
 msgid "Created the Hetzner entry for {name}"
 msgstr "已为 {name} 创建 Hetzner 入口"
@@ -16486,6 +16507,12 @@ msgstr "在 {providerName} 处理 {name} 未确认的创建"
 msgid "Resolved {name}'s lost create at {providerName}"
 msgstr "已在 {providerName} 处理 {name} 未确认的创建"
 
+msgid "Restore direct DNS for {name}"
+msgstr "恢复 {name} 的直接 DNS 记录"
+
+msgid "Restored direct DNS for {name}"
+msgstr "已恢复 {name} 的直接 DNS 记录"
+
 msgid "Set {name} to {to} at Cloudflare"
 msgstr "在 Cloudflare 将 {name} 设为 {to}"
 
@@ -16506,6 +16533,12 @@ msgstr "在 {providerName} 关闭 {target} 的 DNSSEC"
 
 msgid "Turned off DNSSEC for {target} at {providerName}"
 msgstr "已在 {providerName} 关闭 {target} 的 DNSSEC"
+
+msgid "Update the reserved IP for {name}"
+msgstr "更新 {name} 的预留 IP"
+
+msgid "Updated the reserved IP for {name}"
+msgstr "已更新 {name} 的预留 IP"
 
 msgid "Vultr"
 msgstr "Vultr"
@@ -17682,6 +17715,12 @@ msgstr "请先部署 {writtenBy} 再恢复，或者改为恢复转储。"
 msgid "Developers can publish names in {zones} and prove the names they publish there by DNS."
 msgstr "开发者可以在 {zones} 发布域名，并通过 DNS 验证自己在其中发布的域名。"
 
+msgid "DigitalOcean gives a reserved IP no name or tag. If it's deleted outside Dockwell and the same address is reserved again in this account, Dockwell can't tell them apart."
+msgstr "DigitalOcean 不为预留 IP 设置名称或标签。如果有人在 Dockwell 之外删除了地址，又在同一账户中重新预留了这个地址，Dockwell 无法区分两者。"
+
+msgid "DigitalOcean lists a reserved IP as free while it's assigned to a Droplet, and $5.00 a month while it isn't. It's billed until Dockwell deletes it."
+msgstr "根据 DigitalOcean 的标价，预留 IP 分配给 Droplet 时免费，未分配时每月收费 5.00 美元。计费持续到 Dockwell 删除该地址为止。"
+
 msgid "Docker cleanup permanently removes the selected Docker artifacts"
 msgstr "Docker 清理将永久删除所选 Docker 对象"
 
@@ -17693,6 +17732,9 @@ msgstr "Dockwell 无法在 DNS 服务商处读取其记录。"
 
 msgid "Dockwell can't tell whether its records are live, and no other server is shown to serve it."
 msgstr "Dockwell 无法判断其记录是否生效，且没有其他服务器被证明在为它提供服务。"
+
+msgid "Dockwell cannot verify the reserved IP holder at DigitalOcean."
+msgstr "Dockwell 无法验证 DigitalOcean 上预留 IP 所属的服务器。"
 
 msgid "Dockwell checks public DNS and proves the certificate by HTTP on every ingress."
 msgstr "Dockwell 会检查公共 DNS，并通过每台入口服务器上的 HTTP 验证证书。"
@@ -17822,6 +17864,9 @@ msgstr "健康检查恢复，路由可重新提供此工作负载的服务。"
 
 msgid "Health checks resume and routes can serve the workload again. Dependent apps keep running."
 msgstr "健康检查将恢复，路由可重新转发流量。依赖此工作负载的应用继续运行。"
+
+msgid "IPv4 visitors reach one server through the reserved IP. IPv6 visitors keep their direct records. Moving it to another server can interrupt IPv4 connections."
+msgstr "IPv4 访客通过预留 IP 访问一台服务器。IPv6 访客仍使用直接记录。将地址移到另一台服务器可能会中断 IPv4 连接。"
 
 msgid "If a backup fails, the upgrade stops there, with nothing else done. Undoing this puts the old version back, but not what the new one changed in its data: restore the backup for that."
 msgstr "如果备份失败，升级会就此停止，不做其他操作。撤销会恢复旧版本，但不会恢复新版本对数据的改动：如需恢复数据，请恢复备份。"
@@ -18107,6 +18152,9 @@ msgstr "备库确认同步复制后，已提交的写入不会丢失。每次写
 msgid "No login or address limit found on the old proxy"
 msgstr "在旧代理上未发现登录或地址限制"
 
+msgid "No other proven server has room for the DigitalOcean reserved IP."
+msgstr "其他已验证的服务器均无空位接收 DigitalOcean 预留 IP。"
+
 msgid "No other server has an address of that family."
 msgstr "没有其他服务器拥有该地址族的地址。"
 
@@ -18231,6 +18279,12 @@ msgstr "用 {taken} 的转储替换 {server} 上的 {name}"
 
 msgid "Restarts only container {id} on this server"
 msgstr "仅重启此服务器上的容器 {id}"
+
+msgid "Restore healthy direct records and wait 60 s. {ip} stays at DigitalOcean. It's billed $5.00 a month while it isn't assigned to a Droplet."
+msgstr "恢复健康服务器的直接记录并等待 60 秒。{ip} 将保留在 DigitalOcean，未分配给 Droplet 时每月收费 5.00 美元。"
+
+msgid "Restore healthy direct records, wait 60 s for cached lookups, then unassign and delete {ip} at DigitalOcean."
+msgstr "恢复健康服务器的直接记录，等待 60 秒使缓存过期，然后在 DigitalOcean 取消分配并删除 {ip}。"
 
 msgid "Restore {which}, from {when}, from Backups after this."
 msgstr "完成后请在“备份”中恢复 {which}，创建于 {when}。"
@@ -18488,6 +18542,9 @@ msgstr "仍可提升副本。请为应用配置专用缓存账号，或将应用
 
 msgid "The registry can accept another write between the final check and publication."
 msgstr "从最后检查到发布期间，其他发布者仍可写入此标签。"
+
+msgid "The reserved IP moves from {from} to {to} as this applies. IPv4 visitors may get no answer until DigitalOcean finishes the move."
+msgstr "应用时，预留 IP 将从 {from} 移至 {to}。在 DigitalOcean 完成迁移之前，IPv4 访客可能收不到响应。"
 
 msgid "The resulting reboot setting stays in effect without Dockwell management"
 msgstr "此重启设置继续生效，Dockwell 将停止管理"
@@ -23034,6 +23091,9 @@ msgstr "提供商操作已继续"
 msgid "Replace 192.0.2.1 with the control server's address in pdns.conf."
 msgstr "请将 pdns.conf 中的 192.0.2.1 替换为控制服务器的地址。"
 
+msgid "Reserved IP for {name} at DigitalOcean"
+msgstr "{name} 在 DigitalOcean 上的预留 IP"
+
 msgid "Resume provider work"
 msgstr "继续提供商操作"
 
@@ -26243,6 +26303,57 @@ msgstr "经 Dockwell 的隧道"
 msgid "through {tunnel}"
 msgstr "经 {tunnel}"
 
+msgid "Add a reserved IP"
+msgstr "添加预留 IP"
+
+msgid "Can't tell at DigitalOcean"
+msgstr "无法确认 DigitalOcean 上的状态"
+
+msgid "Check the reserved IP setup on the Servers page."
+msgstr "请在服务器页面查看预留 IP 的设置。"
+
+msgid "Delete the reserved IP"
+msgstr "删除预留 IP"
+
+msgid "DigitalOcean lists reserved IPv4 as free while assigned and $5.00 a month while unassigned."
+msgstr "根据 DigitalOcean 的标价，预留 IPv4 在已分配时免费，未分配时每月收费 5.00 美元。"
+
+msgid "Dockwell can't read where {ip} is."
+msgstr "Dockwell 无法读取 {ip} 的分配情况。"
+
+msgid "Keep it at DigitalOcean"
+msgstr "保留在 DigitalOcean"
+
+msgid "Keep it on {holder}"
+msgstr "保留在 {holder} 上"
+
+msgid "Moving to {holder}"
+msgstr "正在移至 {holder}"
+
+msgid "Needs review"
+msgstr "需要审查"
+
+msgid "No server here can take {ip}."
+msgstr "这里没有服务器可接收 {ip}。"
+
+msgid "Reaches no server"
+msgstr "未连接到任何服务器"
+
+msgid "Review entry"
+msgstr "查看入口计划"
+
+msgid "{ip} costs $5.00 a month while unassigned."
+msgstr "{ip} 未分配时每月收费 5.00 美元。"
+
+msgid "{ip} may still be billed at DigitalOcean."
+msgstr "DigitalOcean 可能仍在对 {ip} 收费。"
+
+msgid "{ip} moved at DigitalOcean without Dockwell."
+msgstr "有人在 Dockwell 之外更改了 {ip} 在 DigitalOcean 上的分配。"
+
+msgid "{ip} on {holder}"
+msgstr "{ip} 位于 {holder}"
+
 msgid "A shared certificate"
 msgstr "一张共享证书"
 
@@ -26671,6 +26782,9 @@ msgstr "{span} 后可关闭 DNSSEC · {at}"
 
 msgid "Destination nameservers"
 msgstr "目标域名服务器"
+
+msgid "DigitalOcean reserved IP"
+msgstr "DigitalOcean 预留 IP"
 
 msgid "Direct DNS carries traffic until the Hetzner Cloud entry is ready."
 msgstr "在 Hetzner Cloud 入口就绪之前，流量仍由直连 DNS 承载。"
@@ -30669,6 +30783,9 @@ msgstr "升级代理"
 msgid "A server it made is billed until it's deleted."
 msgstr "它创建的服务器在删除前会持续计费。"
 
+msgid "An unassigned address can still be billed."
+msgstr "未分配的地址仍可能产生费用。"
+
 msgid "Billed by {title} while it exists."
 msgstr "存在期间由 {title} 计费。"
 
@@ -30690,6 +30807,12 @@ msgstr "正在 {title} 删除 {list}。"
 msgid "Deleting {name}'s servers at {title} is paused after the restore"
 msgstr "恢复后，{name} 在 {title} 的服务器删除已暂停"
 
+msgid "DigitalOcean couldn't be read. Check the account before reviewing."
+msgstr "无法读取 DigitalOcean 的信息。请先检查账户，再进行审核。"
+
+msgid "DigitalOcean hasn't confirmed deletion."
+msgstr "DigitalOcean 尚未确认删除。"
+
 msgid "ID {id}"
 msgstr "ID {id}"
 
@@ -30705,6 +30828,12 @@ msgstr "需要管理员审核"
 msgid "None found yet."
 msgstr "尚未找到。"
 
+msgid "Reserved IP for {domain}"
+msgstr "{domain} 的预留 IP"
+
+msgid "Reserved IPs at DigitalOcean"
+msgstr "DigitalOcean 上的预留 IP"
+
 msgid "Resolve {name}'s create"
 msgstr "处理 {name} 的创建"
 
@@ -30714,6 +30843,9 @@ msgstr "已停用，可能仍在计费"
 msgid "Review closing it"
 msgstr "查看关闭计划"
 
+msgid "Review the reserved IP create for {domain}"
+msgstr "审查为 {domain} 创建预留 IP 的请求"
+
 msgid "Servers with its tag at {title}"
 msgstr "{title} 上带有其标签的服务器"
 
@@ -30722,6 +30854,16 @@ msgstr "曾尝试从 {attempts} 加入"
 
 msgid "{count} at {title}"
 msgstr "{title} 上 {count} 项"
+
+msgid "{domain} was retired at {title}"
+msgstr "{domain} 已在 {title} 停用"
+
+#. placeholder {0}: c.holder
+msgid "{id} on {0}"
+msgstr "{id} 位于 {0}"
+
+msgid "{id} · Unassigned"
+msgstr "{id} · 未分配"
 
 msgid "{kept} at {title}, billed there"
 msgstr "{title} 上 {kept} 台，在那里计费"
@@ -32592,9 +32734,6 @@ msgstr "正在读取 Hetzner 目录"
 
 msgid "Reading the {title} catalog"
 msgstr "正在读取 {title} 目录"
-
-msgid "Review entry"
-msgstr "查看入口计划"
 
 msgid "Review pool"
 msgstr "审核服务器池"

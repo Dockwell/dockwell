@@ -10,6 +10,7 @@ import (
 
 	api "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/agentapi"
+	"github.com/dockwell/dockwell/internal/control/fleetguard"
 	"github.com/dockwell/dockwell/internal/control/fleetingress"
 	"github.com/dockwell/dockwell/internal/control/provision"
 	"github.com/dockwell/dockwell/internal/control/publish"
@@ -22,6 +23,7 @@ type cloudEntryRoutes struct {
 	db      *store.DB
 	secrets *secrets.Keeper
 	records *fleetingress.Records
+	guard   *fleetguard.Guard
 	publish *publish.Publisher
 	servers func() []*api.Server
 	agents  *agentapi.Agents
@@ -29,6 +31,17 @@ type cloudEntryRoutes struct {
 }
 
 func (r *cloudEntryRoutes) Targets(ctx context.Context, domain, pool, location string, floating bool) ([]provision.Target, error) {
+	return r.targets(ctx, domain, pool, location, floating, "", false)
+}
+
+func (r *cloudEntryRoutes) AddressTargets(ctx context.Context, domain, pool, location, account string, proof bool) ([]provision.Target, error) {
+	if account == "" {
+		return nil, errors.New("the DigitalOcean account is unknown")
+	}
+	return r.targets(ctx, domain, pool, location, true, account, proof)
+}
+
+func (r *cloudEntryRoutes) targets(ctx context.Context, domain, pool, location string, floating bool, account string, proof bool) ([]provision.Target, error) {
 	routes, err := fleetingress.ReadRoutes(ctx, r.db, r.secrets)
 	if err != nil {
 		return nil, err
@@ -73,12 +86,23 @@ func (r *cloudEntryRoutes) Targets(ctx context.Context, domain, pool, location s
 			continue
 		}
 		i := slices.IndexFunc(assets, func(a store.CloudAsset) bool {
-			return a.ServerID == id && a.State == "ready" && a.ProviderID > 0 && (!floating || a.Location == location)
+			if account != "" {
+				return a.ServerID == id && a.State == "ready" && a.Provider == cloud.DigitalOcean && a.Account == account && a.ProviderClaim != "" && a.ProviderClaim == a.ProviderKey && a.Location == location
+			}
+			return a.Provider == cloud.Hetzner && a.ServerID == id && a.State == "ready" && a.ProviderID > 0 && (!floating || a.Location == location)
 		})
 		if i < 0 {
 			continue
 		}
 		a := assets[i]
+		if account != "" {
+			t := provision.Target{ServerID: id, Droplet: a.ProviderClaim, Failed: server.GetConnection() == api.Connection_CONNECTION_UNREACHABLE || r.records.IPv4Failed(id, domain)}
+			if proof && r.guard != nil && !t.Failed {
+				t.ProvenUntil = r.guard.EntryProof(ctx, id, domain, plans)
+			}
+			out = append(out, t)
+			continue
+		}
 		healthy, known := r.records.IPv4Standing(id, domain)
 		out = append(out, provision.Target{ServerID: id, Owner: a.Marker, ProviderID: a.ProviderID, Healthy: healthy, Known: known})
 	}

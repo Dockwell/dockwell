@@ -78,10 +78,16 @@ export function useProviderLine(): (p: ProviderStep, tense: ProviderTense, write
           ? t`Resolved ${name}'s lost create at ${providerName}`
           : t`Resolve ${name}'s lost create at ${providerName}`;
       case ProviderAction.CREATE_ENTRY:
+        if (kind === "digitalocean")
+          return done ? t`Created a reserved IP for ${name}` : t`Create a reserved IP for ${name}`;
         return done ? t`Created the Hetzner entry for ${name}` : t`Create the Hetzner entry for ${name}`;
       case ProviderAction.DELETE_ENTRY:
+        if (kind === "digitalocean")
+          return done ? t`Restored direct DNS for ${name}` : t`Restore direct DNS for ${name}`;
         return done ? t`Removed the Hetzner entry for ${name}` : t`Remove the Hetzner entry for ${name}`;
       case ProviderAction.DETACH_ENTRY_TARGET:
+        if (kind === "digitalocean")
+          return done ? t`Updated the reserved IP for ${name}` : t`Update the reserved IP for ${name}`;
         return done
           ? t`Removed the server from the Hetzner entry for ${name}`
           : t`Remove the server from the Hetzner entry for ${name}`;

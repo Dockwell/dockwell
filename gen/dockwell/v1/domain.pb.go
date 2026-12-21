@@ -10160,8 +10160,12 @@ type CloudTrafficEntry struct {
 	Addresses      []string               `protobuf:"bytes,6,rep,name=addresses,proto3" json:"addresses,omitempty"`
 	RemovalPending bool                   `protobuf:"varint,7,opt,name=removal_pending,json=removalPending,proto3" json:"removal_pending,omitempty"`
 	CleanupNeeded  bool                   `protobuf:"varint,8,opt,name=cleanup_needed,json=cleanupNeeded,proto3" json:"cleanup_needed,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Server ID of the holder, empty when unassigned.
+	Holder        string `protobuf:"bytes,830,opt,name=holder,proto3" json:"holder,omitempty"`
+	StateReason   string `protobuf:"bytes,831,opt,name=state_reason,json=stateReason,proto3" json:"state_reason,omitempty"`
+	NeedsReview   bool   `protobuf:"varint,832,opt,name=needs_review,json=needsReview,proto3" json:"needs_review,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CloudTrafficEntry) Reset() {
@@ -10246,6 +10250,27 @@ func (x *CloudTrafficEntry) GetRemovalPending() bool {
 func (x *CloudTrafficEntry) GetCleanupNeeded() bool {
 	if x != nil {
 		return x.CleanupNeeded
+	}
+	return false
+}
+
+func (x *CloudTrafficEntry) GetHolder() string {
+	if x != nil {
+		return x.Holder
+	}
+	return ""
+}
+
+func (x *CloudTrafficEntry) GetStateReason() string {
+	if x != nil {
+		return x.StateReason
+	}
+	return ""
+}
+
+func (x *CloudTrafficEntry) GetNeedsReview() bool {
+	if x != nil {
+		return x.NeedsReview
 	}
 	return false
 }
@@ -13315,7 +13340,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"not_before\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tnotBefore\x127\n" +
 	"\tnot_after\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfter\x12\x16\n" +
 	"\x06custom\x18\b \x01(\bR\x06custom\x12#\n" +
-	"\rcovered_names\x18\t \x03(\tR\fcoveredNames\"\x82\x02\n" +
+	"\rcovered_names\x18\t \x03(\tR\fcoveredNames\"\xe3\x02\n" +
 	"\x11CloudTrafficEntry\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
@@ -13325,7 +13350,10 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"floatingIp\x12\x1c\n" +
 	"\taddresses\x18\x06 \x03(\tR\taddresses\x12'\n" +
 	"\x0fremoval_pending\x18\a \x01(\bR\x0eremovalPending\x12%\n" +
-	"\x0ecleanup_needed\x18\b \x01(\bR\rcleanupNeeded\",\n" +
+	"\x0ecleanup_needed\x18\b \x01(\bR\rcleanupNeeded\x12\x17\n" +
+	"\x06holder\x18\xbe\x06 \x01(\tR\x06holder\x12\"\n" +
+	"\fstate_reason\x18\xbf\x06 \x01(\tR\vstateReason\x12\"\n" +
+	"\fneeds_review\x18\xc0\x06 \x01(\bR\vneedsReview\",\n" +
 	"\x14ResumeDnsWorkRequest\x12\x14\n" +
 	"\x05proof\x18\x01 \x01(\tR\x05proof\"B\n" +
 	"\x15ResumeDnsWorkResponse\x12)\n" +

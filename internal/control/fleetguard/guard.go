@@ -69,15 +69,17 @@ type LiveDNS interface {
 	Hold(ctx context.Context, name string, scopes []DNSScope, fn func(ctx context.Context, fence func(context.Context, *store.Tx) error) error) error
 }
 
-// Entry is a domain's Hetzner Cloud entry (ADR 0125), as the guard reads it: the
+// Entry is a domain's cloud entry (ADR 0125 and 0148), as the guard reads it: the
 // families it owns, the servers eligible to be its targets now, and the pool
 // they're drawn from, which a server's labels after a change must still name.
 // Known is false where the entry's targets can't be read.
 type Entry struct {
-	IPv4, IPv6 bool
-	Eligible   []string
-	Pool       string
-	Known      bool
+	IPv4, IPv6                 bool
+	Eligible                   []string
+	Pool                       string
+	Known                      bool
+	Provider, Location, Holder string
+	Free                       []string
 }
 
 // Guard is a revision.FleetProver.
@@ -89,7 +91,7 @@ type Guard struct {
 	// Status reads an ingress server's fleet status, and when it read.
 	Status func(ctx context.Context, server string) (*agentv1.FleetStatusResult, time.Time, error)
 	DNS    LiveDNS
-	// Entry reads a domain's Hetzner entry; nil, or ok false, where it has none.
+	// Entry reads a domain's cloud entry; nil, or ok false, where it has none.
 	Entry func(ctx context.Context, domain string) (e Entry, ok bool, err error)
 	// Names are each server's name, by ID.
 	Names func() map[string]string
@@ -322,6 +324,7 @@ func (g *Guard) gather(ctx context.Context, snap snapshot, scopes map[string]sco
 			de.after[scopeKeyOf(d.name, sc)] = true
 		}
 		if g.Entry != nil {
+			de.entryAt = g.now()
 			e, ok, err := g.Entry(ctx, d.name)
 			switch {
 			case err != nil:
@@ -358,11 +361,14 @@ func (g *Guard) snapshot(ctx context.Context, tx *store.Tx, edits []revision.Fle
 	byRoute := map[string]*revision.FleetEdit{}
 	type svcKey struct{ env, name string }
 	bySvc := map[svcKey]*revision.FleetEdit{}
+	removingEntry := map[string]bool{}
 	cordoned := map[string]bool{}
 	hosts := map[string]map[string]string{}
 	for i := range edits {
 		ed := &edits[i]
 		switch ed.Ref.Kind {
+		case "fleet.entry":
+			removingEntry[strings.ToLower(ed.Ref.Name)] = ed.After == nil
 		case "route":
 			byRoute[ed.ID] = ed
 		case "service":
@@ -428,7 +434,8 @@ func (g *Guard) snapshot(ctx context.Context, tx *store.Tx, edits []revision.Fle
 		if !d.keptByDockwell() {
 			continue
 		}
-		shrinks, byHost := false, false
+		d.removeEntry = removingEntry[d.name]
+		shrinks, byHost := d.removeEntry, false
 		for _, r := range d.routes {
 			svcBefore, svcAfter := r.before.GetService(), r.after.GetService()
 			before, err := placementOf(ctx, tx, r.environment, cmp.Or(svcBefore, svcAfter))

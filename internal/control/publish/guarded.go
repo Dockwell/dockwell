@@ -375,6 +375,9 @@ func (p *Publisher) checkGuardedProvider(ctx context.Context, pp revision.Publis
 }
 
 func guardedCloudRefusal(kind, domain string) error {
+	if kind == dnsprovider.DigitalOcean {
+		return fmt.Errorf("DigitalOcean DNS can't hold a cloud entry's records for %s. Its reserved IP can't be published there. Publish %s through Hetzner DNS or Cloudflare to use one", domain, domain)
+	}
 	return fmt.Errorf("%s can't hold a cloud entry's records for %s. Dockwell can't publish a load balancer or floating IP there. Publish %s through Hetzner DNS or Cloudflare to use one", dnsprovider.DisplayName(kind), domain, domain)
 }
 

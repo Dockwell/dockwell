@@ -134,7 +134,7 @@ func (h *Handler) joinDomains(ctx context.Context) ([]*joinDomain, map[string]ma
 				continue
 			}
 			d.entry = slices.ContainsFunc(entries, func(a store.CloudAsset) bool {
-				return strings.EqualFold(a.Name, d.domain) && a.State != "retired"
+				return strings.EqualFold(a.Name, d.domain) && !store.HistoricalEntry(a.State)
 			})
 			// The whole name, whatever type the server adds: an IPv6-only server
 			// adds an AAAA beside an A no one can vouch for (the review's M5).

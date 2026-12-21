@@ -4953,6 +4953,9 @@ func (e *Engine) planItems(ctx context.Context, changeID string, items []item, r
 		}
 	}
 	if r := plan.CloudResolve; r != nil {
+		if r.Entry {
+			fmt.Fprintf(fp, "cloud entry %t|%t|%q|%q\n", r.RemoveAddress, r.KeepAddress, r.AcceptHolder, r.ObservedHolder)
+		}
 		fmt.Fprintf(fp, "cloud resolve %s|%d|%s|%s\n", r.Receipt, r.Version, strings.Join(r.Delete, ","), strings.Join(r.Shown, ","))
 	}
 	plan.Fingerprint = hex.EncodeToString(keyed.Sum(nil)[:16])
@@ -6056,6 +6059,22 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	verifyCloud, err := e.preflightCloudProject(ctx, items)
 	if err != nil {
 		return nil, err
+	}
+	for i := range items {
+		it := &items[i]
+		if entry, ok := it.spec.(*resourcev1.FleetEntry); ok && entry.GetProvider() == "digitalocean" && it.current == nil && !rollback {
+			worker, ok := e.cloud.(interface {
+				CheckEntryCommit(context.Context, store.Change, CloudEdit) (func(*store.Tx) error, error)
+			})
+			if !ok {
+				return nil, fault.New(ErrInvalid, "reserved IP management is unavailable")
+			}
+			verify, err := worker.CheckEntryCommit(ctx, c, cloudEditOf(it, nil, nil))
+			if err != nil {
+				return nil, err
+			}
+			verifyCloud = append(verifyCloud, verify)
+		}
 	}
 	if verify, err := e.preflightCloudResolve(ctx, plan.CloudResolve); err != nil {
 		return nil, err

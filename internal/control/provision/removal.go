@@ -69,7 +69,23 @@ func (m *Manager) PlanServerEntryRemoval(ctx context.Context, server string, com
 	var notes []revision.Note
 	for i := range assets {
 		a := &assets[i]
-		if a.State == stateCleanup || a.State == stateRetired || !slices.Contains(configured(*a), server) {
+		if a.State == stateCleanup || store.HistoricalEntry(a.State) || !slices.Contains(configured(*a), server) {
+			continue
+		}
+		if a.Provider == DigitalOcean {
+			s, err := m.entrySpec(ctx, a.ResourceID)
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, nil, err
+			}
+			ref, err := m.ref(ctx, cloud.EntryKind, a.Name)
+			if err != nil {
+				return nil, nil, err
+			}
+			edits = append(edits, revision.Edit{Ref: ref, Spec: s})
+			notes = append(notes, revision.Note{Ref: ref, Message: "DigitalOcean may interrupt IPv4 connections while the reserved IP moves. A compromised server loses the address even if no replacement is ready."})
 			continue
 		}
 		if p == nil {
@@ -421,7 +437,7 @@ func (m *Manager) openUnavailableAlert(ctx context.Context, domain, title, detai
 func (m *Manager) manualUnavailableCleared(ctx context.Context, domain string, watched []string) bool {
 	if len(watched) == 0 {
 		_, asset, err := m.namedAsset(ctx, cloud.EntryKind, domain)
-		return errors.Is(err, store.ErrNotFound) || (err == nil && asset.State == stateRetired)
+		return errors.Is(err, store.ErrNotFound) || (err == nil && store.HistoricalEntry(asset.State))
 	}
 	lookup := m.LookupPublic
 	if lookup == nil {

@@ -104,6 +104,9 @@ func TestAViewerSeesACloudSummaryAndNothingAnAdminReviews(t *testing.T) {
 		if err := f.store.Update(ctx, func(tx *store.Tx) error {
 			for _, a := range []store.CloudAsset{
 				{
+					ResourceID: "fen_hidden", Kind: "fleet.entry", Provider: provision.DigitalOcean, Name: "private.example.com", Location: "nyc3", ProviderKey: "203.0.113.10", ProviderClaim: "203.0.113.10", State: "ready",
+				},
+				{
 					ResourceID: "csv_ready", ChangeID: "chg_1", Marker: "dw-ready", Kind: "cloud.server", Name: "web-3", Location: "fra1",
 					Provider: provision.DigitalOcean, ProviderKey: "501", ProviderClaim: "501", IPv4: "198.51.100.21", State: "ready",
 				},
@@ -139,13 +142,20 @@ func TestAViewerSeesACloudSummaryAndNothingAnAdminReviews(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, secret := range []string{"502", "503", "198.51.100.21", "dw-lost", "web-4", "USD"} {
+		for _, secret := range []string{"502", "503", "198.51.100.21", "dw-lost", "web-4", "USD", "private.example.com", "203.0.113.10"} {
 			if strings.Contains(string(raw), secret) {
 				t.Errorf("a viewer's summary holds %q: %s", secret, raw)
 			}
 		}
 		_, err = servers.ListCloudReview(ctx, connect.NewRequest(&api.ListCloudReviewRequest{Provider: provision.DigitalOcean}))
 		needsRole(t, "a viewer reviewing lost creates", err)
+		setGrants(store.Grant{ProjectID: "prj_elsewhere", Role: store.RoleDeveloper})
+		hidden, err := servers.ListCloudReview(ctx, connect.NewRequest(&api.ListCloudReviewRequest{Provider: provision.DigitalOcean}))
+		needsRole(t, "a member of another project reviewing a private domain", err)
+		if hidden != nil && len(hidden.Msg.GetEntries()) != 0 {
+			t.Fatal("another project saw the private entry")
+		}
+		setGrants(onInstall(store.RoleViewer))
 		_, err = servers.ListCloudCatalog(ctx, connect.NewRequest(&api.ListCloudCatalogRequest{Provider: provision.DigitalOcean}))
 		needsRole(t, "a viewer reading a provider's catalog", err)
 		_, err = changes.PlanCloudProject(ctx, connect.NewRequest(&api.PlanCloudProjectRequest{Provider: provision.DigitalOcean, Disconnect: true}))
@@ -156,6 +166,9 @@ func TestAViewerSeesACloudSummaryAndNothingAnAdminReviews(t *testing.T) {
 		review, err := servers.ListCloudReview(ctx, connect.NewRequest(&api.ListCloudReviewRequest{Provider: provision.DigitalOcean}))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if entries := review.Msg.GetEntries(); len(entries) != 1 || entries[0].GetName() != "private.example.com" {
+			t.Fatalf("admin entry review: %v", entries)
 		}
 		if u := review.Msg.GetUnresolved(); len(u) != 1 || len(u[0].GetCandidates()) != 2 {
 			t.Fatalf("an admin's review = %v", review.Msg)

@@ -70,8 +70,9 @@ export function ProviderRestoreHold({ held, refresh }: { held: boolean; refresh:
     );
   }
   const providers = dns.data?.providers.length ?? 0;
+  const entries = deletions.flatMap(({ review }) => review.data?.entries ?? []);
   const waiting = deletions.flatMap(({ provider, review }) => {
-    const count = (review.data?.unresolved ?? []).reduce((n, u) => n + u.deleting.length, 0);
+    const count = (review.data?.unresolved ?? []).reduce((n, u) => n + (u.domain ? 0 : u.deleting.length), 0);
     return count > 0 ? [{ provider, count }] : [];
   });
   return (
@@ -87,11 +88,14 @@ export function ProviderRestoreHold({ held, refresh }: { held: boolean; refresh:
           ) : null
         }
       >
-        {providers > 0 || waiting.length > 0 ? (
+        {providers > 0 || waiting.length > 0 || entries.length > 0 ? (
           <ul className="provider-hold-list" aria-label={t`What waits`}>
             {providers > 0 ? (
               <li>{plural(providers, { one: "DNS changes at # provider", other: "DNS changes at # providers" })}</li>
             ) : null}
+            {entries.map(({ name }) => (
+              <li key={name}>{t`Reserved IP for ${name} at DigitalOcean`}</li>
+            ))}
             {waiting.map(({ provider, count }) => {
               const title = providerTitle(provider);
               return (

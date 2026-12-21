@@ -796,7 +796,7 @@ func (h *Handler) buildTrafficPath(
 				})
 			}
 			switch {
-			case len(entry.GetAddresses()) == 0:
+			case len(entry.GetAddresses()) == 0 || entry.GetCleanupNeeded():
 				// Creating, draining, or cleanup: direct DNS carries traffic,
 				// and pending_cloud_entry holds Move actions and renders status (E4).
 				path.PendingCloudEntry = entry

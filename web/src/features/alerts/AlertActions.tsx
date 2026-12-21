@@ -115,6 +115,12 @@ export function AlertActions({ alert, size = "sm" }: { alert: Alert; size?: "sm"
     </RouterButtonLink>
   );
 
+  if (alert.variant === "reserved_ip")
+    return (
+      <RouterButtonLink to="/domains" search={{ traffic: alert.subjectName }} icon="arrow-right" {...small}>
+        <Trans>Use servers' own records</Trans>
+      </RouterButtonLink>
+    );
   if (alert.variant === "cloud_entry_targets" || alert.variant === "cloud_entry_unavailable")
     return to("domains", "/domains", t`Open Domains`);
   if (alert.variant === "cloud_entry_manual_detached" || alert.variant === "cloud_entry_manual_removed") {

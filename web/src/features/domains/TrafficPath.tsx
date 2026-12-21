@@ -59,6 +59,7 @@ import { useWebsites } from "../websites/website";
 import { useLiveServerCheck } from "./fleetLive";
 import { LinkHoldAction, LinkHoldReason, LinkHoldState } from "./LinkHold";
 import { OwnerDns } from "./OwnerDns";
+import { ReservedIP } from "./ReservedIP";
 import {
   ReplicaActionButton,
   ServerProblemActions,
@@ -466,6 +467,7 @@ export function TrafficPathSheet({
     !path.oneServer &&
     may.allowed &&
     options.data?.connected &&
+    (path.cloudEntry ?? path.pendingCloudEntry)?.provider !== "digitalocean" &&
     !path.dnsMove &&
     !pendingSettingUp ? (
       path.cloudEntry || path.pendingCloudEntry ? (
@@ -631,7 +633,8 @@ export function TrafficPathView({
             </span>
             <Trans>DNS</Trans>
           </h3>
-          {path.pendingCloudEntry && (
+          {refresh && <ReservedIP path={path} refresh={refresh} />}
+          {path.pendingCloudEntry && path.pendingCloudEntry.provider !== "digitalocean" && (
             <Callout
               tone={path.pendingCloudEntry.cleanupNeeded ? "warning" : "info"}
               title={
@@ -1124,7 +1127,14 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
   };
   const entry = path.entry;
   const cloud = path.cloudEntry;
-  const cloudLabel = cloud ? (cloud.floatingIp ? t`Hetzner floating IP` : t`Hetzner load balancer`) : undefined;
+  const cloudLabel =
+    cloud?.provider === "digitalocean"
+      ? t`DigitalOcean reserved IP`
+      : cloud
+        ? cloud.floatingIp
+          ? t`Hetzner floating IP`
+          : t`Hetzner load balancer`
+        : undefined;
   const cloudSubtitle = cloud ? [cloudLabel, cloud.location, cloud.pool].filter(Boolean).join(" · ") : undefined;
   if (path.dnsMove) {
     const move = path.dnsMove;

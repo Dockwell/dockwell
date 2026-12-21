@@ -1345,6 +1345,16 @@ func (s *signals) cloudNeedsReview(ctx context.Context) ([]finding, error) {
 	var assets []store.CloudAsset
 	if err := s.e.DB.View(ctx, func(tx *store.Tx) (err error) {
 		assets, err = tx.CloudAssets(ctx, "cloud.server")
+		if err != nil {
+			return err
+		}
+		entries, err := tx.CloudAssets(ctx, "fleet.entry")
+		for i := range entries {
+			a := entries[i]
+			if a.Provider == "digitalocean" {
+				assets = append(assets, a)
+			}
+		}
 		return err
 	}); err != nil {
 		return nil, err
@@ -1358,6 +1368,19 @@ func (s *signals) cloudNeedsReview(ctx context.Context) ([]finding, error) {
 			at = "DigitalOcean"
 		case "vultr":
 			at = "Vultr"
+		}
+		if a.Kind == "fleet.entry" && !store.HistoricalEntry(a.State) {
+			since := a.FailedAt
+			if a.State == "unsure" {
+				since = a.AttemptedAt
+			} else if a.State != "cleanup" && a.State != "deleting" {
+				continue
+			}
+			if since.IsZero() {
+				continue
+			}
+			out = append(out, finding{thing: "cloud:" + a.ResourceID, verdict: holds, since: since, title: a.Name + "'s reserved IP needs review at DigitalOcean", detail: "Review it on the Servers page. An unassigned reserved IP can still be billed.", subjectID: a.ResourceID, subjectName: a.Name, path: "/servers"})
+			continue
 		}
 		switch a.State {
 		case "unsure":

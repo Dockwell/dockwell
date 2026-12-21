@@ -928,3 +928,12 @@ type (
 		intents []dnswork.Intent
 	}
 )
+
+// IPv4Failed reports three consecutive failed looks. A lapse of proof or a
+// sticky standing after the first good look cannot take an address away.
+func (r *Records) IPv4Failed(server, domain string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l := r.looks[lookKey{server, domain, IPv4}]
+	return l != nil && l.bad >= badLooks
+}
