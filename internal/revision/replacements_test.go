@@ -255,3 +255,108 @@ func TestADrainRunsReplacementFirst(t *testing.T) {
 		}
 	})
 }
+
+// drainedReplacementFirst runs web on srv_A alone, drains srv_A with the guard
+// refusing to move it in one change, and returns the drain's change and where
+// its replacement runs.
+func drainedReplacementFirst(t *testing.T, e *Engine, db *store.DB, env string, guard *fleetRefuses) (string, string, Edit) {
+	t.Helper()
+	web := scaled(env, 1, "")
+	apply(t, e, propose(t, e, "Run web", web))
+	servedRoute(t, db, env, "app.example.com")
+	e.SetFleetProver(guard)
+	p, err := e.Drain(t.Context(), []string{"srv_A"}, "", By{Actor: "usr_test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Replaces) != 1 {
+		t.Fatalf("the drain wasn't planned replacement first: %+v", p.Replaces)
+	}
+	apply(t, e, p)
+	e.Wait()
+	return p.Change, p.Replaces[0].Target, web
+}
+
+// Uncordoning a server whose drain still waits on a replacement ends the drain
+// cleanly (ADR 0147): the uncordon takes the replacement off again, through the
+// guard, the source stays, and nothing stays tracked.
+func TestAnUncordonEndsAWaitingDrain(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, _, db := setupFleet(t, b, map[string]float64{"srv_A": 0.8, "srv_B": 0.5, "srv_C": 0.2})
+		ctx := t.Context()
+		env := production(t, db)
+		guard := &fleetRefuses{refuse: true}
+		_, target, web := drainedReplacementFirst(t, e, db, env, guard)
+		p, err := e.Cordon(ctx, []string{"srv_A"}, false, "", By{Actor: "usr_test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(p.Notes, func(n Note) bool { return n.Reason == "drain_cancelled" }) {
+			t.Errorf("the uncordon doesn't say the drain ends: %+v", p.Notes)
+		}
+		if p.FleetOutage.Refused() {
+			t.Fatalf("taking the replacement off again was refused: %+v", p.FleetOutage)
+		}
+		apply(t, e, p)
+		e.Wait()
+		if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_A"}) {
+			t.Errorf("web isn't back on its source alone, its replacement on %s off: %v", target, got)
+		}
+		if m := tracked(t, db); len(m) != 0 {
+			t.Errorf("an ended drain is still tracked: %+v", m)
+		}
+		// Nothing comes off the source later.
+		guard.refuse = false
+		if err := e.finishDrains(ctx); err != nil {
+			t.Fatal(err)
+		}
+		e.Wait()
+		if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_A"}) {
+			t.Errorf("the ended drain took web off srv_A after all: %v", got)
+		}
+	})
+}
+
+// Undoing a replacement-first drain after its second step puts it back the way
+// a person reads it: web runs on the drained server again, its replacement
+// comes off, the server takes replicas again, and the guard reads it (ADR 0147).
+func TestUndoAfterADrainsSecondStep(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, _, db := setupFleet(t, b, map[string]float64{"srv_A": 0.8, "srv_B": 0.5, "srv_C": 0.2})
+		ctx := t.Context()
+		env := production(t, db)
+		guard := &fleetRefuses{refuse: true}
+		drain, target, web := drainedReplacementFirst(t, e, db, env, guard)
+		guard.refuse = false
+		if err := e.finishDrains(ctx); err != nil {
+			t.Fatal(err)
+		}
+		e.Wait()
+		if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{target}) {
+			t.Fatalf("the drain's second step didn't take web off srv_A: %v", got)
+		}
+		u, err := e.Undo(ctx, drain, By{Actor: "usr_test"})
+		if err != nil {
+			t.Fatalf("undoing the drain after its second step: %v", err)
+		}
+		apply(t, e, u)
+		e.Wait()
+		if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_A"}) {
+			t.Errorf("undoing the drain left web on %v, want srv_A, where it ran before", got)
+		}
+		cordoned := true
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			hosts, err := e.hostsOf(ctx, tx)
+			cordoned = hosts["srv_A"].GetCordoned()
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if cordoned {
+			t.Error("undoing the drain left srv_A cordoned")
+		}
+		if m := tracked(t, db); len(m) != 0 {
+			t.Errorf("an undone drain is still tracked: %+v", m)
+		}
+	})
+}

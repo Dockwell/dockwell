@@ -53,18 +53,9 @@ func (h *Handler) PlanReboot(ctx context.Context, req *connect.Request[dockwellv
 				Reboot: true,
 			})
 		}
-		if !m.GetDrain() || len(ids) == 0 {
-			return nil
+		if m.GetDrain() {
+			drains = ids
 		}
-		// Each server's replicas move to servers this change doesn't reboot, first
-		// (ADR 0118).
-		moves, notes, err := h.engine.DrainEdits(ctx, tx, ids, true)
-		if err != nil {
-			return err
-		}
-		edits = append(edits, moves...)
-		set.notes = append(set.notes, notes...)
-		drains = ids
 		return nil
 	})
 	if cerr := (*connect.Error)(nil); errors.As(err, &cerr) {
@@ -73,11 +64,24 @@ func (h *Handler) PlanReboot(ctx context.Context, req *connect.Request[dockwellv
 	if err != nil {
 		return nil, h.rpcError(ctx, err)
 	}
+	// Each server's replicas move to servers this change doesn't reboot, first
+	// (ADR 0118), and replacement first where the fleet guard would refuse the
+	// move: its reboot waits for each source to come off (ADR 0147).
+	var replaces []revision.Replacement
+	if len(drains) > 0 {
+		moves, notes, reps, err := h.engine.RebootDrainEdits(ctx, drains)
+		if err != nil {
+			return nil, h.rpcError(ctx, err)
+		}
+		edits = append(edits, moves...)
+		set.notes = append(set.notes, notes...)
+		replaces = reps
+	}
 	summary := strings.TrimSpace(m.GetSummary())
 	if summary == "" {
 		summary = "Reboot " + set.on(m.GetSelector())
 	}
-	plan, err := h.engine.Propose(ctx, revision.Proposal{Summary: summary, Actor: who.Actor, Via: who.Via, Edits: edits, Notes: set.notes, Rollout: set.rollout, Drains: drains})
+	plan, err := h.engine.Propose(ctx, revision.Proposal{Summary: summary, Actor: who.Actor, Via: who.Via, Edits: edits, Notes: set.notes, Rollout: set.rollout, Drains: drains, Replaces: replaces})
 	if err != nil {
 		return nil, h.rpcError(ctx, err)
 	}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -58,8 +59,10 @@ type dnsMoveStand struct {
 	delegation          *swapDelegation
 	cfHold              *requestHold
 	keepImportWithdrawn *atomic.Bool
-	// ing is move-2's routes, which a test can have refuse the next one.
+	// ing is move-2's routes, which a test can have refuse the next one, and
+	// boots its host's packages, which reboot it.
 	ing     *routesInMemory
+	boots   *packages
 	setupMu sync.Mutex // addrs, hzAccounts and first, read by the running control plane
 	clockMu sync.Mutex
 	now     time.Time
@@ -183,7 +186,22 @@ func newDNSMoveStandOn(t *testing.T, backend store.Backend, prepare ...func(*dns
 	ms.publishStand = s
 
 	ing := &routesInMemory{routes: map[resource.Ref]*resourcev1.Route{}}
-	s.f.addServerNamed(t, "move-2", func() []resource.Type { return []resource.Type{&host.Driver{}, &route.Driver{Ingress: ing}} }, nil)
+	ms.boots = &packages{installed: map[string]string{}, boot: "boot-1"}
+	// move-2's agent says the boot its packages say it's on, so a test can
+	// reboot it.
+	hello := s.f.agentHello
+	s.f.agentHello = func(h *agentv1.Hello) {
+		if hello != nil {
+			hello(h)
+		}
+		ms.boots.mu.Lock()
+		defer ms.boots.mu.Unlock()
+		h.BootId = ms.boots.boot
+	}
+	s.f.addServerNamed(t, "move-2", func() []resource.Type {
+		return []resource.Type{&host.Driver{Backend: ms.boots}, &route.Driver{Ingress: ing}}
+	}, nil)
+	s.f.agentHello = hello
 	var second string
 	deadline := time.Now().Add(10 * time.Second)
 	for second == "" && time.Now().Before(deadline) {

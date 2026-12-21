@@ -2706,6 +2706,9 @@ msgstr "过期清理预览 {preview}"
 msgid "Export Docker image"
 msgstr "导出 Docker 镜像"
 
+msgid "Finish draining {server}: take {name} off it"
+msgstr "完成排空 {server}：将 {name} 移除"
+
 msgid "Finish moving {domain} DNS to {toProvider}"
 msgstr "完成将 {domain} 的 DNS 迁移至 {toProvider}"
 
@@ -17998,6 +18001,9 @@ msgstr "它在 {target} 上的新副本已被证明在为其域名提供服务�
 msgid "Its replica on {source} stays until the new one is shown serving its domains."
 msgstr "它在 {source} 上的副本会保留，直到新副本被证明在为其域名提供服务。"
 
+msgid "Its replica on {source} stays."
+msgstr "它在 {source} 上的副本保留。"
+
 msgid "Its volumes are backed up first"
 msgstr "它的卷会先备份"
 
@@ -19275,6 +19281,9 @@ msgstr "{server} 的代理版本过旧，无法检查 {app} 能否连到 {databa
 
 msgid "{server}'s records are written once it serves {domain} with its certificate."
 msgstr "{server} 使用证书为 {domain} 提供服务后，其记录才会写入。"
+
+msgid "{service} comes off {target} again"
+msgstr "{service} 再次从 {target} 移除"
 
 msgid "{service} gets its own fleet address on each server it runs on."
 msgstr "{service} 在它运行的每台服务器上都有自己的集群地址。"

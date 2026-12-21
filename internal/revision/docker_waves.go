@@ -222,6 +222,30 @@ func (e *Engine) dockerTopologyIn(ctx context.Context, tx *store.Tx, p *Plan, pr
 	return constraints, nil
 }
 
+// expectedTopology is what the plan's reviewed topology becomes once each source
+// it waits on has come off, in a change of its own (ADR 0147): that server leaves
+// its service's rule, and a rule left on no server the plan restarts goes.
+func (p *Plan) expectedTopology() []*v1.WaveConstraint {
+	if !slices.ContainsFunc(p.Replaces, func(r Replacement) bool { return r.Hold }) {
+		return p.WaveConstraints
+	}
+	restarts := p.disruptiveServers()
+	var out []*v1.WaveConstraint
+	for _, w := range p.WaveConstraints {
+		next := proto.CloneOf(w)
+		for _, r := range p.Replaces {
+			if r.Hold && (w.GetKind() == string(serviceKind) || w.GetKind() == "primary") && w.GetScope() == r.Ref.Scope && w.GetName() == r.Ref.Name {
+				next.Servers = slices.DeleteFunc(next.Servers, func(s string) bool { return s == r.Source })
+			}
+		}
+		if w.GetKind() != "pool" && !slices.ContainsFunc(next.Servers, func(s string) bool { return slices.Contains(restarts, s) }) {
+			continue
+		}
+		out = append(out, next)
+	}
+	return out
+}
+
 func sameTopology(a, b []*v1.WaveConstraint) bool {
 	return slices.EqualFunc(a, b, func(a, b *v1.WaveConstraint) bool { return proto.Equal(a, b) })
 }
@@ -507,12 +531,20 @@ func (g *dockerGateError) Error() string { return g.note.Message }
 const dockerFresh = 2 * DefaultGateWait
 
 func (e *Engine) dockerGate(ctx context.Context, p *Plan, server string) error {
+	// The rules are as reviewed, or, once each source a replacement-first drain
+	// waited on has come off in its own change, as that leaves them (ADR 0147).
+	rules := p.WaveConstraints
 	checkPlacement := func() error {
 		now, err := e.dockerTopology(ctx, p, false)
 		if err != nil {
 			return err
 		}
-		if !sameTopology(now, p.WaveConstraints) {
+		switch expected := p.expectedTopology(); {
+		case sameTopology(now, p.WaveConstraints):
+			rules = p.WaveConstraints
+		case sameTopology(now, expected):
+			rules = expected
+		default:
 			return &dockerGateError{dockerNote("docker_placement", "Pool membership or service, database or ingress placement changed. Stop and review a new plan")}
 		}
 		return nil
@@ -527,7 +559,7 @@ func (e *Engine) dockerGate(ctx context.Context, p *Plan, server string) error {
 	gate, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	for waited := false; ; waited = true {
-		err := e.availableForDocker(gate, p.WaveConstraints, server)
+		err := e.availableForDocker(gate, rules, server)
 		if err == nil {
 			// A peer may have moved during the wait. Recheck placement once
 			// on success instead of reading every service on every tick.

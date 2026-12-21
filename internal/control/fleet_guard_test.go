@@ -85,11 +85,10 @@ func (s *fleetStatuses) serve(env, name string, ready bool, servers ...string) {
 	}
 }
 
-// guardedStand is a two-server stand with the fleet guard on and each agent's
-// fleet status what statuses say, where web runs on both servers, or on second
-// alone, and the fleet domain name serves it from both, its records live at
-// Cloudflare.
-func guardedStand(t *testing.T, name, domain string, secondAlone bool) (*dnsMoveStand, *fleetStatuses) {
+// guardedFleet is the two-server stand with the fleet guard on, each agent's
+// fleet status what statuses say, and the loss worker's tick fast: what runs on
+// it is the test's.
+func guardedFleet(t *testing.T, more ...func(*Server)) (*dnsMoveStand, *fleetStatuses) {
 	t.Helper()
 	withFleetGuard(t)
 	statuses := &fleetStatuses{}
@@ -97,7 +96,26 @@ func guardedStand(t *testing.T, name, domain string, secondAlone bool) (*dnsMove
 		srv.fleetIngress.guarded.Status = statuses.read
 		// A drain's second step comes on the loss worker's tick.
 		srv.changes.SetFleetLossEvery(50 * time.Millisecond)
+		// The stand's agents can't fence a replica at its fleet address (ADR
+		// 0129), which isn't what these tests are of: a replica taken off is
+		// let go at once.
+		srv.changes.SetReplicaDrain(func(context.Context, resource.Ref, string, bool, bool) (func(bool), error) { return func(bool) {}, nil })
+		for _, f := range more {
+			f(srv)
+		}
 	})
+	// What runs keeps no data, so a drain moves it.
+	ms.f.engine.SetImageVolumes(func(context.Context, resource.Ref, []string, string) ([]string, bool) { return nil, true })
+	return ms, statuses
+}
+
+// guardedStand is a two-server stand with the fleet guard on and each agent's
+// fleet status what statuses say, where web runs on both servers, or on second
+// alone, and the fleet domain name serves it from both, its records live at
+// Cloudflare.
+func guardedStand(t *testing.T, name, domain string, secondAlone bool) (*dnsMoveStand, *fleetStatuses) {
+	t.Helper()
+	ms, statuses := guardedFleet(t)
 	web := []string{ms.server, ms.second}
 	if secondAlone {
 		web = web[1:]
@@ -523,4 +541,127 @@ func TestALostReplicaIsRecoveredThroughTheGuardAcrossARestart(t *testing.T) {
 func sortedStrings(s ...string) []string {
 	slices.Sort(s)
 	return s
+}
+
+// labelPool puts servers in pool, by a change.
+func labelPool(t *testing.T, ms *dnsMoveStand, pool string, servers ...string) {
+	t.Helper()
+	res, err := ms.person.PlanServerLabels(t.Context(), connect.NewRequest(&dockwellv1.PlanServerLabelsRequest{ServerIds: servers, Set: []string{"pool:" + pool}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ms.applyChange(t, res.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("labels: %v (%s)", got.GetState(), got.GetError())
+	}
+}
+
+// A reboot that drains first runs replacement first too, through the real guard
+// (ADR 0147): with web's only replica on move-2 and nothing shown to serve the
+// fleet domain from hz-1, the plan isn't refused; once applied, web runs on
+// both, and the reboot waits, saying what for, with move-2 not asked to restart;
+// once a status shows web ready on hz-1, the source comes off through the
+// guard, and only then does move-2 restart, once.
+func TestARebootWaitsForItsReplacementThroughTheGuard(t *testing.T) {
+	const domain, name = "reboot.example.com", "reboot"
+	// The reboot's own check that another ingress answers each fleet domain
+	// over HTTPS (ADR 0140) reaches no real Caddy here: it passes, as this test
+	// is of the wait before it.
+	ms, statuses := guardedFleet(t, func(srv *Server) {
+		srv.changes.SetDockerChecks(
+			func(context.Context, string, string, []string) bool { return true },
+			func(context.Context, resource.Ref, string) bool { return true },
+		)
+	})
+	labelPool(t, ms, "web", ms.second)
+	apply(t, ms.person, propose(t, ms.person, "Run web", &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: "service", Scope: ms.env, Name: "web"},
+		Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Service{Service: &resourcev1.Service{
+			Runs:      &resourcev1.Service_App{App: &resourcev1.Container{Image: "ghcr.io/acme/shop:1.4"}},
+			Placement: &resourcev1.Placement{Replicas: 1, Selector: "pool:web"},
+		}}},
+	}))
+	labelPool(t, ms, "web", ms.server)
+	ms.seedLiveFleetDomainOnCloudflare(t, name, domain)
+	placed := func() []string {
+		var out []string
+		if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+			row, err := tx.GetResource(t.Context(), "service", ms.env, "web")
+			if err != nil {
+				return err
+			}
+			out, err = tx.Placement(t.Context(), row.ID, row.Revision)
+			slices.Sort(out)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := placed(); !slices.Equal(got, []string{ms.second}) {
+		t.Fatalf("web runs on %v, not move-2", got)
+	}
+	statuses.serve(ms.env, name, false, ms.server, ms.second)
+	ms.look(t)
+
+	res, err := ms.person.PlanReboot(t.Context(), connect.NewRequest(&dockwellv1.PlanRebootRequest{ServerIds: []string{ms.second}, Drain: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := res.Msg.GetChange()
+	if ch.GetPlan().GetFleetOutage() || !slices.ContainsFunc(ch.GetPlan().GetNotes(), func(n *dockwellv1.PlanNote) bool { return n.GetReason() == "drain_replacing" }) {
+		t.Fatalf("the reboot's drain wasn't planned replacement first: %v", ch.GetPlan().GetNotes())
+	}
+	if err := ms.applyWithPasskey(t, ch); err != nil {
+		t.Fatal(err)
+	}
+	waitChange(t, ms.person, ch.GetId(), "the reboot to wait for web to serve from hz-1", func(c *dockwellv1.Change) bool {
+		return slices.ContainsFunc(c.GetSteps(), func(st *dockwellv1.StepProgress) bool {
+			return st.GetState() == dockwellv1.StepState_STEP_STATE_WAITING && st.GetMessage() == "Waiting for web to serve from hz-1"
+		})
+	})
+	both := sortedStrings(ms.server, ms.second)
+	if got := placed(); !slices.Equal(got, both) {
+		t.Fatalf("the replacement didn't run beside its source: %v", got)
+	}
+	time.Sleep(300 * time.Millisecond)
+	ms.boots.mu.Lock()
+	early := ms.boots.reboots
+	ms.boots.mu.Unlock()
+	if early != 0 || !slices.Equal(placed(), both) {
+		t.Fatalf("move-2 restarted, or its replica came off, with nothing shown to serve: %d reboots, on %v", early, placed())
+	}
+
+	statuses.serve(ms.env, name, true, ms.server, ms.second)
+	restarting := func(c *dockwellv1.Change) bool {
+		return slices.ContainsFunc(c.GetSteps(), func(st *dockwellv1.StepProgress) bool {
+			return st.GetState() == dockwellv1.StepState_STEP_STATE_WAITING && strings.Contains(st.GetMessage(), "is restarting")
+		})
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for !restarting(getChange(t, ms.person, ch.GetId())) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the reboot didn't go on once web served from hz-1: web on %v", placed())
+		}
+		ms.look(t)
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := placed(); !slices.Equal(got, []string{ms.server}) {
+		t.Fatalf("move-2 restarts with web still on it: %v", got)
+	}
+	agent, _ := ms.f.fakes.Load(ms.second)
+	ms.boots.reboot(t, ms.f, agent.(*testServer), "boot-2")
+	if err := ms.f.engine.Resume(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	done := waitChange(t, ms.person, ch.GetId(), "the reboot to end", func(c *dockwellv1.Change) bool {
+		return c.GetState() == dockwellv1.ChangeState_CHANGE_STATE_APPLIED || c.GetState() == dockwellv1.ChangeState_CHANGE_STATE_FAILED
+	})
+	if done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("the reboot ended %v: %s", done.GetState(), done.GetError())
+	}
+	ms.boots.mu.Lock()
+	defer ms.boots.mu.Unlock()
+	if ms.boots.reboots != 1 {
+		t.Errorf("move-2 was asked to restart %d times, want once", ms.boots.reboots)
+	}
 }

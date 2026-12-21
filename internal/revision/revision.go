@@ -305,7 +305,10 @@ type Engine struct {
 	imageVolumes ImageVolumes
 	volumesRead  map[string]volumesRead
 	// drainsRead is what each change drains, by its ID, read once (ADR 0118).
-	drainsRead    map[string][]string
+	drainsRead map[string][]string
+	// gated are the changes waiting, before a server restarts, for a
+	// replacement to serve and its source to come off (ADR 0147).
+	gated         map[string]bool
 	replicaHealth ReplicaHealth
 	// replicaDrain takes a replica out of every ingress before a step stops it
 	// (SetReplicaDrain, ADR 0120), under pmu.
@@ -719,7 +722,10 @@ type Proposal struct {
 	FleetMove                *FleetMove
 	// Replaces are the replacements it adds beside their sources, which its
 	// commit tracks for the change that takes each source off (ADR 0147).
-	Replaces       []Replacement
+	Replaces []Replacement
+	// Finishes is the drain whose source this change takes off, its second
+	// step, which an undo of the drain takes back with it (ADR 0147).
+	Finishes       string
 	Summary        string // what it is for, in the actor's words
 	SummaryMessage *dockwellv1.ChangeSummary
 	// ClientSummaryMessage describes an API proposal and is checked against its edits.
@@ -870,8 +876,10 @@ type Plan struct {
 	FleetBuilds       []resource.FleetBuild        `json:",omitempty"`
 	LossMove          *LossMove                    `json:",omitempty"`
 	FleetMove         *FleetMove                   `json:",omitempty"`
-	// Replaces are the replacements it adds beside their sources (ADR 0147).
+	// Replaces are the replacements it adds beside their sources, and
+	// Finishes the drain whose source it takes off (ADR 0147).
 	Replaces       []Replacement `json:",omitempty"`
+	Finishes       string        `json:",omitempty"`
 	Change         string        // the planned change's ID, to apply or discard
 	Summary        string
 	SummaryMessage *dockwellv1.ChangeSummary `json:",omitempty"`
@@ -1974,7 +1982,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	plan.CatalogOrigin = p.CatalogOrigin
 	plan.PromotionRecovery = p.promotionRecovery
 	plan.Drains = slices.Clone(p.Drains)
-	plan.Replaces = slices.Clone(p.Replaces)
+	plan.Replaces, plan.Finishes = slices.Clone(p.Replaces), p.Finishes
 	if plan.Gains, err = e.gainsOf(ctx, items); err != nil {
 		return nil, err
 	}
@@ -7747,6 +7755,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	}
 
 	drainRecorded := false
+	gatedAt := ""
 	recordUnchanged := func(hosts bool) {
 		// Where a revision needed no step, the server already has it. So does one a
 		// pull found nothing newer on, where another server's pull made a revision
@@ -7784,6 +7793,27 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 				deferred[rest.server] = true
 			}
 			break
+		}
+		// A reboot or a Docker upgrade that drains replacement first waits, before
+		// any server restarts, until each source has come off through the fleet
+		// guard. It stays applying, and the worker that takes the sources
+		// off resumes it (ADR 0147).
+		if onHostAlone(q.step) && len(plan.Replaces) > 0 && !IsRollback(c) {
+			why, err := e.replacementsWait(ctx, c.ID, plan.Replaces)
+			if err != nil {
+				return err
+			}
+			if why == "" {
+				e.ungate(c.ID)
+			} else {
+				_, u := e.step(c.ID, q.index, StepWaiting, why)
+				waits = append(waits, u)
+				for _, rest := range queue[qi:] {
+					deferred[rest.server] = true
+				}
+				gatedAt = q.name
+				break
+			}
 		}
 		// A host gate can suspend this run before the post-loop bookkeeping.
 		// The drain is complete here, including replicas that needed no step.
@@ -7903,6 +7933,21 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		if err := e.recordLossAlert(ctx, move, c.ID, true); err != nil {
 			e.logger.WarnContext(ctx, "could not record fleet loss alert", "error", err)
 		}
+	}
+	if gatedAt != "" && len(pending) == 0 {
+		e.pmu.Lock()
+		if e.gated == nil {
+			e.gated = map[string]bool{}
+		}
+		e.gated[c.ID] = true
+		e.pmu.Unlock()
+		if e.recordProgress(ctx, c.ID) {
+			for _, u := range waits {
+				e.announce(c.ID, u)
+			}
+		}
+		e.logger.InfoContext(ctx, "a change waits for a replacement to serve before its server restarts", slog.String("change", c.ID), slog.String("server", gatedAt))
+		return fault.New(ErrPending, "%s restarts once each replacement serves and its replica there comes off", gatedAt)
 	}
 	if len(pending) > 0 {
 		if cutover {
@@ -8773,6 +8818,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 	// keeps its order and its wait for a server that's away (ADR 0118).
 	if planned != nil && planned.plan != nil {
 		plan.LossMove = planned.plan.LossMove
+		plan.Replaces = slices.Clone(planned.plan.Replaces)
 		plan.Drains, plan.Gains, plan.DrainSaw, plan.Defers = slices.Clone(planned.plan.Drains), slices.Clone(planned.plan.Gains), slices.Clone(planned.plan.DrainSaw), slices.Clone(planned.plan.Defers)
 	}
 	// A change that rolls out takes each server's step once: one that ended, as a
@@ -10117,7 +10163,11 @@ func (e *Engine) reverse(ctx context.Context, changeID string) ([]Edit, error) {
 			if err != nil {
 				return err
 			}
-			if latest.Revision != rev.Revision {
+			finished, err := onlyFinishedSince(ctx, tx, rev, latest, changeID)
+			if err != nil {
+				return err
+			}
+			if latest.Revision != rev.Revision && !finished {
 				// What the change added to a set comes out of it as it is now, as a DNS
 				// provider's project does, where adding was all the change did (#792).
 				if ed, ok, err := e.undoPart(ctx, tx, rev, latest, changeID); err != nil || ok {
@@ -10161,6 +10211,29 @@ func (e *Engine) reverse(ctx context.Context, changeID string) ([]Edit, error) {
 		return nil
 	})
 	return edits, err
+}
+
+// onlyFinishedSince says each revision of rev's resource since rev, up to
+// latest, came from a change that finished drain changeID, its second step
+// (ADR 0147): the drain is undone whole, with them.
+func onlyFinishedSince(ctx context.Context, tx *store.Tx, rev *store.Revision, latest store.Resource, changeID string) (bool, error) {
+	if latest.Revision <= rev.Revision || latest.ID != rev.ID {
+		return false, nil
+	}
+	for n := rev.Revision + 1; n <= latest.Revision; n++ {
+		later, err := tx.GetRevision(ctx, rev.ID, n)
+		if err != nil {
+			return false, err
+		}
+		c, err := tx.GetChange(ctx, later.ChangeID)
+		if err != nil {
+			return false, err
+		}
+		if p := readPlan(c); p == nil || p.plan == nil || p.plan.Finishes != changeID {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // undoPart is the undo of rev, a change's revision of a resource changed again since,

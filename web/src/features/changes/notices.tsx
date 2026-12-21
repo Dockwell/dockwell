@@ -2553,6 +2553,15 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           detail: t`Its replica on ${source} stays until the new one is shown serving its domains.`,
         };
       }
+      case "drain_cancelled": {
+        // An uncordon that ends a drain still waiting on its replacement (ADR 0147).
+        const [service = "", source = "", target = ""] = note.names;
+        return {
+          key,
+          title: t`${service} comes off ${target} again`,
+          detail: t`Its replica on ${source} stays.`,
+        };
+      }
       case "drain_replaced": {
         const [service = "", source = "", target = ""] = note.names;
         return {

@@ -561,6 +561,12 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     "k",
     ([, name = ""], i18n) => i18n._(msg`Add a replica of ${name} beside its lost one`),
   ],
+  // A drain's second step, once its replacement is shown serving (ADR 0147).
+  [
+    /^Finish draining (.+?): take (\S+) off it$/,
+    "k",
+    ([, server = "", name = ""], i18n) => i18n._(msg`Finish draining ${server}: take ${name} off it`),
+  ],
   [/^Disconnect Hetzner Cloud$/, "", (_, i18n) => i18n._(msg`Disconnect Hetzner Cloud`)],
   [
     /^Send (\S+) the certificate for (\S+)$/,

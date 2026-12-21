@@ -2711,6 +2711,9 @@ msgstr "Expire preview {preview}"
 msgid "Export Docker image"
 msgstr "Export Docker image"
 
+msgid "Finish draining {server}: take {name} off it"
+msgstr "Finish draining {server}: take {name} off it"
+
 msgid "Finish moving {domain} DNS to {toProvider}"
 msgstr "Finish moving {domain} DNS to {toProvider}"
 
@@ -18003,6 +18006,9 @@ msgstr "Its new replica on {target} is shown serving its domains."
 msgid "Its replica on {source} stays until the new one is shown serving its domains."
 msgstr "Its replica on {source} stays until the new one is shown serving its domains."
 
+msgid "Its replica on {source} stays."
+msgstr "Its replica on {source} stays."
+
 msgid "Its volumes are backed up first"
 msgstr "Its volumes are backed up first"
 
@@ -19280,6 +19286,9 @@ msgstr "{server}'s agent is too old to check whether {app} reaches {database}"
 
 msgid "{server}'s records are written once it serves {domain} with its certificate."
 msgstr "{server}'s records are written once it serves {domain} with its certificate."
+
+msgid "{service} comes off {target} again"
+msgstr "{service} comes off {target} again"
 
 msgid "{service} gets its own fleet address on each server it runs on."
 msgstr "{service} gets its own fleet address on each server it runs on."

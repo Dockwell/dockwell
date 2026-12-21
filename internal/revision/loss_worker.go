@@ -69,6 +69,10 @@ func (e *Engine) RunFleetLoss(ctx context.Context) {
 			if err := e.finishDrains(ctx); err != nil && ctx.Err() == nil {
 				e.logger.WarnContext(ctx, "could not finish draining replicas", "error", err)
 			}
+			// A reboot or an upgrade that waited on them goes on.
+			if err := e.resumeGated(ctx); err != nil && ctx.Err() == nil && !errors.Is(err, ErrPending) {
+				e.logger.WarnContext(ctx, "could not resume a change that waited for a replacement", "error", err)
+			}
 		}
 	}
 }

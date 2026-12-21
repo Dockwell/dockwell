@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 
 	"github.com/dockwell/dockwell/internal/resource"
@@ -35,8 +36,11 @@ type Replacement struct {
 	Source, Target string
 	// Change is the change that placed the replacement.
 	Change string `json:",omitempty"`
-	// Drain says a drain placed it, not lost-replica recovery.
+	// Drain says a drain placed it, not lost-replica recovery; Hold that the
+	// drain is a reboot's or a Docker upgrade's, whose change waits for the
+	// source to come off before its server restarts, and which cordons nothing.
 	Drain bool `json:",omitempty"`
+	Hold  bool `json:",omitempty"`
 }
 
 func (r Replacement) key() string { return r.Service + "/" + r.Source }
@@ -193,7 +197,7 @@ func replacementInFlight(ctx context.Context, tx *store.Tx, r Replacement, cordo
 			return false, err
 		}
 	}
-	return !r.Drain || cordoned, nil
+	return !r.Drain || r.Hold || cordoned, nil
 }
 
 // TrackedDrains are the drains still taking replicas off their servers, as each
@@ -295,7 +299,7 @@ func (e *Engine) finishDrains(ctx context.Context) error {
 		}
 		err := e.takeOffReplaced(ctx, Proposal{
 			Summary: fmt.Sprintf("Finish draining %s: take %s off it", source, r.Ref.Name), Actor: system.Actor, Via: system.Via,
-			Edits: []Edit{ed}, Drains: []string{r.Source},
+			Edits: []Edit{ed}, Drains: []string{r.Source}, Finishes: r.Change,
 			Notes: []Note{{Reason: "drain_replaced", Ref: r.Ref, Names: []string{r.Ref.Name, source, target}, Message: fmt.Sprintf("%s's replica on %s comes off, as the one on %s is shown serving its domains", r.Ref.Name, source, target)}},
 		}, "drain", []string{r.Source})
 		if err != nil && ctx.Err() == nil {
@@ -304,6 +308,139 @@ func (e *Engine) finishDrains(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// replacementsWait says what change waits for before any of its servers
+// restarts, in words for its step, or "" where it waits for nothing. For each
+// source it replaces: a replacement it placed that isn't yet shown serving; a
+// replica still placed on the source, as a removal that failed and rolled back
+// leaves it; or another change still taking a replica off it.
+func (e *Engine) replacementsWait(ctx context.Context, change string, replaces []Replacement) (string, error) {
+	var why string
+	err := e.db.View(ctx, func(tx *store.Tx) error {
+		for _, r := range replaces {
+			if !r.Hold {
+				continue
+			}
+			w, err := e.replacementWaitIn(ctx, tx, change, r.Source, replaces)
+			if err != nil || w != "" {
+				why = w
+				return err
+			}
+		}
+		return nil
+	})
+	return why, err
+}
+
+func (e *Engine) replacementWaitIn(ctx context.Context, tx *store.Tx, change, server string, replaces []Replacement) (string, error) {
+	name := func(id string) string {
+		if s, err := tx.GetServer(ctx, id); err == nil {
+			return s.Name
+		}
+		return id
+	}
+	m, err := readReplacements(ctx, tx)
+	if err != nil {
+		return "", err
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		r := m[k]
+		if r.Change != change || r.Source != server || !r.Hold {
+			continue
+		}
+		return fmt.Sprintf("Waiting for %s to serve from %s", r.Ref.Name, name(r.Target)), nil
+	}
+	for _, r := range replaces {
+		if r.Source != server || !r.Hold {
+			continue
+		}
+		res, err := tx.GetResourceByID(ctx, r.Service)
+		if errors.Is(err, store.ErrNotFound) || err == nil && res.Spec == nil {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		placed, err := tx.Placement(ctx, res.ID, res.Revision)
+		if err != nil {
+			return "", err
+		}
+		if slices.Contains(placed, server) {
+			return fmt.Sprintf("Waiting for %s to come off %s", r.Ref.Name, name(server)), nil
+		}
+	}
+	ids, err := tx.ChangesIn(ctx, store.ChangeApplying)
+	if err != nil {
+		return "", err
+	}
+	for _, id := range ids {
+		if id == change {
+			continue
+		}
+		drains, err := e.drainsOfChange(ctx, tx, id)
+		if err != nil {
+			return "", err
+		}
+		if slices.Contains(drains, server) {
+			return fmt.Sprintf("Waiting for its replicas to come off %s", name(server)), nil
+		}
+	}
+	return "", nil
+}
+
+// resumeGated resumes each change waiting before a server restarts whose
+// sources have all come off: the reboot or upgrade goes on.
+func (e *Engine) resumeGated(ctx context.Context) error {
+	e.pmu.Lock()
+	ids := slices.Collect(maps.Keys(e.gated))
+	e.pmu.Unlock()
+	slices.Sort(ids)
+	var ready []string
+	err := e.db.View(ctx, func(tx *store.Tx) error {
+		for _, id := range ids {
+			c, err := tx.GetChange(ctx, id)
+			if errors.Is(err, store.ErrNotFound) || err == nil && c.State != store.ChangeApplying {
+				e.ungate(id)
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			p := readPlan(c)
+			clear := true
+			if p != nil && p.plan != nil {
+				for _, r := range p.plan.Replaces {
+					why, err := e.replacementWaitIn(ctx, tx, id, r.Source, p.plan.Replaces)
+					if err != nil {
+						return err
+					}
+					clear = clear && why == ""
+				}
+			}
+			if clear {
+				ready = append(ready, id)
+			}
+		}
+		return nil
+	})
+	if err != nil || len(ready) == 0 {
+		return err
+	}
+	// Each stays waiting until its run passes the wait: a resume that can't run
+	// now, as one still running or a server away, is tried again next time.
+	return e.resumeChanges(ctx, ready, false)
+}
+
+func (e *Engine) ungate(id string) {
+	e.pmu.Lock()
+	delete(e.gated, id)
+	e.pmu.Unlock()
 }
 
 // departing are the servers items take off a route or a service: what a
