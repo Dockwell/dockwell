@@ -20,8 +20,10 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -96,6 +98,23 @@ type Guard struct {
 	// Names are each server's name, by ID.
 	Names func() map[string]string
 	Now   func() time.Time
+	// Owner reads afresh the public DNS of a domain whose records its owner
+	// keeps (fleetingress.OwnerDNS.Guard). Nil reads none, so nothing shows a
+	// server in such a domain's DNS.
+	Owner func(ctx context.Context, domain string) (store.OwnerDNS, error)
+	// Peers look over IPv6 from another server of the fleet, where the control
+	// server can't reach IPv6. Nil asks none.
+	Peers PeerLooks
+}
+
+// PeerLooks are the fleet's agents, as the guard asks one to look at another
+// server over IPv6 (ADR 0147, slice 2).
+type PeerLooks interface {
+	// LooksFleet says server is connected and its agent looks when asked.
+	LooksFleet(server string) bool
+	// Look has looker's agent look at domain at address, at each of paths, and
+	// says whether it was served there.
+	Look(ctx context.Context, looker, domain string, address netip.Addr, paths []string) (bool, error)
 }
 
 var _ revision.FleetProver = (*Guard)(nil)
@@ -337,7 +356,18 @@ func (g *Guard) gather(ctx context.Context, snap snapshot, scopes map[string]sco
 		for _, s := range d.serving(true) {
 			servers[s] = true
 		}
+		if d.records == recordsOwner {
+			if ev.owner == nil {
+				ev.owner = map[string]ownerRead{}
+			}
+			r := ownerRead{err: errors.New("nothing reads DNS")}
+			if g.Owner != nil {
+				r.reading, r.err = g.Owner(ctx, d.name)
+			}
+			ev.owner[d.name] = r
+		}
 	}
+	ev.lookedOver6 = g.lookOver6(ctx, snap)
 	for s := range servers {
 		if g.Status == nil {
 			ev.statuses[s] = statusRead{err: errors.New("no fleet status")}
@@ -355,8 +385,9 @@ func (g *Guard) gather(ctx context.Context, snap snapshot, scopes map[string]sco
 // before and after. A domain is touched when its serving set shrinks, through a
 // route's servers or spec, its service's placement or run intent, or a cordon
 // of a server its entry sends to; or when where or how it's published changes.
-// Slice 1 guards a domain whose records Dockwell keeps before the change, the
-// change that releases them included.
+// It guards every domain a fleet route serves before the change, whoever keeps
+// its records: Dockwell, the change that releases them included, the owner, or
+// someone by hand.
 func (g *Guard) snapshot(ctx context.Context, tx *store.Tx, edits []revision.FleetEdit) (snapshot, error) {
 	byRoute := map[string]*revision.FleetEdit{}
 	type svcKey struct{ env, name string }
@@ -431,7 +462,7 @@ func (g *Guard) snapshot(ctx context.Context, tx *store.Tx, edits []revision.Fle
 	}
 	var out snapshot
 	for _, d := range all {
-		if !d.keptByDockwell() {
+		if d.records = d.recordsBy(); d.records == recordsNone {
 			continue
 		}
 		d.removeEntry = removingEntry[d.name]
@@ -564,4 +595,83 @@ func onlyAdds(before, after *resourcev1.RoutePublish) bool {
 // lost says some server of before isn't in after.
 func lost(before, after []string) bool {
 	return slices.ContainsFunc(before, func(s string) bool { return !slices.Contains(after, s) })
+}
+
+// lookOver6For bounds the looks over IPv6 a check of a change asks for: two in
+// a row, each what a visitor would wait, with room for the stream.
+const lookOver6For = 12 * time.Second
+
+// lookOver6 has another server of the fleet look at each server that serves a
+// domain after the change over IPv6, where the control server can't reach IPv6
+// (ADR 0147, slice 2): twice in a row, as the record keeper's own looks prove,
+// with what each found counted as their evidence (Records.PeerLook). It asks
+// only now, while the guard checks a change, never in steady state. Who looks
+// is a server leaving the domain first, then any other with a global IPv6
+// address whose agent looks; a server without IPv6, or an agent that doesn't
+// look, is never asked. It says which servers, by domain, were looked at.
+func (g *Guard) lookOver6(ctx context.Context, snap snapshot) map[[2]string]bool {
+	if g.Peers == nil || g.Records == nil || g.Records.Addresses == nil || !g.Records.IPv6Unchecked() {
+		return nil
+	}
+	addresses := g.Records.Addresses()
+	global6 := func(s string) bool {
+		a := addressOf(evidence{addresses: addresses}, s, 6)
+		return a.IsValid() && a.IsGlobalUnicast() && !a.IsPrivate()
+	}
+	var others []string
+	for s := range addresses {
+		others = append(others, s)
+	}
+	slices.Sort(others)
+	type ask struct {
+		domain, server string
+		address        netip.Addr
+		paths, lookers []string
+	}
+	var asks []ask
+	for _, d := range snap.domains {
+		before, after := d.serving(false), d.serving(true)
+		paths := lookKeyOf(d, "", 6, netip.Addr{}).paths
+		for _, s := range after {
+			address := addressOf(evidence{addresses: addresses}, s, 6)
+			if !address.IsValid() {
+				continue
+			}
+			var lookers []string
+			for _, l := range slices.Concat(slices.DeleteFunc(slices.Clone(before), func(x string) bool { return slices.Contains(after, x) }), others) {
+				if l != s && !slices.Contains(lookers, l) && global6(l) && g.Peers.LooksFleet(l) {
+					lookers = append(lookers, l)
+				}
+			}
+			asks = append(asks, ask{domain: d.name, server: s, address: address, paths: paths, lookers: lookers})
+		}
+	}
+	// The looks run while the change's DNS leases are held: they're bounded
+	// well inside a lease, as a visitor's wait is.
+	ctx, cancel := context.WithTimeout(ctx, lookOver6For)
+	defer cancel()
+	var mu sync.Mutex
+	looked := map[[2]string]bool{}
+	var wg sync.WaitGroup
+	for _, a := range asks {
+		wg.Go(func() {
+			for _, l := range a.lookers {
+				serving, err := g.Peers.Look(ctx, l, a.domain, a.address, a.paths)
+				if err != nil {
+					continue
+				}
+				g.Records.PeerLook(a.server, a.domain, a.address, a.paths, serving, g.now())
+				if serving {
+					serving, err = g.Peers.Look(ctx, l, a.domain, a.address, a.paths)
+					g.Records.PeerLook(a.server, a.domain, a.address, a.paths, serving && err == nil, g.now())
+				}
+				mu.Lock()
+				looked[[2]string{a.domain, a.server}] = true
+				mu.Unlock()
+				return
+			}
+		})
+	}
+	wg.Wait()
+	return looked
 }

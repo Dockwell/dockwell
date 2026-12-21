@@ -49,6 +49,10 @@ export function OwnerDns({ path, refresh }: { path: TrafficPath; refresh?: (() =
       setChecking(false);
     }
   };
+  // Its automatic stop is due, and the fleet guard refuses it while no other
+  // server is shown to serve the domain (ADR 0147): stopping it now is accepting
+  // that outage, on the plan.
+  const waits = (serverId: string) => path.refusedServerIds.includes(serverId);
   const lines = dns.records.map((r) => `${domain}. 60 IN ${r.type} ${r.address}`);
   const stale = dns.state === State.STALE;
   const missing = stale || dns.state === State.MISSING;
@@ -189,14 +193,16 @@ export function OwnerDns({ path, refresh }: { path: TrafficPath; refresh?: (() =
             {leaving && (
               <>
                 <div>
-                  {end
-                    ? t`${server} stops serving at ${end}`
-                    : t`${server} keeps serving until its addresses leave DNS`}
+                  {waits(serverId)
+                    ? t`${server} waits until another server is shown to serve ${domain}`
+                    : end
+                      ? t`${server} stops serving at ${end}`
+                      : t`${server} keeps serving until its addresses leave DNS`}
                 </div>
                 <div className="traffic-mono">{addresses.join(", ")}</div>
                 {edit && (
                   <Button size="sm" onClick={() => plan({ stopLeaving: serverId })}>
-                    <Trans>Stop serving now</Trans>
+                    {waits(serverId) ? <Trans>Stop serving anyway</Trans> : <Trans>Stop serving now</Trans>}
                   </Button>
                 )}
               </>

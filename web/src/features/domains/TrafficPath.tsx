@@ -2236,12 +2236,16 @@ function ProofLine({ ingress }: { ingress: TrafficIngress }) {
   }
   const families = new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(shown);
   const seconds = latest ? ago(latest) : 0;
-  const why =
-    ingress.unprovenReason === "Dockwell can't check IPv6 from the control server"
-      ? t`Not shown over IPv6, as Dockwell can't check IPv6 from the control server`
-      : ingress.unprovenReason
-        ? t`Not shown over every family: no two looks in a row in the last 15 s`
-        : "";
+  // The control plane's reasons, by their words, in the panel's (ADR 0147).
+  const reasons: Record<string, string> = {
+    "No look over IPv6 from here": t`Not shown over IPv6: no look over IPv6 from here`,
+    "Dockwell doesn't read this domain's DNS": t`Not shown: Dockwell doesn't read this domain's DNS`,
+    "Dockwell has no clear reading of this domain's DNS": t`Not shown: no clear reading of this domain's DNS`,
+    "Its address isn't in this domain's DNS": t`Not shown: its address isn't in this domain's DNS`,
+  };
+  const why = ingress.unprovenReason
+    ? (reasons[ingress.unprovenReason] ?? t`Not shown over every family: no two looks in a row in the last 15 s`)
+    : "";
   if (!latest && !why) return null;
   return (
     <span className="traffic-meta traffic-proof">

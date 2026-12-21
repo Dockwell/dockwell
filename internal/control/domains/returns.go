@@ -270,6 +270,13 @@ func (r *Returns) Once(ctx context.Context) error {
 		if err := r.Engine.Apply(ctx, plan.Change); err != nil {
 			// A plan that didn't apply isn't left behind: the next look makes another.
 			_ = r.Engine.Discard(context.WithoutCancel(ctx), plan.Change, by)
+			if errors.Is(err, revision.ErrFleetOutage) {
+				// The fleet guard refused it, as nothing else is shown to serve the
+				// domain yet. It never accepts an outage: it waits, and the engine
+				// keeps the refusal for Traffic path and the alert (ADR 0147).
+				r.Logger.InfoContext(ctx, "a server waits to stop serving a domain until another is shown to serve it", slog.String("domain", domain), slog.String("reason", err.Error()))
+				continue
+			}
 			errs = append(errs, fmt.Errorf("%s: %w", domain, err))
 			continue
 		}

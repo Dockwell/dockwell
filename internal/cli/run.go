@@ -292,6 +292,7 @@ func lookups(cfg *agent.Config, stdio IO, g *globalFlags) {
 	if isSet(stdio.Getenv(envTest)) {
 		cfg.NoLookup, cfg.Collector.Metadata = true, collect.ClosedMetadata
 		cfg.Probe = agent.LoopbackProbe
+		cfg.FleetLook = agent.LoopbackFleetLook
 	}
 	cfg.Collector.Outbound = func(ctx context.Context) string {
 		return ingress.OwnAddress(collect.OutboundAddress(ctx))

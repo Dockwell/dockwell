@@ -753,6 +753,9 @@ func (h *Handler) buildTrafficPath(
 		ti.Healthy = ti.Problem == dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_UNSPECIFIED ||
 			ti.Problem == dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_REMOTES_CLOSED && (!known || healthy)
 		h.provenOn(ti, plan.domain)
+		if !path.OneServer && byHand(plan.routes) {
+			ti.UnprovenReason = UnprovenByHand
+		}
 		path.Ingress = append(path.Ingress, ti)
 	}
 	for iR := range plan.replicas {
@@ -1755,8 +1758,42 @@ func (h *Handler) provenOn(ti *dockwellv1.TrafficIngress, domain string) {
 	}
 	switch {
 	case has6 && ti.ProvenIpv6At == nil && h.Fleet.IPv6Unchecked():
-		ti.UnprovenReason = "Dockwell can't check IPv6 from the control server"
+		ti.UnprovenReason = UnprovenNoLook6
 	case has4 && ti.ProvenIpv4At == nil || has6 && ti.ProvenIpv6At == nil:
 		ti.UnprovenReason = "It hasn't passed two looks in a row in the last 15 s"
 	}
+}
+
+// Why Traffic path says a server isn't shown to serve a domain, beside its
+// looks (ADR 0147), as the panel words each.
+const (
+	// UnprovenNoLook6 is a server whose IPv6 nothing looked at: not the control
+	// server, which can't reach IPv6, and no other server, as only the fleet
+	// guard asks one, while it checks a change.
+	UnprovenNoLook6 = "No look over IPv6 from here"
+	// UnprovenByHand is every server of a domain whose records Dockwell doesn't
+	// read.
+	UnprovenByHand = "Dockwell doesn't read this domain's DNS"
+	// UnprovenUnclear is every server of a domain whose records its owner keeps,
+	// while Dockwell has no clear reading of them.
+	UnprovenUnclear = "Dockwell has no clear reading of this domain's DNS"
+	// UnprovenNotSeen is a server whose address isn't in the last clear reading.
+	UnprovenNotSeen = "Its address isn't in this domain's DNS"
+)
+
+// byHand says nothing Dockwell reads keeps the domain's records: a fleet route
+// of it is published through no provider, and none says its owner keeps them.
+func byHand(routes []boundRoute) bool {
+	fleet := false
+	for i := range routes {
+		spec := routes[i].spec
+		if spec.GetFleet() == nil {
+			continue
+		}
+		if spec.GetFleet().GetOwnerDns() || spec.GetPublish().GetProvider() != "" {
+			return false
+		}
+		fleet = true
+	}
+	return fleet
 }

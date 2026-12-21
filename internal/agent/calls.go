@@ -1406,6 +1406,18 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 		}
 		return &agentv1.CallResult{Result: &agentv1.CallResult_Probe{Probe: found}}
 	}
+	if l := call.GetFleetLook(); l != nil {
+		var found *agentv1.FleetLookResult
+		if c.cfg.FleetLook != nil {
+			found = c.cfg.FleetLook(ctx, l)
+		} else {
+			found = FleetLook(ctx, l, nil, "")
+		}
+		if found == nil {
+			return fail(errors.New("this server asks nothing beyond itself, so it didn't look"))
+		}
+		return &agentv1.CallResult{Result: &agentv1.CallResult_FleetLook{FleetLook: found}}
+	}
 	if p := call.GetPorts(); p != nil {
 		if c.cfg.Docker == nil {
 			return fail(errNoPorts)

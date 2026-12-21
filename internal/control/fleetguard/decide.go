@@ -68,6 +68,8 @@ type domain struct {
 	hosts       map[string]map[string]string
 	byHost      bool
 	removeEntry bool
+	// records says who keeps its records, and so what shows a server in them.
+	records recordsBy
 }
 
 // route is one route of a fleet domain, before and after the change.
@@ -297,6 +299,11 @@ type evidence struct {
 	live      map[scopeKey]liveRead
 	domains   map[string]domainEvidence
 	noIPv6    bool
+	// owner are the readings of each domain whose records its owner keeps, taken
+	// afresh; lookedOver6 the servers, by domain, another server looked at over
+	// IPv6 for it, where the control server can't (ADR 0147, slice 2).
+	owner       map[string]ownerRead
+	lookedOver6 map[[2]string]bool
 }
 
 type domainEvidence struct {
@@ -371,6 +378,10 @@ func decideDomain(d *domain, ev evidence, de domainEvidence, now time.Time, name
 		return
 	}
 	out.Restarts = append(out.Restarts, restarts(d, ev, now, name)...)
+	if d.records == recordsOwner || d.records == recordsByHand {
+		decideRead(d, ev, de, now, name, out)
+		return
+	}
 	before, after := d.serving(false), d.serving(true)
 	// The families it must protect, and why, where only uncertainty protects one.
 	protect := map[int]bool{}
@@ -476,7 +487,7 @@ func decideDomain(d *domain, ev evidence, de domainEvidence, now time.Time, name
 		case "released", "no_server", "no_target":
 			gap.Message = fmt.Sprintf("No server is shown to serve %s over %s: %s.", d.name, family, words)
 		case "ipv6_unchecked":
-			gap.Message = fmt.Sprintf("Dockwell can't check IPv6 from the control server, so no server is shown to serve %s over IPv6.", d.name)
+			gap.Message = ipv6Unchecked(d.name)
 		default:
 			gap.Message = fmt.Sprintf("No other server is shown to serve %s over %s: %s.", d.name, family, words)
 		}
@@ -524,8 +535,8 @@ func proveServer(d *domain, s string, f int, entryOwns bool, ev evidence, de dom
 	if !address.IsValid() {
 		return fmt.Sprintf("no_address:%s has no %s address", server, family)
 	}
-	if f == 6 && ev.noIPv6 {
-		return fmt.Sprintf("ipv6_unchecked:%s's IPv6 isn't looked at", server)
+	if f == 6 && ev.noIPv6 && !ev.lookedOver6[[2]string{d.name, s}] {
+		return fmt.Sprintf("ipv6_unchecked:no server can look at %s's IPv6 from here", server)
 	}
 	look := lookKeyOf(d, s, f, address)
 	if !slices.ContainsFunc(ev.looks, func(p fleetingress.LookProof) bool { return look.heldBy(p, now) }) {
@@ -677,4 +688,203 @@ func sameAddress(a, b string) bool {
 		return a == b
 	}
 	return x.Unmap() == y.Unmap()
+}
+
+// ipv6Unchecked is a gap's words where nothing can look over IPv6: not the
+// control server, and no other server of the fleet.
+func ipv6Unchecked(domain string) string {
+	return fmt.Sprintf("Dockwell can't check IPv6 from the control server, and no other server could look, so no server is shown to serve %s over IPv6.", domain)
+}
+
+// recordsBy is who keeps a fleet domain's records.
+type recordsBy int
+
+const (
+	// recordsNone is a domain no fleet route serves.
+	recordsNone recordsBy = iota
+	// recordsKept is a domain whose records Dockwell keeps at a provider.
+	recordsKept
+	// recordsOwner is one whose records its owner keeps, which Dockwell reads
+	// from public DNS (ADR 0143).
+	recordsOwner
+	// recordsByHand is one whose records Dockwell doesn't read at all.
+	recordsByHand
+)
+
+// recordsBy says who keeps the domain's records before the change: Dockwell,
+// where a fleet route publishes it through a provider and none of it is the
+// owner's; its owner, where a fleet route of it says so; or someone by hand,
+// where a fleet route of it is published through nothing.
+func (d *domain) recordsBy() recordsBy {
+	if d.keptByDockwell() {
+		return recordsKept
+	}
+	fleet, owner := false, false
+	for _, r := range d.routes {
+		if r.before == nil || r.before.GetFleet() == nil {
+			continue
+		}
+		fleet = true
+		owner = owner || r.before.GetFleet().GetOwnerDns()
+	}
+	switch {
+	case !fleet:
+		return recordsNone
+	case owner:
+		return recordsOwner
+	}
+	return recordsByHand
+}
+
+// ownerRead is a fresh reading of a domain's public DNS, as the stored readings
+// hold it with this one among them, or why it couldn't be taken.
+type ownerRead struct {
+	reading store.OwnerDNS
+	err     error
+}
+
+// seenKey is what a reading must hold to show a surviving server in a domain's
+// DNS, where its owner keeps the records: the server's address of the family
+// now, at the domain's own name.
+type seenKey struct {
+	domain  string
+	family  int
+	address netip.Addr
+}
+
+func seenKeyOf(d *domain, f int, address netip.Addr) seenKey {
+	return seenKey{domain: d.name, family: f, address: address}
+}
+
+// heldBy says r shows the key's address in DNS: r was conclusive, no older than
+// OwnerSeenFor and not after now, with no blind or contradictory reading since,
+// and the address, of the family, was in it. A reading that wasn't clear proves
+// nothing, and nor does an address that wasn't in it, whenever it was seen
+// before.
+func (k seenKey) heldBy(r ownerRead, now time.Time) bool {
+	d := r.reading
+	if r.err != nil || d.Conclusive == 0 || d.Blind != 0 {
+		return false
+	}
+	at := time.UnixMilli(d.Conclusive)
+	if at.After(now) || now.Sub(at) > fleetingress.OwnerSeenFor {
+		return false
+	}
+	for ip, a := range d.Addresses {
+		if a.InReading && a.Family == k.family && sameAddress(ip, k.address.String()) {
+			return true
+		}
+	}
+	return false
+}
+
+// addressOf is s's address of family f now, as its looks and its place in DNS
+// must both be of; invalid where it has none.
+func addressOf(ev evidence, s string, f int) netip.Addr {
+	for _, a := range ev.addresses[s] {
+		if a = a.Unmap(); a.Is4() == (f == 4) {
+			return a
+		}
+	}
+	return netip.Addr{}
+}
+
+// decideRead is decideDomain for a domain whose records Dockwell doesn't keep
+// (ADR 0147, slice 2).
+//
+// Where its owner keeps them, the families it must protect are those of the
+// addresses in the last conclusive reading, or both, uncertain, where there's
+// none or a blind stretch since: absence is only a clear reading without it. A
+// surviving server is proven as for any domain, by its looks and a verified
+// upstream, and by its address seen in a fresh, clear reading (seenKey).
+//
+// Where nobody Dockwell reads keeps them, every family a server on its routes
+// has an address of is protected, as Dockwell can't tell, and none can be
+// proven: such a change always needs its outage accepted.
+func decideRead(d *domain, ev evidence, de domainEvidence, now time.Time, name func(string) string, out *revision.FleetOutage) {
+	after := d.serving(true)
+	protect := map[int]bool{}
+	uncertain := map[int]string{}
+	unsure := func(why string) {
+		for _, f := range []int{4, 6} {
+			protect[f] = true
+			if uncertain[f] == "" {
+				uncertain[f] = why
+			}
+		}
+	}
+	switch d.records {
+	case recordsByHand:
+		for _, r := range d.routes {
+			for _, s := range slices.Concat(r.placed, r.servers) {
+				for _, a := range ev.addresses[s] {
+					if a.Unmap().Is4() {
+						protect[4] = true
+					} else {
+						protect[6] = true
+					}
+				}
+			}
+		}
+	default:
+		r, ok := ev.owner[d.name]
+		switch {
+		case !ok || r.err != nil:
+			unsure(fmt.Sprintf("Dockwell can't read %s's DNS", d.name))
+		case r.reading.Conclusive == 0 || r.reading.Blind != 0:
+			unsure(fmt.Sprintf("Dockwell has no clear reading of %s's DNS", d.name))
+		default:
+			for _, a := range r.reading.Addresses {
+				if a.InReading {
+					protect[a.Family] = true
+				}
+			}
+		}
+	}
+	for _, f := range []int{4, 6} {
+		if !protect[f] {
+			continue
+		}
+		family := revision.FamilyName(f)
+		var why []string
+		proven := false
+		switch {
+		case d.records == recordsByHand:
+			why = []string{"by_hand:"}
+		case len(after) == 0:
+			why = []string{"no_server:no server would be left serving it"}
+		default:
+			for _, s := range after {
+				reason := proveServer(d, s, f, false, ev, de, now, name)
+				if address := addressOf(ev, s, f); reason == "" && !seenKeyOf(d, f, address).heldBy(ev.owner[d.name], now) {
+					reason = fmt.Sprintf("not_seen:%s's address %s isn't in %s's DNS as Dockwell read it just now", name(s), address, d.name)
+				}
+				if reason == "" {
+					proven = true
+					break
+				}
+				why = append(why, reason)
+			}
+		}
+		if proven {
+			continue
+		}
+		code, words, _ := strings.Cut(why[0], ":")
+		gap := revision.FleetGap{Domain: d.name, Family: f, Reason: code}
+		switch code {
+		case "by_hand":
+			gap.Message = fmt.Sprintf("Dockwell doesn't read %s's DNS, so no server can be shown to serve it over %s.", d.name, family)
+		case "no_server":
+			gap.Message = fmt.Sprintf("No server is shown to serve %s over %s: %s.", d.name, family, words)
+		case "ipv6_unchecked":
+			gap.Message = ipv6Unchecked(d.name)
+		default:
+			gap.Message = fmt.Sprintf("No other server is shown to serve %s over %s: %s.", d.name, family, words)
+		}
+		if u := uncertain[f]; u != "" && code != "no_server" {
+			gap.Reason = "dns_unclear"
+			gap.Message = fmt.Sprintf("%s, so no server is shown to serve it over %s.", u, family)
+		}
+		out.Gaps = append(out.Gaps, gap)
+	}
 }

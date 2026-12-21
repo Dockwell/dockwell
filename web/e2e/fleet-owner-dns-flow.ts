@@ -49,7 +49,10 @@ export const flow: Flow = {
     let waitKind: number = 0;
     let fleet = false,
       leaving = false,
-      ever = false;
+      ever = false,
+      // The fleet guard refuses web-2's automatic stop while no other server is
+      // shown to serve the domain (ADR 0147).
+      refused = false;
     await page.route(watch, (route) =>
       route.fulfill({
         contentType: "application/connect+proto",
@@ -128,6 +131,13 @@ export const flow: Flow = {
             ...servers.map((name) => bytes(3, message(identity(name), number(4, 1)))),
             bytes(4, message(bytes(2, "shop"), bytes(3, "svc_owner"))),
             number(6, 1),
+            ...(refused
+              ? [
+                  bytes(825, `Stop serving ${domain} on servers that left DNS`),
+                  bytes(826, `No other server is shown to serve ${domain} over IPv4.`),
+                  bytes(827, "srv_web-2"),
+                ]
+              : []),
             bytes(781, dns),
             bytes(
               661,
@@ -192,7 +202,7 @@ export const flow: Flow = {
       await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
       for (const width of [1440, 390]) {
         step(`Owner DNS: check readings, copy records and review delivery at ${width} px`);
-        ever = leaving = false;
+        ever = leaving = refused = false;
         waitKind = 0;
         await steer([]);
         await atWidth(page, { width, height: width === 390 ? 844 : 900 });
@@ -230,6 +240,14 @@ export const flow: Flow = {
             await shoot(page, `fleet-owner-dns-wait-${width}`);
           }
         }
+        step(`Owner DNS: web-2's stop waits for a proven server at ${width} px`);
+        refused = true;
+        await dns.getByRole("button", { name: "Check again" }).click();
+        await dns.getByText(`web-2 waits until another server is shown to serve ${domain}`).waitFor();
+        await dns.getByRole("button", { name: "Stop serving anyway" }).waitFor();
+        await shoot(page, `fleet-owner-dns-stop-waits-${width}`);
+        refused = false;
+        await dns.getByRole("button", { name: "Check again" }).click();
         await dns.getByRole("button", { name: "Stop serving now" }).waitFor();
         await copy("Copy records", `${domain}. 60 IN A 192.0.2.10`);
         if (

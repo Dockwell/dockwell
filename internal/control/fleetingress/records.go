@@ -90,6 +90,8 @@ type Records struct {
 	wake     chan struct{}
 	looks    map[lookKey]*looks
 	proofs   map[lookKey]*proof
+	// peers are other servers' looks over IPv6 (PeerLook).
+	peers    map[lookKey]*proof
 	holds    map[lookKey]*hold
 	troubles map[troubleKey]*Trouble
 	retry    map[retryKey]retryAt
@@ -242,6 +244,11 @@ func (r *Records) standingOf(server, domain string, family Family) (healthy, kno
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if family == IPv6 && r.noIPv6 {
+		// A look over IPv6 from another server, while it holds, replaces the
+		// standing borrowed from IPv4 (ADR 0147 section 5).
+		if r.peerProven(server, domain, r.now()) != nil {
+			return true, true
+		}
 		family = IPv4
 	}
 	l := r.looks[lookKey{server, domain, family}]
@@ -377,6 +384,7 @@ func (r *Records) Look(ctx context.Context) error {
 			delete(r.proofs, k)
 		}
 	}
+	r.forgetPeers(r.now())
 	r.mu.Unlock()
 	now := r.now()
 	seenDomains := map[string]bool{}
@@ -682,6 +690,10 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 			}
 			list := groups[k]
 			family := familyOf(k.typ)
+			// What the record follows: standingOf borrows IPv4's for an AAAA where
+			// the control server can't reach IPv6, unless another server's look
+			// over IPv6 shows it (ADR 0147 section 5).
+			follows := family
 			if family == IPv6 && r.IPv6Unchecked() {
 				family = IPv4 // its hold-down too, as its looks are the IPv4 ones
 			}
@@ -689,7 +701,7 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 				if h.stale || excluded[h.server] {
 					return false, true
 				}
-				return r.standingOf(h.server, rt.Domain, family)
+				return r.standingOf(h.server, rt.Domain, follows)
 			}
 			for _, h := range list {
 				if h.moved == "" || excluded[h.server] || h.row.State == store.CloudflareChanged {

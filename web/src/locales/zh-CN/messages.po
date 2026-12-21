@@ -17724,8 +17724,8 @@ msgstr "根据 DigitalOcean 的标价，预留 IP 分配给 Droplet 时免费，
 msgid "Docker cleanup permanently removes the selected Docker artifacts"
 msgstr "Docker 清理将永久删除所选 Docker 对象"
 
-msgid "Dockwell can't check IPv6 from the control server."
-msgstr "Dockwell 无法从控制服务器检查 IPv6。"
+msgid "Dockwell can't check IPv6 from the control server, and no other server could look."
+msgstr "Dockwell 无法从控制服务器检查 IPv6，也没有其他服务器能代为检查。"
 
 msgid "Dockwell can't read its records at the DNS provider."
 msgstr "Dockwell 无法在 DNS 服务商处读取其记录。"
@@ -17759,6 +17759,12 @@ msgstr "Dockwell 不管理 {domain} 的 DNS"
 
 msgid "Dockwell doesn't know these containers' secrets"
 msgstr "Dockwell 不知道这些容器的密钥"
+
+msgid "Dockwell doesn't read its DNS, so no server can be shown to serve it."
+msgstr "Dockwell 不读取其 DNS，因此无法证明有服务器在为它提供服务。"
+
+msgid "Dockwell has no clear reading of its DNS, so no server can be shown in it."
+msgstr "Dockwell 没有其 DNS 的明确读数，因此无法证明有服务器在其中。"
 
 msgid "Dockwell keeps it under Integrations, where Put it back writes it again."
 msgstr "Dockwell 会在集成中保留它，可在那里用“恢复”重新写入。"
@@ -18163,6 +18169,9 @@ msgstr "过去 15 秒内没有其他服务器连续两次通过检查。"
 
 msgid "No other server reaches a replica this change keeps."
 msgstr "没有其他服务器能到达此变更保留的副本。"
+
+msgid "No other server's address is in its DNS as Dockwell read it just now."
+msgstr "在 Dockwell 刚刚读取的 DNS 中，没有其他服务器的地址。"
 
 msgid "No other server's record is live at its DNS provider."
 msgstr "没有其他服务器的记录在其 DNS 提供商处生效。"
@@ -26255,6 +26264,9 @@ msgstr "{server} 将继续提供服务，直到 DNS 记录中不再有它的地�
 msgid "{server} stops serving at {end}"
 msgstr "{server} 将于 {end} 停止服务"
 
+msgid "{server} waits until another server is shown to serve {domain}"
+msgstr "{server} 将等待，直到证明有其他服务器在为 {domain} 提供服务"
+
 msgid "Changed in {providerName}, so removing it leaves it"
 msgstr "在 {providerName} 中已被修改，因此移除路由时会保留该记录"
 
@@ -26964,11 +26976,20 @@ msgstr "尚未提供服务"
 msgid "Not serving {domain} yet"
 msgstr "尚未提供 {domain}"
 
-msgid "Not shown over IPv6, as Dockwell can't check IPv6 from the control server"
-msgstr "未在 IPv6 上得到证明，因为 Dockwell 无法从控制服务器检查 IPv6"
+msgid "Not shown over IPv6: no look over IPv6 from here"
+msgstr "未通过 IPv6 证明：这里无法通过 IPv6 检查"
 
 msgid "Not shown over every family: no two looks in a row in the last 15 s"
 msgstr "并非每个地址族都得到证明：过去 15 秒内没有连续两次检查通过"
+
+msgid "Not shown: Dockwell doesn't read this domain's DNS"
+msgstr "未证明：Dockwell 不读取此域名的 DNS"
+
+msgid "Not shown: its address isn't in this domain's DNS"
+msgstr "未证明：它的地址不在此域名的 DNS 中"
+
+msgid "Not shown: no clear reading of this domain's DNS"
+msgstr "未证明：没有此域名 DNS 的明确读数"
 
 msgid "Out while {name} is down"
 msgstr "{name} 宕机期间已移出"

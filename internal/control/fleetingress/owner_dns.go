@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -94,7 +95,34 @@ const (
 	TrafficOpen
 	CheckAgain
 	CertificateTry
+	// GuardCheck is the fleet guard's, at plan and again before commit (ADR
+	// 0147): a reading taken afresh, as a certificate try's is.
+	GuardCheck
 )
+
+// OwnerSeenFor is how old a conclusive reading may be and still show an address
+// in DNS: the age at which Traffic path says it can't tell (ADR 0143, ADR 0147).
+const OwnerSeenFor = 10 * time.Minute
+
+// Guard reads a domain's public DNS afresh for the fleet guard, and says what
+// the readings hold, this one in them: when the last conclusive one was, any
+// blind stretch since, and each address with whether it was in that one. The
+// guard asks it at plan and again before commit.
+func (o *OwnerDNS) Guard(ctx context.Context, domain string) (store.OwnerDNS, error) {
+	routes, err := o.Routes(ctx)
+	if err != nil {
+		return store.OwnerDNS{}, err
+	}
+	r := routes[strings.ToLower(domain)]
+	if r == nil {
+		r = routes[domain]
+	}
+	if r == nil {
+		r = &OwnerRoute{Domain: domain, Leaving: map[string]bool{}}
+	}
+	_, _, d, err := o.Check(ctx, r, GuardCheck)
+	return d, err
+}
 
 // Check refreshes a reading when due and derives the records and departure times.
 func (o *OwnerDNS) Check(ctx context.Context, r *OwnerRoute, reason CheckReason) (*dockwellv1.TrafficOwnerDns, *dockwellv1.TrafficCertificateRenewal, store.OwnerDNS, error) {
@@ -171,10 +199,11 @@ func (o *OwnerDNS) Check(ctx context.Context, r *OwnerRoute, reason CheckReason)
 	if reason == CheckAgain {
 		interval = 10 * time.Second
 	}
-	read := reason == CertificateTry || d.Checked == 0 || now.Sub(time.UnixMilli(d.Checked)) >= interval
+	fresh := reason == CertificateTry || reason == GuardCheck
+	read := fresh || d.Checked == 0 || now.Sub(time.UnixMilli(d.Checked)) >= interval
 	var expired []string
 	if read {
-		seen, ok, at := o.observeDNS(ctx, r.Domain, reason == CertificateTry, now)
+		seen, ok, at := o.observeDNS(ctx, r.Domain, fresh, now)
 		if ctx.Err() != nil {
 			return nil, nil, d, ctx.Err()
 		}
@@ -414,7 +443,7 @@ func ownerPath(d *store.OwnerDNS, servers []*dockwellv1.OwnerDnsServer, now time
 		}
 	}
 	switch {
-	case d.Blind != 0 && now.Sub(time.UnixMilli(minBlindTime(d))) >= 10*time.Minute:
+	case d.Blind != 0 && now.Sub(time.UnixMilli(minBlindTime(d))) >= OwnerSeenFor:
 		p.State = dockwellv1.OwnerDnsState_OWNER_DNS_STATE_CANT_TELL
 	case !anyRoute && d.Ever:
 		p.State = dockwellv1.OwnerDnsState_OWNER_DNS_STATE_GONE

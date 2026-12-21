@@ -9,8 +9,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
-	"strings"
 	"time"
 
 	"github.com/dockwell/dockwell/internal/ingress"
@@ -30,9 +28,6 @@ func ProbeDomain(ctx context.Context, address, port, domain string, paths []stri
 	if port == "" {
 		port = "443"
 	}
-	if len(paths) == 0 {
-		paths = []string{""}
-	}
 	ctx, cancel := context.WithTimeout(ctx, ProbeWait)
 	defer cancel()
 	transport := &http.Transport{
@@ -43,11 +38,8 @@ func ProbeDomain(ctx context.Context, address, port, domain string, paths []stri
 	}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	for _, path := range paths {
-		if !strings.HasPrefix(path, "/") {
-			path = "/" + path
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, (&url.URL{Scheme: "https", Host: domain, Path: path}).String(), http.NoBody)
+	for _, path := range ingress.LookPaths(paths) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ingress.LookURL(domain, path), http.NoBody)
 		if err != nil {
 			return false
 		}
@@ -58,10 +50,7 @@ func ProbeDomain(ctx context.Context, address, port, domain string, paths []stri
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
 		_ = res.Body.Close()
-		switch {
-		case res.Header.Get(ingress.NoSiteHeader) != "":
-			return false
-		case res.StatusCode == http.StatusBadGateway, res.StatusCode == http.StatusServiceUnavailable, res.StatusCode == http.StatusGatewayTimeout:
+		if ok, _ := ingress.LookAnswer(res.StatusCode, res.Header); !ok {
 			return false
 		}
 	}

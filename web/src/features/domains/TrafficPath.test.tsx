@@ -282,7 +282,7 @@ describe("a fleet domain's traffic path", () => {
             ? {
                 ...i,
                 provenIpv4At: timestampFromDate(new Date("2026-12-21T09:00:06Z")),
-                unprovenReason: "Dockwell can't check IPv6 from the control server",
+                unprovenReason: "No look over IPv6 from here",
               }
             : i,
         ),
@@ -292,9 +292,7 @@ describe("a fleet domain's traffic path", () => {
       });
       const ingress = await screen.findByRole("listitem", { name: "Ingress" });
       expect(
-        within(ingress).getByText(
-          "Shown serving over IPv4 4 s ago · Not shown over IPv6, as Dockwell can't check IPv6 from the control server",
-        ),
+        within(ingress).getByText("Shown serving over IPv4 4 s ago · Not shown over IPv6: no look over IPv6 from here"),
       ).toBeInTheDocument();
     } finally {
       vi.useRealTimers();

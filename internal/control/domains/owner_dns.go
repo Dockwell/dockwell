@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"time"
 
@@ -189,11 +190,32 @@ func (h *Handler) ownerTraffic(ctx context.Context, path *dockwellv1.TrafficPath
 	if force {
 		reason = fleetingress.CheckAgain
 	}
-	p, renewal, _, err := h.Fleet.Owner.Check(ctx, r, reason)
+	p, renewal, d, err := h.Fleet.Owner.Check(ctx, r, reason)
 	if err != nil {
 		return err
 	}
 	path.OwnerDns, path.CertificateRenewal = p, renewal
+	// What the fleet guard needs beside its looks: its address in a clear
+	// reading of the domain's DNS (ADR 0147).
+	var addresses map[string][]netip.Addr
+	if h.Fleet.Records != nil && h.Fleet.Records.Addresses != nil {
+		addresses = h.Fleet.Records.Addresses()
+	}
+	inDNS := func(is4 bool) bool {
+		return slices.ContainsFunc(p.GetSeen(), func(ip string) bool { a, err := netip.ParseAddr(ip); return err == nil && a.Unmap().Is4() == is4 })
+	}
+	for _, ti := range path.GetIngress() {
+		if d.Conclusive == 0 || d.Blind != 0 {
+			ti.UnprovenReason = UnprovenUnclear
+			continue
+		}
+		// Only a family DNS holds asks it: one it doesn't hold isn't protected.
+		for _, a := range addresses[ti.GetServerId()] {
+			if a = a.Unmap(); inDNS(a.Is4()) && !slices.Contains(p.GetSeen(), a.String()) {
+				ti.UnprovenReason = UnprovenNotSeen
+			}
+		}
+	}
 	path.Entry.PointAt = nil
 	return nil
 }
