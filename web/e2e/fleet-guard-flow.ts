@@ -203,4 +203,6 @@ async function refusedDrain(page: Page, run: FlowRun): Promise<void> {
   }
 }
 
-export const flow: Flow = { order: 97, run: (page, run) => refusedDrain(page, run) };
+// First, while the control server runs nothing a drain would move, so its plan says
+// only what this flow is about.
+export const flow: Flow = { order: 0.5, run: (page, run) => refusedDrain(page, run) };
