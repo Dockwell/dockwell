@@ -299,27 +299,6 @@ func TestFleetOutageGrewFrom(t *testing.T) {
 	}
 }
 
-// fleetRefuses refuses what takes srv_A's replica of web away, and passes the rest,
-// as the guard does while srv_A is the only server a domain is served through.
-type fleetRefuses struct{ refuse bool }
-
-func (f *fleetRefuses) outage(edits []FleetEdit) *FleetOutage {
-	for i := range edits {
-		if ed := &edits[i]; f.refuse && slices.Contains(ed.Placed, "srv_A") && !slices.Contains(ed.Servers, "srv_A") {
-			return gaps(4)
-		}
-	}
-	return nil
-}
-
-func (f *fleetRefuses) Outage(_ context.Context, edits []FleetEdit) (*FleetOutage, error) {
-	return f.outage(edits), nil
-}
-
-func (f *fleetRefuses) Hold(ctx context.Context, edits []FleetEdit, commit func(context.Context, func(context.Context, *store.Tx) (*FleetOutage, error)) error) error {
-	return commit(ctx, func(context.Context, *store.Tx) (*FleetOutage, error) { return f.outage(edits), nil })
-}
-
 func gapsOf(domain string, families ...int) *FleetOutage {
 	o := gaps(families...)
 	for i := range o.Gaps {
