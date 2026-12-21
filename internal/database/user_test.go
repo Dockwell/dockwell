@@ -34,6 +34,10 @@ type fakePostgres struct {
 	said      []string
 	// starting is how many more times it answers as a server that's starting.
 	starting int
+	// restartsAfterRole is how many times it answers as a server that's starting
+	// once it has made a role, as PostgreSQL's image stops its first server and
+	// starts the real one on an empty volume.
+	restartsAfterRole int
 	// dump is what its pg_dump writes, by database, and loaded what its psql was
 	// given to load, by database; loads are the environment and the arguments of each
 	// load, and loadFails fails each after it reads what it's given.
@@ -212,6 +216,7 @@ func (f *fakePostgres) exec(x dockertest.Exec) int {
 	}
 	for _, m := range fakeCreateRole.FindAllStringSubmatch(sql, -1) {
 		f.roles[m[1]] = true
+		f.starting, f.restartsAfterRole = f.restartsAfterRole, 0
 	}
 	for _, m := range fakeCreateDB.FindAllStringSubmatch(sql, -1) {
 		if f.failDB {
@@ -269,6 +274,27 @@ func TestAStepThatMakesNoUserFails(t *testing.T) {
 	}
 	if got, _ := d.Observe(t.Context(), resource.Ref{Kind: UserKind, Scope: "env_1", Name: "shop"}); got != nil {
 		t.Errorf("a user that wasn't made reads as %v", got)
+	}
+}
+
+// A server that restarts just after it took the SQL, as PostgreSQL's image does on
+// an empty volume, is asked again whether it has the user once it takes
+// connections, rather than failing the step it made the user in.
+func TestAUserIsReadBackOnceItsServerRestarts(t *testing.T) {
+	d, pg, _ := userStand(t)
+	d.Every = time.Millisecond
+	pg.restartsAfterRole = 3
+	if err := makeUser(t.Context(), d, "shop"); err != nil {
+		t.Fatalf("making a user on a server that restarts after: %v", err)
+	}
+	if !pg.roles["shop"] || pg.databases["shop"] != "shop" {
+		t.Errorf("roles %v, databases %v", pg.roles, pg.databases)
+	}
+	// Verifying it right after, while the server starts again, waits for it too.
+	pg.starting = 3
+	ref := resource.Ref{Kind: UserKind, Scope: "env_1", Name: "shop"}
+	if err := d.Verify(t.Context(), ref, &resourcev1.DatabaseUser{Service: "db", Password: "SHOP_DATABASE_PASSWORD"}); err != nil {
+		t.Errorf("verifying a user while its server starts again: %v", err)
 	}
 }
 

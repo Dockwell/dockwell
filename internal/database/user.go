@@ -963,7 +963,11 @@ func (d *UserDriver) Apply(ctx context.Context, step resource.Step, desired prot
 			return err
 		}
 		if e.ClickHouse() && !began {
-			f, err := d.there(ctx, c, e, ref.Name, db)
+			var f found
+			err := d.whileStarting(ctx, func() (err error) {
+				f, err = d.there(ctx, c, e, ref.Name, db)
+				return err
+			})
 			if err != nil {
 				return err
 			}
@@ -997,7 +1001,13 @@ func (d *UserDriver) Apply(ctx context.Context, step resource.Step, desired prot
 	}
 	if create {
 		// A server that took the SQL and made nothing fails the step, whatever it said.
-		f, err := d.there(ctx, c, e, ref.Name, db)
+		// It's asked while it starts too: PostgreSQL's image stops the server that took
+		// it and starts the real one on an empty volume.
+		var f found
+		err := d.whileStarting(ctx, func() (err error) {
+			f, err = d.there(ctx, c, e, ref.Name, db)
+			return err
+		})
 		switch {
 		case err != nil:
 			return fmt.Errorf("can't read back whether %s has the user %s: %w", u.GetService(), ref.Name, err)
@@ -1352,7 +1362,12 @@ func (d *UserDriver) Verify(ctx context.Context, ref resource.Ref, desired proto
 		return err
 	}
 	db := Owned(ref.Name, u)
-	f, err := d.there(ctx, c, e, ref.Name, db)
+	// Asked while it starts too, as the server a step just made may be starting again.
+	var f found
+	err = d.whileStarting(ctx, func() (err error) {
+		f, err = d.there(ctx, c, e, ref.Name, db)
+		return err
+	})
 	switch {
 	case err != nil:
 		return err
