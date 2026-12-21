@@ -1651,8 +1651,8 @@ msgstr "Restarted {app} on {server} after MongoDB's setup left its port busy"
 msgid "Restarted {app} on {server} after MongoDB's setup left its port busy (attempt {attempt})"
 msgstr "Restarted {app} on {server} after MongoDB's setup left its port busy (attempt {attempt})"
 
-msgid "Resumed DNS work after a restore"
-msgstr "Resumed DNS work after a restore"
+msgid "Resumed provider work after a restore"
+msgstr "Resumed provider work after a restore"
 
 msgid "Retried reporting deploy status"
 msgstr "Retried reporting deploy status"
@@ -22932,12 +22932,6 @@ msgstr "Copy Knot ACL"
 msgid "Copy PowerDNS policy"
 msgstr "Copy PowerDNS policy"
 
-msgid "DNS changes are paused after the restore"
-msgstr "DNS changes are paused after the restore"
-
-msgid "DNS work resumed"
-msgstr "DNS work resumed"
-
 msgid "Dockwell can't confirm which records it made"
 msgstr "Dockwell can't confirm which records it made"
 
@@ -22956,17 +22950,26 @@ msgstr "Dockwell won't change the {type} record for {value} at {name}. Remove it
 msgid "PowerDNS can't restrict a key by record type."
 msgstr "PowerDNS can't restrict a key by record type."
 
+msgid "Provider work is paused after the restore"
+msgstr "Provider work is paused after the restore"
+
+msgid "Provider work resumed"
+msgstr "Provider work resumed"
+
 msgid "Replace 192.0.2.1 with the control server's address in pdns.conf."
 msgstr "Replace 192.0.2.1 with the control server's address in pdns.conf."
 
-msgid "Resume DNS work"
-msgstr "Resume DNS work"
+msgid "Resume provider work"
+msgstr "Resume provider work"
 
-msgid "Stop the previous control plane before resuming DNS changes."
-msgstr "Stop the previous control plane before resuming DNS changes."
+msgid "Stop the previous control plane, then resume."
+msgstr "Stop the previous control plane, then resume."
 
 msgid "These BIND and Knot policies allow adding and deleting A, AAAA and TXT records."
 msgstr "These BIND and Knot policies allow adding and deleting A, AAAA and TXT records."
+
+msgid "What waits"
+msgstr "What waits"
 
 msgid "an hour"
 msgstr "an hour"
@@ -22981,6 +22984,12 @@ msgstr "{0} hours"
 #. placeholder {0}: Math.ceil(floor / 60)
 msgid "{0} minutes"
 msgstr "{0} minutes"
+
+msgid "{count, plural, one {# server deletion at {title}} other {# server deletions at {title}}}"
+msgstr "{count, plural, one {# server deletion at {title}} other {# server deletions at {title}}}"
+
+msgid "{providers, plural, one {DNS changes at # provider} other {DNS changes at # providers}}"
+msgstr "{providers, plural, one {DNS changes at # provider} other {DNS changes at # providers}}"
 
 msgid "{provider} keeps {zone}'s records for at least {floor} s"
 msgstr "{provider} keeps {zone}'s records for at least {floor} s"
@@ -30587,6 +30596,9 @@ msgstr "Delete at {title}"
 
 msgid "Deleting {list} at {title}."
 msgstr "Deleting {list} at {title}."
+
+msgid "Deleting {name}'s servers at {title} is paused after the restore"
+msgstr "Deleting {name}'s servers at {title} is paused after the restore"
 
 msgid "ID {id}"
 msgstr "ID {id}"

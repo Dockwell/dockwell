@@ -48,7 +48,7 @@ import { usePlaces, useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { isGuardedKind, providerCardName, providerDisplayName } from "../dns/dns";
-import { DnsRestoreHold, GuardedIssues } from "../dns/GuardedDns";
+import { GuardedIssues, ProviderRestoreHold } from "../dns/GuardedDns";
 import { useDnsMoveDetail } from "../dns/moveWords";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { FleetEntrySheet, useHetznerOptions } from "../servers/ProvisionServer";
@@ -545,7 +545,7 @@ export function TrafficPathSheet({
     >
       {path ? (
         <>
-          <DnsRestoreHold held={path.dnsWorkHeld} refresh={refresh} />
+          <ProviderRestoreHold held={path.dnsWorkHeld} refresh={refresh} />
           {guarded && path.entry ? (
             <GuardedIssues entry={path.entry} domain={activeDomain} refresh={refresh} canCheck={mayMoveDns} />
           ) : null}

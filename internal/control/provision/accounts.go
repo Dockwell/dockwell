@@ -622,7 +622,7 @@ func (m *Manager) unresolved(ctx context.Context, p Servers, a store.CloudAsset)
 	})
 	if len(out.Deleting) > 0 && held {
 		at := Title(providerOf(a))
-		out.Failure = fmt.Sprintf("Deleting %s at %s is paused after the restore, so it may still be billed. Stop the previous control plane, then resume DNS work in Integrations.",
+		out.Failure = fmt.Sprintf("Deleting %s at %s is paused after the restore, so it may still be billed. Stop the previous control plane, then resume provider work in Integrations.",
 			strings.Join(out.Deleting, ", "), at)
 	} else if len(out.Deleting) > 0 && !a.FailedAt.IsZero() {
 		at := Title(providerOf(a))

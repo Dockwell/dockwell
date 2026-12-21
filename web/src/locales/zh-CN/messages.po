@@ -1646,8 +1646,8 @@ msgstr "MongoDB 初始化后端口仍被占用，已在 {server} 上重启 {app}
 msgid "Restarted {app} on {server} after MongoDB's setup left its port busy (attempt {attempt})"
 msgstr "MongoDB 初始化后端口仍被占用，已在 {server} 上重启 {app}（第 {attempt} 次尝试）"
 
-msgid "Resumed DNS work after a restore"
-msgstr "恢复备份后已继续 DNS 工作"
+msgid "Resumed provider work after a restore"
+msgstr "恢复备份后已继续提供商操作"
 
 msgid "Retried reporting deploy status"
 msgstr "已重试上报部署状态"
@@ -22927,12 +22927,6 @@ msgstr "复制 Knot 访问控制列表"
 msgid "Copy PowerDNS policy"
 msgstr "复制 PowerDNS 策略"
 
-msgid "DNS changes are paused after the restore"
-msgstr "恢复后，DNS 更改已暂停"
-
-msgid "DNS work resumed"
-msgstr "DNS 工作已恢复"
-
 msgid "Dockwell can't confirm which records it made"
 msgstr "Dockwell 无法确认哪些记录由它创建"
 
@@ -22951,17 +22945,26 @@ msgstr "Dockwell 不会更改 {name} 处指向 {value} 的 {type} 记录。如�
 msgid "PowerDNS can't restrict a key by record type."
 msgstr "PowerDNS 无法按记录类型限制密钥权限。"
 
+msgid "Provider work is paused after the restore"
+msgstr "恢复后，提供商操作已暂停"
+
+msgid "Provider work resumed"
+msgstr "提供商操作已继续"
+
 msgid "Replace 192.0.2.1 with the control server's address in pdns.conf."
 msgstr "请将 pdns.conf 中的 192.0.2.1 替换为控制服务器的地址。"
 
-msgid "Resume DNS work"
-msgstr "继续 DNS 工作"
+msgid "Resume provider work"
+msgstr "继续提供商操作"
 
-msgid "Stop the previous control plane before resuming DNS changes."
-msgstr "请先停止原控制平面，再继续更改 DNS。"
+msgid "Stop the previous control plane, then resume."
+msgstr "请先停止原控制平面，再继续。"
 
 msgid "These BIND and Knot policies allow adding and deleting A, AAAA and TXT records."
 msgstr "这些 BIND 和 Knot 策略允许添加和删除 A、AAAA 和 TXT 记录。"
+
+msgid "What waits"
+msgstr "等待中的操作"
 
 msgid "an hour"
 msgstr "一小时"
@@ -22976,6 +22979,12 @@ msgstr "{0} 小时"
 #. placeholder {0}: Math.ceil(floor / 60)
 msgid "{0} minutes"
 msgstr "{0} 分钟"
+
+msgid "{count, plural, one {# server deletion at {title}} other {# server deletions at {title}}}"
+msgstr "{count, plural, other {{title} 上的 # 项服务器删除}}"
+
+msgid "{providers, plural, one {DNS changes at # provider} other {DNS changes at # providers}}"
+msgstr "{providers, plural, other {# 个提供商的 DNS 更改}}"
 
 msgid "{provider} keeps {zone}'s records for at least {floor} s"
 msgstr "{provider} 将 {zone} 的记录保留至少 {floor} 秒"
@@ -30582,6 +30591,9 @@ msgstr "在 {title} 删除"
 
 msgid "Deleting {list} at {title}."
 msgstr "正在 {title} 删除 {list}。"
+
+msgid "Deleting {name}'s servers at {title} is paused after the restore"
+msgstr "恢复后，{name} 在 {title} 的服务器删除已暂停"
 
 msgid "ID {id}"
 msgstr "ID {id}"

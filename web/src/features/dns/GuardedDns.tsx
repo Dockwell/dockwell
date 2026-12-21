@@ -5,6 +5,7 @@ import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import { DomainService, StepUpAction, type TrafficEntry } from "@dockwell/api";
 import { Button, Callout, CopyButton, Switch } from "@dockwell/ui";
+import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 
@@ -13,16 +14,32 @@ import { formatDateTime } from "../../lib/format";
 import { useMay } from "../auth/may";
 import { withStepUpIfAsked } from "../auth/stepUp";
 import { publicAddressOf } from "../servers/network";
+import { providerTitle, useCloudReview } from "../servers/ProvisionServer";
 import { useFleet } from "../servers/useFleet";
-import { providerDisplayName } from "./dns";
+import { providerDisplayName, useDnsProviders } from "./dns";
+import "./GuardedDns.css";
 
-export function DnsRestoreHold({ held, refresh }: { held: boolean; refresh: () => void }) {
+/** The anchor of the restore hold's card on Integrations, which Servers links to. */
+export const PROVIDER_HOLD = "provider-hold";
+
+/**
+ * The one hold a restore puts on provider work (ADR 0143, ADR 0146, #1296): DNS
+ * changes at every DNS provider and server deletions at cloud providers wait
+ * until an install admin stops the previous control plane and resumes it, with
+ * a passkey. It lists what waits, by kind.
+ */
+export function ProviderRestoreHold({ held, refresh }: { held: boolean; refresh: () => void }) {
   const { t } = useLingui();
   const transport = useTransport();
   const may = useMay()(DomainService.method.resumeDnsWork);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const [unreadable, setUnreadable] = useState<string[]>([]);
+  const dns = useDnsProviders(held);
+  const deletions = [
+    { provider: "digitalocean", review: useCloudReview("digitalocean", held) },
+    { provider: "vultr", review: useCloudReview("vultr", held) },
+  ];
   const resume = async () => {
     setBusy(true);
     setFailure("");
@@ -32,6 +49,7 @@ export function DnsRestoreHold({ held, refresh }: { held: boolean; refresh: () =
         client.resumeDnsWork({ proof }),
       );
       setUnreadable(result.unreadableZones);
+      for (const { review } of deletions) void review.refetch();
       refresh();
     } catch (e) {
       setFailure(sentence(e));
@@ -43,7 +61,7 @@ export function DnsRestoreHold({ held, refresh }: { held: boolean; refresh: () =
     if (!unreadable.length) return null;
     const zones = unreadable.join(", ");
     return (
-      <Callout tone="warning" title={t`DNS work resumed`}>
+      <Callout tone="warning" title={t`Provider work resumed`}>
         <Trans>
           Dockwell couldn't read {zones}. Changes there must wait for a successful read. Check the provider and its
           credentials in Integrations.
@@ -51,21 +69,43 @@ export function DnsRestoreHold({ held, refresh }: { held: boolean; refresh: () =
       </Callout>
     );
   }
+  const providers = dns.data?.providers.length ?? 0;
+  const waiting = deletions.flatMap(({ provider, review }) => {
+    const count = (review.data?.unresolved ?? []).reduce((n, u) => n + u.deleting.length, 0);
+    return count > 0 ? [{ provider, count }] : [];
+  });
   return (
-    <Callout
-      tone="warning"
-      title={t`DNS changes are paused after the restore`}
-      actions={
-        may.allowed ? (
-          <Button loading={busy} onClick={resume}>
-            <Trans>Resume DNS work</Trans>
-          </Button>
-        ) : null
-      }
-    >
-      <Trans>Stop the previous control plane before resuming DNS changes.</Trans>
-      {failure ? <p>{failure}</p> : null}
-    </Callout>
+    <div id={PROVIDER_HOLD}>
+      <Callout
+        tone="warning"
+        title={t`Provider work is paused after the restore`}
+        actions={
+          may.allowed ? (
+            <Button loading={busy} onClick={resume}>
+              <Trans>Resume provider work</Trans>
+            </Button>
+          ) : null
+        }
+      >
+        {providers > 0 || waiting.length > 0 ? (
+          <ul className="provider-hold-list" aria-label={t`What waits`}>
+            {providers > 0 ? (
+              <li>{plural(providers, { one: "DNS changes at # provider", other: "DNS changes at # providers" })}</li>
+            ) : null}
+            {waiting.map(({ provider, count }) => {
+              const title = providerTitle(provider);
+              return (
+                <li key={provider}>
+                  {plural(count, { one: `# server deletion at ${title}`, other: `# server deletions at ${title}` })}
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+        <Trans>Stop the previous control plane, then resume.</Trans>
+        {failure ? <p>{failure}</p> : null}
+      </Callout>
+    </div>
   );
 }
 

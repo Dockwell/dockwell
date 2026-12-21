@@ -2776,7 +2776,8 @@ export enum StepUpAction {
   DOWNLOAD_CERTIFICATE_KEY = 268,
 
   /**
-   * Resume DNS changes after restoring a backup.
+   * Resume provider work after restoring a backup: DNS changes, and server
+   * deletions at cloud providers. Its name stays, as clients send it (#1296).
    *
    * @generated from enum value: STEP_UP_ACTION_RESUME_DNS_WORK = 780;
    */

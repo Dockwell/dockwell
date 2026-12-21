@@ -1338,7 +1338,7 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
           };
         }
         case "dns_provider.resume":
-          return { title: t`Resumed DNS work after a restore`, icon: "globe" };
+          return { title: t`Resumed provider work after a restore`, icon: "globe" };
         case "dns_provider.check":
           // A saved DNS provider's token, used again to write and delete a record in its zones.
           return {

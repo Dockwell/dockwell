@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import type { Flow } from "./flows.ts";
+import { withPhoneZh } from "./phone-zh.ts";
 import { atWidth } from "./sheets.ts";
 import { number } from "./wire.ts";
 
@@ -205,14 +206,34 @@ export const flow: Flow = {
     }
 
     // Supply the post-restore flag only. Resume, including the passkey, goes to the control plane.
-    step("DNS providers: resume guarded DNS after a restore");
+    step("DNS providers: resume provider work after a restore, with what waits listed by kind");
     const list = /\/dockwell\.v1\.DomainService\/ListDnsProviders(\?|$)/;
     await page.route(list, async (route) => {
       const response = await route.fetch();
       await route.fulfill({ response, body: Buffer.concat([await response.body(), number(780, 1)]) });
     });
     await page.reload();
-    const resume = section.getByRole("button", { name: "Resume DNS work" });
+    const resume = section.getByRole("button", { name: "Resume provider work" });
+    await resume.waitFor({ timeout: 15000 });
+    await section
+      .getByRole("list", { name: "What waits" })
+      .getByText(/^DNS changes at \d+ providers?$/)
+      .waitFor({ timeout: 15000 });
+    // In Simplified Chinese on a phone, the hold's card fits its width (#1296).
+    await withPhoneZh(page, async ({ atPhone }) => {
+      await atPhone(390);
+      const card = page.locator("#provider-hold");
+      await card.getByRole("button", { name: "继续提供商操作" }).waitFor({ timeout: 15000 });
+      const over = await card.evaluate((el) =>
+        [el, ...el.querySelectorAll("*")]
+          .filter((e) => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > window.innerWidth + 1)
+          .map((e) => `${e.tagName}.${e.className}`),
+      );
+      if (over.length) fail(`the restore hold's card overflows at 390 px in zh-CN: ${over.join(", ")}`);
+      await shoot(page, "provider-hold-zh-390");
+    });
+    // Back in English, still held, before the passkey step.
+    await page.reload();
     await resume.waitFor({ timeout: 15000 });
     await page.unroute(list);
     const resumed = page.waitForResponse((r) => r.url().includes("/ResumeDnsWork") && r.ok(), { timeout: 30000 });

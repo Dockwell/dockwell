@@ -316,7 +316,7 @@ func (h *Handler) PlanIngressJoin(ctx context.Context, req *connect.Request[dock
 			u := d.unsure
 			line.Message = stop("Dockwell can't tell whether it made the " + u.Type + " record for " + u.Content + " at " + d.domain + ", so " + name + " isn't added to it. Decide on that record in Traffic path, then add it")
 		case held && d.published:
-			line.Message = stop("DNS changes are paused after the restore, so " + name + " isn't added to " + d.domain + ". Resume DNS work, then add it")
+			line.Message = stop("DNS changes are paused after the restore, so " + name + " isn't added to " + d.domain + ". Resume provider work in Integrations, then add it")
 		}
 		res.Domains = append(res.Domains, line)
 		if line.GetMessage() != "" {

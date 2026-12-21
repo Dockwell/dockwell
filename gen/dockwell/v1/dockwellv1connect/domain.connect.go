@@ -137,7 +137,9 @@ type DomainServiceClient interface {
 	// while Cloudflare says too many requests it waits for that to pass (#820). An
 	// admin's, as a provider is install-wide.
 	SyncDnsProvider(context.Context, *connect.Request[v1.SyncDnsProviderRequest]) (*connect.Response[v1.SyncDnsProviderResponse], error)
-	// ResumeDnsWork releases the restore hold after an admin stops the old control plane.
+	// ResumeDnsWork releases the restore hold on provider work, DNS changes and
+	// server deletions at cloud providers, after an admin stops the old control
+	// plane. Its name stays, as clients call it (#1296).
 	ResumeDnsWork(context.Context, *connect.Request[v1.ResumeDnsWorkRequest]) (*connect.Response[v1.ResumeDnsWorkResponse], error)
 	// CheckDnsProvider checks DNS credentials from the control plane. Cloudflare
 	// and Hetzner write and remove a test TXT in each selected zone. RFC 2136
@@ -530,7 +532,9 @@ type DomainServiceHandler interface {
 	// while Cloudflare says too many requests it waits for that to pass (#820). An
 	// admin's, as a provider is install-wide.
 	SyncDnsProvider(context.Context, *connect.Request[v1.SyncDnsProviderRequest]) (*connect.Response[v1.SyncDnsProviderResponse], error)
-	// ResumeDnsWork releases the restore hold after an admin stops the old control plane.
+	// ResumeDnsWork releases the restore hold on provider work, DNS changes and
+	// server deletions at cloud providers, after an admin stops the old control
+	// plane. Its name stays, as clients call it (#1296).
 	ResumeDnsWork(context.Context, *connect.Request[v1.ResumeDnsWorkRequest]) (*connect.Response[v1.ResumeDnsWorkResponse], error)
 	// CheckDnsProvider checks DNS credentials from the control plane. Cloudflare
 	// and Hetzner write and remove a test TXT in each selected zone. RFC 2136

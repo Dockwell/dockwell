@@ -3026,9 +3026,11 @@ type ListDnsProvidersResponse struct {
 	// matched exactly one eligible provider for its zone, that provider's name.
 	// Empty when delegation could not tell or no domain was supplied.
 	DelegatedProvider string `protobuf:"bytes,2,opt,name=delegated_provider,json=delegatedProvider,proto3" json:"delegated_provider,omitempty"`
-	DnsWorkHeld       bool   `protobuf:"varint,780,opt,name=dns_work_held,json=dnsWorkHeld,proto3" json:"dns_work_held,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// A restore holds provider work, DNS changes and server deletions at cloud
+	// providers, until an install admin resumes it (#1296).
+	DnsWorkHeld   bool `protobuf:"varint,780,opt,name=dns_work_held,json=dnsWorkHeld,proto3" json:"dns_work_held,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListDnsProvidersResponse) Reset() {
@@ -6645,7 +6647,8 @@ type TrafficPath struct {
 	// The domain is served from one server: its path shows its DNS, which can
 	// move between providers, and that server, without fleet entries (ADR 0138,
 	// section 8, part b).
-	OneServer     bool `protobuf:"varint,662,opt,name=one_server,json=oneServer,proto3" json:"one_server,omitempty"`
+	OneServer bool `protobuf:"varint,662,opt,name=one_server,json=oneServer,proto3" json:"one_server,omitempty"`
+	// A restore holds provider work until an install admin resumes it (#1296).
 	DnsWorkHeld   bool `protobuf:"varint,780,opt,name=dns_work_held,json=dnsWorkHeld,proto3" json:"dns_work_held,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -10238,7 +10241,8 @@ func (x *ResumeDnsWorkRequest) GetProof() string {
 	return ""
 }
 
-// ResumeDnsWorkResponse acknowledges that guarded writers may run.
+// ResumeDnsWorkResponse acknowledges that guarded writers and held server
+// deletions may run.
 type ResumeDnsWorkResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Zones that could not be checked before resuming. Their writes still require live guards.

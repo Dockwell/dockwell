@@ -140,13 +140,15 @@ func (h *Handler) findGuardedZones(ctx context.Context, spec *resourcev1.DnsProv
 	return connect.NewResponse(out), nil
 }
 
-// ResumeDnsWork consumes an installation administrator's one-use passkey proof.
+// ResumeDnsWork consumes an installation administrator's one-use passkey proof
+// and resumes provider work after a restore: DNS changes, and server deletions
+// at cloud providers. Its name stays, as clients call it (#1296).
 //
 //nolint:revive // the generated DomainServiceHandler names it
 func (h *Handler) ResumeDnsWork(ctx context.Context, req *connect.Request[dockwellv1.ResumeDnsWorkRequest]) (*connect.Response[dockwellv1.ResumeDnsWorkResponse], error) {
 	p, ok := authapi.PrincipalFrom(ctx)
 	if !ok || !callerIsInstallAdmin(ctx) || h.Auth == nil || h.DNS == nil {
-		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("only an install admin can resume DNS work"))
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("only an install admin can resume provider work"))
 	}
 	client, _ := authapi.ClientFrom(ctx)
 	const target = "restore"

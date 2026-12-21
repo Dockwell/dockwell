@@ -5,9 +5,12 @@ import { useTransport } from "@connectrpc/connect-query";
 import { ChangeService, type CloudServer, ServerService, type UnresolvedCloudCreate } from "@dockwell/api";
 import { Button, Callout, Icon, Sheet } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { useDnsProviders } from "../dns/dns";
+import { PROVIDER_HOLD } from "../dns/GuardedDns";
 import { providerTitle, useCloudAccounts, useCloudReview } from "./ProvisionServer";
 
 /** Where each provider lists its servers, to check one Dockwell retired. */
@@ -34,6 +37,9 @@ export function CloudReviewRows({ provider, inFleet }: { provider: string; inFle
     provider,
     admin && !!summary && (summary.connected || summary.needsReview > 0 || summary.servers > 0 || summary.retired > 0),
   );
+  const deleting = (review.data?.unresolved ?? []).some((u) => u.deleting.length > 0);
+  // A restore's hold keeps deletions waiting until provider work resumes (#1296).
+  const held = !!useDnsProviders(deleting).data?.dnsWorkHeld;
   const title = providerTitle(provider);
   const [resolving, setResolving] = useState<UnresolvedCloudCreate | undefined>();
   if (!summary) return null;
@@ -69,6 +75,21 @@ export function CloudReviewRows({ provider, inFleet }: { provider: string; inFle
         const name = u.name;
         if (u.deleting.length > 0) {
           const list = u.deleting.join(", ");
+          if (held)
+            return (
+              <Callout
+                key={u.receipt}
+                tone="warning"
+                title={t`Deleting ${name}'s servers at ${title} is paused after the restore`}
+                actions={
+                  <Link to="/settings/integrations" hash={PROVIDER_HOLD} className="dw-btn dw-btn-ghost dw-btn-sm">
+                    <Trans>Resume provider work</Trans>
+                  </Link>
+                }
+              >
+                {u.failure || t`Deleting ${list} at ${title}.`}
+              </Callout>
+            );
           return (
             <Callout key={u.receipt} tone="warning" title={t`${title} hasn't confirmed deleting ${name}'s servers`}>
               {u.failure || t`Deleting ${list} at ${title}.`}

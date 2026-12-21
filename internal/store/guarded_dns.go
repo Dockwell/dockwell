@@ -45,7 +45,8 @@ func (t *Tx) DNSHeldSince(ctx context.Context) (time.Time, error) {
 	return fromMillis(n), nil
 }
 
-// DNSWorkHeld checks whether the restored database still blocks guarded writes.
+// DNSWorkHeld checks whether the restored database still holds provider work:
+// guarded DNS writes, and server deletions at cloud providers (ADR 0146).
 func (t *Tx) DNSWorkHeld(ctx context.Context) (bool, error) {
 	_, err := t.GetSetting(ctx, dnsHeld)
 	if errors.Is(err, ErrNotFound) {
@@ -133,8 +134,9 @@ func WaitForDNSLease(ctx context.Context, attempt func(context.Context) error) e
 	}
 }
 
-// ErrDNSHeld refuses writes until the restored control plane is confirmed.
-var ErrDNSHeld = errors.New("DNS changes are paused after the restore. Dockwell won't update records at this provider. Stop the previous control plane, then resume DNS work in Integrations")
+// ErrDNSHeld refuses writes until the restored control plane is confirmed. The
+// same hold keeps server deletions at cloud providers waiting (ADR 0146).
+var ErrDNSHeld = errors.New("DNS changes and server deletions at providers are paused after the restore, so Dockwell won't update records at this provider. Stop the previous control plane, then resume provider work in Integrations")
 
 // DNSLease identifies one writer and generation of an RRSet lock.
 type DNSLease struct {

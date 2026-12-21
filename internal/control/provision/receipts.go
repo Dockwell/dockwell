@@ -491,7 +491,7 @@ func (m *Manager) heldAfterRestore(ctx context.Context, a store.CloudAsset) erro
 	if !held {
 		return nil
 	}
-	return fmt.Errorf("deleting %s at %s is paused after the restore, so it may still be billed. Stop the previous control plane, then resume DNS work in Integrations: %w",
+	return fmt.Errorf("deleting %s at %s is paused after the restore, so it may still be billed. Stop the previous control plane, then resume provider work in Integrations: %w",
 		a.Name, Title(providerOf(a)), revision.ErrCloudCleanup)
 }
 
@@ -939,8 +939,8 @@ func (m *Manager) reconcile(ctx context.Context, now time.Time) {
 			return p != nil
 		}
 		// After a control-plane restore, deletions a resolution recorded wait
-		// until an install admin resumes the restored plane's provider work, as
-		// DNS writes do (ADR 0143): the old plane may still be making them.
+		// until an install admin resumes provider work, as DNS writes do
+		// (ADR 0143, #1296): the old plane may still be making them.
 		var held bool
 		if err := m.DB.View(ctx, func(tx *store.Tx) (err error) {
 			held, err = tx.DNSWorkHeld(ctx)
