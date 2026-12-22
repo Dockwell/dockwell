@@ -51,6 +51,13 @@ type FleetGap struct {
 	// "ipv6_unchecked", "no_upstream" or "uncertain".
 	Reason  string
 	Message string
+	// Uncertain says the family is protected only because Dockwell can't tell
+	// what DNS holds, whatever the reason shown: a change that becomes
+	// uncertain at commit has grown, though a gap was reviewed.
+	Uncertain bool `json:",omitempty"`
+	// Address is, for a gap of a leaving server's address DNS still sends
+	// visitors to, that address: each is a gap of its own.
+	Address string `json:",omitempty"`
 }
 
 // FleetLeaving is one record of a server a change takes off a fleet domain, and
@@ -131,7 +138,8 @@ func (o *FleetOutage) grownGap(reviewed *FleetOutage) *FleetGap {
 	for i := range o.Gaps {
 		g := &o.Gaps[i]
 		if !slices.ContainsFunc(was, func(r FleetGap) bool {
-			return strings.EqualFold(r.Domain, g.Domain) && r.Family == g.Family && (g.Reason != "uncertain" || r.Reason == "uncertain")
+			uncertain := func(x FleetGap) bool { return x.Uncertain || x.Reason == "uncertain" }
+			return strings.EqualFold(r.Domain, g.Domain) && r.Family == g.Family && r.Address == g.Address && (!uncertain(*g) || uncertain(r))
 		}) {
 			return g
 		}
@@ -193,7 +201,11 @@ func (o *FleetOutage) notes() []Note {
 	}
 	out := slices.Clone(o.EntryMoves)
 	for _, g := range o.Gaps {
-		out = append(out, Note{Reason: "fleet_outage", Names: []string{g.Domain, FamilyName(g.Family), g.Reason}, Message: g.Message})
+		names := []string{g.Domain, FamilyName(g.Family), g.Reason}
+		if g.Address != "" {
+			names = append(names, g.Address)
+		}
+		out = append(out, Note{Reason: "fleet_outage", Names: names, Message: g.Message})
 	}
 	type key struct{ domain, server string }
 	seen := map[key]bool{}
@@ -816,4 +828,24 @@ func departing(items []item) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// FleetRefuses asks the fleet guard about an automatic change before anything of
+// it is saved (ADR 0147). Refused, it records the refusal alone, for Traffic path
+// and CONDITION_FLEET_UNPROVEN, and says so; no plan is made, so a change that's
+// tried again on every tick leaves no history. It never accepts an outage.
+func (e *Engine) FleetRefuses(ctx context.Context, p Proposal) (bool, error) {
+	if !e.guarded(p.Removes) {
+		return false, nil
+	}
+	items, err := e.items(ctx, p.Edits, false)
+	if err != nil {
+		return false, err
+	}
+	outage, err := e.planFleetOutage(ctx, items, p.Removes)
+	if err != nil || !outage.Refused() {
+		return false, err
+	}
+	e.fleetRefused(ctx, store.Change{Summary: p.Summary, Actor: cmpOr(p.Actor, SystemActor)}, outage, By{Actor: cmpOr(p.Actor, SystemActor)}, "change", departing(items))
+	return true, nil
 }

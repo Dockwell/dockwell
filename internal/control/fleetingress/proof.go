@@ -4,7 +4,6 @@ package fleetingress
 
 import (
 	"fmt"
-	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -45,64 +44,18 @@ func (r *Records) prove(k lookKey, address netip.Addr, paths string, healthy, kn
 	if r.proofs == nil {
 		r.proofs = map[lookKey]*proof{}
 	}
-	count(r.proofs, k, address, paths, healthy && known, at)
-}
-
-// count adds one look to the evidence in m: a healthy look at the same address
-// and paths extends it, keeping the last two; anything else starts it over.
-func count(m map[lookKey]*proof, k lookKey, address netip.Addr, paths string, healthy bool, at time.Time) {
-	p := m[k]
-	if !healthy || !address.IsValid() {
-		delete(m, k)
+	p := r.proofs[k]
+	if !known || !healthy || !address.IsValid() {
+		delete(r.proofs, k)
 		return
 	}
 	if p == nil || p.address != address || p.paths != paths {
 		p = &proof{address: address, paths: paths}
-		m[k] = p
+		r.proofs[k] = p
 	}
 	p.at = append(p.at, at)
 	if len(p.at) > 2 {
 		p.at = p.at[len(p.at)-2:]
-	}
-}
-
-// PeerLook counts a look at a server's IPv6 address, made by another server's
-// agent, as evidence of that server's IPv6 for domain (ADR 0147): an IPv4 look
-// never stands for IPv6, but a look over IPv6 from another server of the fleet
-// does, judged as the control plane judges its own. It's asked for only while
-// the fleet guard checks a change, and it's kept apart from the control plane's
-// own looks: it stands only where the control server can't reach IPv6, and goes
-// once it's older than ProvenFor.
-func (r *Records) PeerLook(server, domain string, address netip.Addr, paths []string, serving bool, at time.Time) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.peers == nil {
-		r.peers = map[lookKey]*proof{}
-	}
-	count(r.peers, lookKey{server, domain, IPv6}, address.Unmap(), joinPaths(paths), serving && address.Unmap().Is6(), at)
-}
-
-// peerProven is the evidence of a server's IPv6 for domain from other servers'
-// looks, while it holds: two in a row, both within ProvenFor of now, and only
-// where the control server can't reach IPv6. The caller holds r.mu.
-func (r *Records) peerProven(server, domain string, now time.Time) *proof {
-	if !r.noIPv6 {
-		return nil
-	}
-	p := r.peers[lookKey{server, domain, IPv6}]
-	if p == nil || len(p.at) < 2 || now.Sub(p.at[0]) > ProvenFor || p.at[1].After(now) {
-		return nil
-	}
-	return p
-}
-
-// forgetPeers lets go of other servers' looks that no longer prove anything, so
-// what's kept stays bounded by what the guard last asked. The caller holds r.mu.
-func (r *Records) forgetPeers(now time.Time) {
-	for k, p := range r.peers {
-		if len(p.at) == 0 || now.Sub(p.at[len(p.at)-1]) > ProvenFor {
-			delete(r.peers, k)
-		}
 	}
 }
 
@@ -115,10 +68,10 @@ func (r *Records) Proven(server, domain string, family Family, address netip.Add
 	now := r.now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	p := r.proofs[lookKey{server, domain, family}]
 	if family == IPv6 && r.noIPv6 {
-		p = r.peerProven(server, domain, now)
+		return time.Time{}, false
 	}
+	p := r.proofs[lookKey{server, domain, family}]
 	if p == nil || len(p.at) < 2 || p.address != address.Unmap() || p.paths != joinPaths(paths) {
 		return time.Time{}, false
 	}
@@ -142,10 +95,10 @@ func (r *Records) ShownAt(server, domain string, family Family) (time.Time, bool
 	now := r.now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	p := r.proofs[lookKey{server, domain, family}]
 	if family == IPv6 && r.noIPv6 {
-		p = r.peerProven(server, domain, now)
+		return time.Time{}, false
 	}
+	p := r.proofs[lookKey{server, domain, family}]
 	if p == nil || len(p.at) < 2 || now.Sub(p.at[0]) > ProvenFor {
 		return time.Time{}, false
 	}
@@ -166,30 +119,14 @@ type LookProof struct {
 }
 
 // Proofs are the evidence the record keeper holds for domain, a copy. Where the
-// control server can't reach IPv6, its IPv6 evidence is only other servers'
-// looks over IPv6 (PeerLook): an IPv4 look never stands for it.
+// control server can't reach IPv6 it holds none of IPv6: an IPv4 look never
+// stands for it.
 func (r *Records) Proofs(domain string) []LookProof {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []LookProof
-	all := maps.All(r.proofs)
-	if r.noIPv6 {
-		own := maps.All(r.proofs)
-		all = func(yield func(lookKey, *proof) bool) {
-			for k, p := range own {
-				if k.family != IPv6 && !yield(k, p) {
-					return
-				}
-			}
-			for k, p := range r.peers {
-				if !yield(k, p) {
-					return
-				}
-			}
-		}
-	}
-	for k, p := range all {
-		if !strings.EqualFold(k.domain, domain) {
+	for k, p := range r.proofs {
+		if !strings.EqualFold(k.domain, domain) || k.family == IPv6 && r.noIPv6 {
 			continue
 		}
 		var paths []string

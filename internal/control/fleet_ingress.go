@@ -277,6 +277,10 @@ func (f *fleetIngress) ownerDNS(cfg *Config) {
 		Read: func(ctx context.Context, domain string) (map[string]uint32, bool) {
 			return dnsproviders.ReadOwnerDNS(ctx, reader, domain)
 		},
+		ReadAnswer: func(ctx context.Context, domain string) fleetingress.Reading {
+			a := dnsproviders.ReadOwnerAnswer(ctx, reader, domain)
+			return fleetingress.Reading{Addresses: a.Seen, Conclusive: a.Conclusive, Authoritative: a.Authoritative}
+		},
 		Guarded: dnsproviders.DialsOnlyInternet,
 	}
 	f.view.Reading = reading

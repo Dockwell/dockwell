@@ -20,6 +20,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -101,11 +102,61 @@ type Guard struct {
 	// Owner reads afresh the public DNS of a domain whose records its owner
 	// keeps (fleetingress.OwnerDNS.Guard). Nil reads none, so nothing shows a
 	// server in such a domain's DNS.
-	Owner func(ctx context.Context, domain string) (store.OwnerDNS, error)
+	Owner func(ctx context.Context, domain string) (fleetingress.GuardReading, error)
 	// Peers look over IPv6 from another server of the fleet, where the control
 	// server can't reach IPv6. Nil asks none.
 	Peers PeerLooks
+	// ReadFor bounds reading public DNS and asking other servers to look, which
+	// a commit does while it holds DNS leases; zero is readFor.
+	ReadFor time.Duration
 }
+
+// readFor is how long a check of a change waits for public DNS and other
+// servers' looks: well inside a DNS lease's 45 s, which leaves 35 s to its
+// holder, so the commit has its time.
+const readFor = 15 * time.Second
+
+func (g *Guard) readFor() time.Duration {
+	if g.ReadFor > 0 {
+		return g.ReadFor
+	}
+	return readFor
+}
+
+// readOwners reads afresh, side by side, the public DNS of each domain whose
+// records its owner keeps; one not read by ctx's end says so.
+func (g *Guard) readOwners(ctx context.Context, snap snapshot) map[string]ownerRead {
+	out := map[string]ownerRead{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, d := range snap.domains {
+		if d.records != recordsOwner {
+			continue
+		}
+		if g.Owner == nil {
+			out[d.name] = ownerRead{err: errors.New("nothing reads DNS")}
+			continue
+		}
+		wg.Go(func() {
+			got, err := g.Owner(ctx, d.name)
+			if ctx.Err() != nil {
+				err = errReadLate
+			}
+			mu.Lock()
+			out[d.name] = ownerRead{reading: got.Stored, authoritative: got.Authoritative, err: err}
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	return out
+}
+
+// errReadLate is a reading of public DNS that didn't come back in time.
+var errReadLate = errors.New("it didn't answer in time")
+
+// errSuperseded is a reading another took the place of while a change was
+// checked.
+var errSuperseded = errors.New("it was read again while this was checked")
 
 // PeerLooks are the fleet's agents, as the guard asks one to look at another
 // server over IPv6 (ADR 0147, slice 2).
@@ -226,6 +277,20 @@ func (g *Guard) Hold(ctx context.Context, edits []revision.FleetEdit, commit fun
 				return nil, nil
 			}
 			now := ev
+			// A domain's public DNS read again since this change's reading, by
+			// anyone, has superseded it: it proves nothing (ADR 0147).
+			if len(ev.owner) > 0 {
+				now.owner = maps.Clone(ev.owner)
+				for name, r := range now.owner {
+					stored, err := tx.OwnerDNS(ctx, name)
+					if err != nil {
+						return nil, err
+					}
+					if r.err == nil && stored.Checked != r.reading.Checked {
+						now.owner[name] = ownerRead{err: errSuperseded}
+					}
+				}
+			}
 			g.observe(&now)
 			return decide(again, now, g.now(), g.names()), nil
 		})
@@ -294,6 +359,9 @@ func (g *Guard) observe(ev *evidence) {
 	for name := range ev.domains {
 		ev.looks = append(ev.looks, g.Records.Proofs(name)...)
 	}
+	// Other servers' looks over IPv6 are evidence of this check alone, taken
+	// for it, and matched by exact key as the record keeper's own are.
+	ev.looks = append(ev.looks, ev.peerLooks...)
 	if g.Records.Addresses != nil {
 		ev.addresses = g.Records.Addresses()
 	}
@@ -356,18 +424,18 @@ func (g *Guard) gather(ctx context.Context, snap snapshot, scopes map[string]sco
 		for _, s := range d.serving(true) {
 			servers[s] = true
 		}
-		if d.records == recordsOwner {
-			if ev.owner == nil {
-				ev.owner = map[string]ownerRead{}
-			}
-			r := ownerRead{err: errors.New("nothing reads DNS")}
-			if g.Owner != nil {
-				r.reading, r.err = g.Owner(ctx, d.name)
-			}
-			ev.owner[d.name] = r
-		}
 	}
-	ev.lookedOver6 = g.lookOver6(ctx, snap)
+	// What's read of public DNS and asked of other servers takes as long as they
+	// answer, so it's read side by side, under one deadline that leaves the
+	// commit its time inside the leases. What isn't read in time proves nothing.
+	slow, cancel := context.WithTimeout(ctx, g.readFor())
+	defer cancel()
+	var wg sync.WaitGroup
+	var owner map[string]ownerRead
+	wg.Go(func() { owner = g.readOwners(slow, snap) })
+	wg.Go(func() { ev.lookedOver6, ev.peerLooks = g.lookOver6(slow, snap) })
+	wg.Wait()
+	ev.owner = owner
 	for s := range servers {
 		if g.Status == nil {
 			ev.statuses[s] = statusRead{err: errors.New("no fleet status")}
@@ -597,21 +665,19 @@ func lost(before, after []string) bool {
 	return slices.ContainsFunc(before, func(s string) bool { return !slices.Contains(after, s) })
 }
 
-// lookOver6For bounds the looks over IPv6 a check of a change asks for: two in
-// a row, each what a visitor would wait, with room for the stream.
-const lookOver6For = 12 * time.Second
-
 // lookOver6 has another server of the fleet look at each server that serves a
 // domain after the change over IPv6, where the control server can't reach IPv6
-// (ADR 0147, slice 2): twice in a row, as the record keeper's own looks prove,
-// with what each found counted as their evidence (Records.PeerLook). It asks
-// only now, while the guard checks a change, never in steady state. Who looks
-// is a server leaving the domain first, then any other with a global IPv6
-// address whose agent looks; a server without IPv6, or an agent that doesn't
-// look, is never asked. It says which servers, by domain, were looked at.
-func (g *Guard) lookOver6(ctx context.Context, snap snapshot) map[[2]string]bool {
+// (ADR 0147, slice 2): twice in a row, as the record keeper's own looks prove.
+// It asks only now, while the guard checks a change, never in steady state, and
+// what they find is evidence of this check alone, each look of one address at
+// the paths the domain answers at after the change, to be matched by exact key.
+// Who looks is a server leaving the domain first, then any other with a global
+// IPv6 address whose agent looks; a server without IPv6, or an agent that
+// doesn't look, is never asked. It says which servers, by domain, were looked
+// at, and the evidence of each that two looks in a row found served.
+func (g *Guard) lookOver6(ctx context.Context, snap snapshot) (map[[2]string]bool, []fleetingress.LookProof) {
 	if g.Peers == nil || g.Records == nil || g.Records.Addresses == nil || !g.Records.IPv6Unchecked() {
-		return nil
+		return nil, nil
 	}
 	addresses := g.Records.Addresses()
 	global6 := func(s string) bool {
@@ -646,32 +712,34 @@ func (g *Guard) lookOver6(ctx context.Context, snap snapshot) map[[2]string]bool
 			asks = append(asks, ask{domain: d.name, server: s, address: address, paths: paths, lookers: lookers})
 		}
 	}
-	// The looks run while the change's DNS leases are held: they're bounded
-	// well inside a lease, as a visitor's wait is.
-	ctx, cancel := context.WithTimeout(ctx, lookOver6For)
-	defer cancel()
 	var mu sync.Mutex
 	looked := map[[2]string]bool{}
+	var proofs []fleetingress.LookProof
 	var wg sync.WaitGroup
 	for _, a := range asks {
 		wg.Go(func() {
 			for _, l := range a.lookers {
+				var at []time.Time
 				serving, err := g.Peers.Look(ctx, l, a.domain, a.address, a.paths)
 				if err != nil {
 					continue
 				}
-				g.Records.PeerLook(a.server, a.domain, a.address, a.paths, serving, g.now())
 				if serving {
-					serving, err = g.Peers.Look(ctx, l, a.domain, a.address, a.paths)
-					g.Records.PeerLook(a.server, a.domain, a.address, a.paths, serving && err == nil, g.now())
+					at = append(at, g.now())
+					if serving, err = g.Peers.Look(ctx, l, a.domain, a.address, a.paths); err == nil && serving {
+						at = append(at, g.now())
+					}
 				}
 				mu.Lock()
 				looked[[2]string{a.domain, a.server}] = true
+				if len(at) == 2 {
+					proofs = append(proofs, fleetingress.LookProof{Server: a.server, Domain: a.domain, Family: fleetingress.IPv6, Address: a.address, Paths: slices.Clone(a.paths), At: at})
+				}
 				mu.Unlock()
 				return
 			}
 		})
 	}
 	wg.Wait()
-	return looked
+	return looked, proofs
 }

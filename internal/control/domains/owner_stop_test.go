@@ -5,6 +5,7 @@ package domains
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"slices"
 	"sync"
@@ -26,179 +27,226 @@ import (
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
 
+const stopDomain, stopA, stopB = "shop.example.com", "srv_a", "srv_b"
+
+// stopStand is shop.example.com, whose records its owner keeps, served from
+// web-1 and web-2, with web-2 leaving on the private network: it keeps serving,
+// marked leaving, until DNS stops sending visitors there. The real engine runs
+// with the fleet guard, owner DNS reads what seen holds, and web-1 is shown
+// serving once healthy says so.
+type stopStand struct {
+	t       *testing.T
+	db      *store.DB
+	eng     *revision.Engine
+	ret     *Returns
+	rec     *fleetingress.Records
+	env     string
+	mu      sync.Mutex
+	now     time.Time
+	seen    map[string]uint32
+	healthy map[string]bool
+	// onRead, when set, runs as each reading is taken, under mu.
+	onRead func()
+}
+
+func newStopStand(t *testing.T, backend store.Backend) *stopStand {
+	t.Helper()
+	ctx := t.Context()
+	db, _ := storetest.Open(t, backend)
+	logger := slog.New(slog.DiscardHandler)
+	if _, err := revision.Setup(ctx, db, logger); err != nil {
+		t.Fatal(err)
+	}
+	s := &stopStand{t: t, db: db, now: time.Now().Truncate(time.Second), seen: map[string]uint32{"192.0.2.1": 60, "192.0.2.2": 60}, healthy: map[string]bool{}}
+	if err := db.Update(ctx, func(tx *store.Tx) error {
+		for id, name := range map[string]string{stopA: "web-1", stopB: "web-2"} {
+			if err := tx.CreateServer(ctx, store.Server{ID: id, Name: name, CreatedAt: s.now, CertSerial: id, CertNotAfter: s.now}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	kinds := resource.NewRegistry(&service.Driver{}, &route.Driver{})
+	keeper := secretstest.Keeper(db, kinds)
+	s.eng = revision.New(db, kinds, &answeringFleet{}, keeper, logger)
+	s.eng.SetClock(s.clock)
+	if err := db.View(ctx, func(tx *store.Tx) error {
+		tr, err := scope.Load(ctx, tx)
+		if err == nil {
+			s.env = tr.Projects[0].Environments[0].ID
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := s.eng.Propose(ctx, revision.Proposal{Summary: "Serve shop", Actor: "user:usr_1", Edits: []revision.Edit{
+		{Ref: resource.Ref{Kind: service.Kind, Scope: s.env, Name: "web"}, Spec: &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:1.27"}}}, Servers: []string{stopA, stopB}},
+		{
+			Ref: resource.Ref{Kind: route.Kind, Scope: s.env, Name: "main"},
+			Spec: &resourcev1.Route{Domain: stopDomain, Service: "web", Port: 8080, Fleet: &resourcev1.RouteFleet{
+				OwnerDns: true, Leaving: []*resourcev1.RouteFleetLeaving{{ServerId: stopB, SinceUnix: s.now.Add(-time.Hour).Unix()}},
+			}},
+			Servers: []string{stopA, stopB},
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.eng.Apply(ctx, plan.Change); err != nil {
+		t.Fatal(err)
+	}
+	servers := []*v1.Server{
+		{Id: stopA, Name: "web-1", Connection: v1.Connection_CONNECTION_CONNECTED, Network: &v1.ServerNetwork{Ipv4: &v1.PublicAddress{Address: "192.0.2.1"}}},
+		{Id: stopB, Name: "web-2", Connection: v1.Connection_CONNECTION_CONNECTED, Network: &v1.ServerNetwork{Ipv4: &v1.PublicAddress{Address: "192.0.2.2"}}},
+	}
+	s.rec = &fleetingress.Records{
+		DB: db, Decoder: keeper, Now: s.clock,
+		Addresses: func() map[string][]netip.Addr {
+			return map[string][]netip.Addr{stopA: {netip.MustParseAddr("192.0.2.1")}, stopB: {netip.MustParseAddr("192.0.2.2")}}
+		},
+		Healthy: func(_ context.Context, server, _ string, _ []string, _ fleetingress.Family) (bool, bool) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.healthy[server], true
+		},
+	}
+	o := &fleetingress.OwnerDNS{Records: s.rec, Servers: func() []*v1.Server { return servers }, KeysConfirmed: revision.KeysConfirmed, Read: func(context.Context, string) (map[string]uint32, bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.onRead != nil {
+			s.onRead()
+		}
+		return maps.Clone(s.seen), true
+	}}
+	s.eng.SetFleetProver(&fleetguard.Guard{
+		DB: db, Decoder: keeper, Records: s.rec, Owner: o.Guard, Now: s.clock,
+		Status: func(context.Context, string) (*agentv1.FleetStatusResult, time.Time, error) {
+			return &agentv1.FleetStatusResult{Upstreams: []*agentv1.FleetUpstreamStatus{
+				{Environment: s.env, Name: "main", Address: "10.0.0.1:8080", Healthy: true, FleetAddressReady: true},
+			}}, s.clock(), nil
+		},
+	})
+	s.ret = &Returns{DB: db, Decoder: keeper, Engine: s.eng, Logger: logger, Owner: o, Ready: func(string) bool { return true }}
+	// DNS sends visitors to both, then drops web-2's address, and its TTL runs out.
+	s.once()
+	s.mu.Lock()
+	delete(s.seen, "192.0.2.2")
+	s.mu.Unlock()
+	s.advance(time.Minute)
+	s.once()
+	s.advance(2 * time.Minute)
+	return s
+}
+
+func (s *stopStand) clock() time.Time { s.mu.Lock(); defer s.mu.Unlock(); return s.now }
+
+func (s *stopStand) advance(d time.Duration) { s.mu.Lock(); s.now = s.now.Add(d); s.mu.Unlock() }
+
+func (s *stopStand) once() {
+	s.t.Helper()
+	if err := s.ret.Once(s.t.Context()); err != nil {
+		s.t.Fatalf("an automatic stop the guard refuses is an error: %v", err)
+	}
+}
+
+// look has the record keeper look twice now, as it does every 5 s.
+func (s *stopStand) look() {
+	s.t.Helper()
+	for range 2 {
+		if err := s.rec.Look(s.t.Context()); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+}
+
+func (s *stopStand) placed() []string {
+	s.t.Helper()
+	var on []string
+	if err := s.db.View(s.t.Context(), func(tx *store.Tx) error {
+		row, err := tx.GetResource(s.t.Context(), "route", s.env, "main")
+		if err != nil {
+			return err
+		}
+		on, err = tx.Placement(s.t.Context(), row.ID, row.Revision)
+		return err
+	}); err != nil {
+		s.t.Fatal(err)
+	}
+	slices.Sort(on)
+	return on
+}
+
 // The automatic stop of a server that left an owner-kept domain's DNS goes
 // through the fleet guard and never accepts an outage (ADR 0147): while web-1,
-// the server left, isn't shown to serve the domain, it's refused, nothing is
-// left proposed, the refusal is kept for Traffic path, and it's tried again on
-// the next tick; once web-1 is shown serving, the next tick stops web-2.
+// the server left, isn't shown to serve the domain, it's refused before
+// anything is saved, so no plan is left, proposed or discarded, however many
+// ticks it waits; the refusal is kept for Traffic path, and it's tried again
+// on the next tick. Once web-1 is shown serving, the next tick stops web-2.
 func TestTheAutomaticOwnerKeptStopWaitsForAProvenServer(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
-		const domain, a, b = "shop.example.com", "srv_a", "srv_b"
+		s := newStopStand(t, backend)
 		ctx := t.Context()
-		db, _ := storetest.Open(t, backend)
-		logger := slog.New(slog.DiscardHandler)
-		if _, err := revision.Setup(ctx, db, logger); err != nil {
-			t.Fatal(err)
-		}
-		var mu sync.Mutex
-		now := time.Now().Truncate(time.Second)
-		clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
-		advance := func(d time.Duration) { mu.Lock(); now = now.Add(d); mu.Unlock() }
-		if err := db.Update(ctx, func(tx *store.Tx) error {
-			for id, name := range map[string]string{a: "web-1", b: "web-2"} {
-				if err := tx.CreateServer(ctx, store.Server{ID: id, Name: name, CreatedAt: now, CertSerial: id, CertNotAfter: now}); err != nil {
-					return err
-				}
-			}
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-		kinds := resource.NewRegistry(&service.Driver{}, &route.Driver{})
-		keeper := secretstest.Keeper(db, kinds)
-		eng := revision.New(db, kinds, &answeringFleet{}, keeper, logger)
-		eng.SetClock(clock)
-		var env string
-		if err := db.View(ctx, func(tx *store.Tx) error {
-			tr, err := scope.Load(ctx, tx)
-			if err == nil {
-				env = tr.Projects[0].Environments[0].ID
-			}
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		// web-2 left the domain on the private network: it keeps serving, marked
-		// leaving, until DNS stops sending visitors there.
-		plan, err := eng.Propose(ctx, revision.Proposal{Summary: "Serve shop", Actor: "user:usr_1", Edits: []revision.Edit{
-			{Ref: resource.Ref{Kind: service.Kind, Scope: env, Name: "web"}, Spec: &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:1.27"}}}, Servers: []string{a, b}},
-			{
-				Ref: resource.Ref{Kind: route.Kind, Scope: env, Name: "main"},
-				Spec: &resourcev1.Route{Domain: domain, Service: "web", Port: 8080, Fleet: &resourcev1.RouteFleet{
-					OwnerDns: true, Leaving: []*resourcev1.RouteFleetLeaving{{ServerId: b, SinceUnix: now.Add(-time.Hour).Unix()}},
-				}},
-				Servers: []string{a, b},
-			},
-		}})
+		before, err := s.eng.Changes(ctx, store.ChangePage{}, 100)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := eng.Apply(ctx, plan.Change); err != nil {
-			t.Fatal(err)
-		}
-		servers := []*v1.Server{
-			{Id: a, Name: "web-1", Connection: v1.Connection_CONNECTION_CONNECTED, Network: &v1.ServerNetwork{Ipv4: &v1.PublicAddress{Address: "192.0.2.1"}}},
-			{Id: b, Name: "web-2", Connection: v1.Connection_CONNECTION_CONNECTED, Network: &v1.ServerNetwork{Ipv4: &v1.PublicAddress{Address: "192.0.2.2"}}},
-		}
-		healthy := map[string]bool{}
-		rec := &fleetingress.Records{
-			DB: db, Decoder: keeper, Now: clock,
-			Addresses: func() map[string][]netip.Addr {
-				return map[string][]netip.Addr{a: {netip.MustParseAddr("192.0.2.1")}, b: {netip.MustParseAddr("192.0.2.2")}}
-			},
-			Healthy: func(_ context.Context, server, _ string, _ []string, _ fleetingress.Family) (bool, bool) {
-				mu.Lock()
-				defer mu.Unlock()
-				return healthy[server], true
-			},
-		}
-		seen := map[string]uint32{"192.0.2.1": 60, "192.0.2.2": 60}
-		o := &fleetingress.OwnerDNS{Records: rec, Servers: func() []*v1.Server { return servers }, KeysConfirmed: revision.KeysConfirmed, Read: func(context.Context, string) (map[string]uint32, bool) {
-			mu.Lock()
-			defer mu.Unlock()
-			return maps(seen), true
-		}}
-		eng.SetFleetProver(&fleetguard.Guard{
-			DB: db, Decoder: keeper, Records: rec, Owner: o.Guard, Now: clock,
-			Status: func(context.Context, string) (*agentv1.FleetStatusResult, time.Time, error) {
-				return &agentv1.FleetStatusResult{Upstreams: []*agentv1.FleetUpstreamStatus{
-					{Environment: env, Name: "main", Address: "10.0.0.1:8080", Healthy: true, FleetAddressReady: true},
-				}}, clock(), nil
-			},
-		})
-		ret := &Returns{DB: db, Decoder: keeper, Engine: eng, Logger: logger, Owner: o, Ready: func(string) bool { return true }}
-		placed := func() []string {
-			t.Helper()
-			var on []string
-			if err := db.View(ctx, func(tx *store.Tx) error {
-				row, err := tx.GetResource(ctx, "route", env, "main")
-				if err != nil {
-					return err
-				}
-				on, err = tx.Placement(ctx, row.ID, row.Revision)
-				return err
-			}); err != nil {
-				t.Fatal(err)
-			}
-			slices.Sort(on)
-			return on
-		}
-		look := func() {
-			t.Helper()
-			for range 2 {
-				if err := rec.Look(ctx); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-		// DNS sends visitors to both, then drops web-2's address, and its TTL runs out.
-		if err := ret.Once(ctx); err != nil {
-			t.Fatal(err)
-		}
-		mu.Lock()
-		delete(seen, "192.0.2.2")
-		mu.Unlock()
-		advance(time.Minute)
-		if err := ret.Once(ctx); err != nil {
-			t.Fatal(err)
-		}
-		advance(2 * time.Minute)
-
-		// web-1 isn't shown serving: the stop is refused, and waits.
-		look()
-		for range 2 {
-			if err := ret.Once(ctx); err != nil {
-				t.Fatalf("a refused automatic stop is an error: %v", err)
-			}
-			if got := placed(); !slices.Equal(got, []string{a, b}) {
+		s.look()
+		for range 4 {
+			s.once()
+			if got := s.placed(); !slices.Equal(got, []string{stopA, stopB}) {
 				t.Fatalf("web-2 stopped though web-1 isn't shown serving: %v", got)
 			}
-			advance(time.Minute)
+			s.advance(time.Minute)
 		}
-		if r, ok, err := eng.FleetRefusalOf(ctx, domain); err != nil || !ok || !slices.Equal(r.ServerIDs, []string{b}) {
+		if r, ok, err := s.eng.FleetRefusalOf(ctx, stopDomain); err != nil || !ok || !slices.Equal(r.ServerIDs, []string{stopB}) {
 			t.Fatalf("the refusal isn't kept for Traffic path: %+v %v %v", r, ok, err)
 		}
-		changes, err := eng.Changes(ctx, store.ChangePage{}, 100)
+		after, err := s.eng.Changes(ctx, store.ChangePage{}, 100)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, c := range changes {
-			if c.State == store.ChangePlanned {
-				t.Errorf("a refused automatic stop was left proposed: %s", c.Summary)
+		if len(after) != len(before) {
+			for _, c := range after[:len(after)-len(before)] {
+				t.Errorf("a refused automatic stop left a %s change: %s", c.State, c.Summary)
 			}
 		}
 
-		// web-1 is shown serving, and its address is in DNS: the next tick stops web-2.
-		mu.Lock()
-		healthy[a] = true
-		mu.Unlock()
-		look()
-		if err := ret.Once(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if got := placed(); !slices.Equal(got, []string{a}) {
+		s.mu.Lock()
+		s.healthy[stopA] = true
+		s.mu.Unlock()
+		s.look()
+		s.once()
+		if got := s.placed(); !slices.Equal(got, []string{stopA}) {
 			t.Fatalf("web-2 kept serving once web-1 was shown serving: %v", got)
 		}
-		if _, ok, err := eng.FleetRefusalOf(ctx, domain); err != nil || ok {
+		if _, ok, err := s.eng.FleetRefusalOf(ctx, stopDomain); err != nil || ok {
 			t.Errorf("the refusal outlived the stop: %v %v", ok, err)
 		}
 	})
 }
 
-func maps(m map[string]uint32) map[string]uint32 {
-	out := make(map[string]uint32, len(m))
-	for k, v := range m {
-		out[k] = v
-	}
-	return out
+// web-2's address comes back into DNS between the tick that saw it gone and
+// the guard's own readings: the stop is checked again with what DNS holds then,
+// and it waits (the review's medium).
+func TestTheAutomaticStopWaitsWhenTheAddressComesBack(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		s := newStopStand(t, backend)
+		s.mu.Lock()
+		s.healthy[stopA] = true
+		reads := 0
+		s.onRead = func() {
+			// The tick's own reading still finds it gone; the guard's find it back.
+			if reads++; reads == 2 {
+				s.seen["192.0.2.2"] = 60
+			}
+		}
+		s.mu.Unlock()
+		s.look()
+		s.once()
+		if got := s.placed(); !slices.Equal(got, []string{stopA, stopB}) {
+			t.Errorf("web-2 stopped though DNS sends visitors to it again: %v", got)
+		}
+	})
 }

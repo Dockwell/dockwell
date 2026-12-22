@@ -104,14 +104,24 @@ const (
 // in DNS: the age at which Traffic path says it can't tell (ADR 0143, ADR 0147).
 const OwnerSeenFor = 10 * time.Minute
 
+// GuardReading is a fresh reading of a domain's public DNS as the fleet guard
+// takes it: the readings as stored with this one among them, and the addresses
+// the zone's own nameservers answered in this one. Only those can show a server
+// in DNS: a public resolver's cached sighting counts for a departure's wait,
+// never as proof (ADR 0147).
+type GuardReading struct {
+	Stored        store.OwnerDNS
+	Authoritative map[string]bool
+}
+
 // Guard reads a domain's public DNS afresh for the fleet guard, and says what
 // the readings hold, this one in them: when the last conclusive one was, any
 // blind stretch since, and each address with whether it was in that one. The
 // guard asks it at plan and again before commit.
-func (o *OwnerDNS) Guard(ctx context.Context, domain string) (store.OwnerDNS, error) {
+func (o *OwnerDNS) Guard(ctx context.Context, domain string) (GuardReading, error) {
 	routes, err := o.Routes(ctx)
 	if err != nil {
-		return store.OwnerDNS{}, err
+		return GuardReading{}, err
 	}
 	r := routes[strings.ToLower(domain)]
 	if r == nil {
@@ -120,12 +130,26 @@ func (o *OwnerDNS) Guard(ctx context.Context, domain string) (store.OwnerDNS, er
 	if r == nil {
 		r = &OwnerRoute{Domain: domain, Leaving: map[string]bool{}}
 	}
-	_, _, d, err := o.Check(ctx, r, GuardCheck)
-	return d, err
+	_, _, d, read, err := o.check(ctx, r, GuardCheck)
+	out := GuardReading{Stored: d, Authoritative: read.Authoritative}
+	if out.Authoritative == nil {
+		out.Authoritative = map[string]bool{}
+		for ip := range read.Addresses {
+			out.Authoritative[ip] = true
+		}
+	}
+	return out, err
 }
 
 // Check refreshes a reading when due and derives the records and departure times.
 func (o *OwnerDNS) Check(ctx context.Context, r *OwnerRoute, reason CheckReason) (*dockwellv1.TrafficOwnerDns, *dockwellv1.TrafficCertificateRenewal, store.OwnerDNS, error) {
+	path, renewal, d, _, err := o.check(ctx, r, reason)
+	return path, renewal, d, err
+}
+
+// check is Check, saying too what the reading it took held, where it took one.
+func (o *OwnerDNS) check(ctx context.Context, r *OwnerRoute, reason CheckReason) (*dockwellv1.TrafficOwnerDns, *dockwellv1.TrafficCertificateRenewal, store.OwnerDNS, Reading, error) {
+	var taken Reading
 	// Stream calls can take seconds. A GET sees only completed acknowledgements
 	// and can still read the domain while a join is in flight.
 	if (reason == Scheduled || reason == CheckAgain) && o.Refresh != nil {
@@ -152,13 +176,13 @@ func (o *OwnerDNS) Check(ctx context.Context, r *OwnerRoute, reason CheckReason)
 		return err
 	})
 	if err != nil {
-		return nil, nil, d, err
+		return nil, nil, d, taken, err
 	}
 	renewal := &dockwellv1.TrafficCertificateRenewal{Proof: dockwellv1.CertificateProof_CERTIFICATE_PROOF_HTTP_ON_EVERY_INGRESS}
 	if o.Certificate != nil {
 		renewal, err = o.Certificate(ctx, r.Domain)
 		if err != nil {
-			return nil, nil, d, err
+			return nil, nil, d, taken, err
 		}
 	}
 	var servers []*dockwellv1.OwnerDnsServer
@@ -203,9 +227,10 @@ func (o *OwnerDNS) Check(ctx context.Context, r *OwnerRoute, reason CheckReason)
 	read := fresh || d.Checked == 0 || now.Sub(time.UnixMilli(d.Checked)) >= interval
 	var expired []string
 	if read {
-		seen, ok, at := o.observeDNS(ctx, r.Domain, fresh, now)
+		taken = o.observeDNS(ctx, r.Domain, fresh, now)
+		seen, ok, at := taken.Addresses, taken.Conclusive, taken.At
 		if ctx.Err() != nil {
-			return nil, nil, d, ctx.Err()
+			return nil, nil, d, taken, ctx.Err()
 		}
 		// Stored at when the reading was taken, never when it was handed out.
 		expired = observe(&d, assigned, r.Leaving, seen, ok, at)
@@ -246,24 +271,23 @@ func (o *OwnerDNS) Check(ctx context.Context, r *OwnerRoute, reason CheckReason)
 			return tx.PutOwnerDNS(ctx, r.Domain, d)
 		})
 	}
-	return path, renewal, d, err
+	return path, renewal, d, taken, err
 }
 
 // observeDNS reads a domain's public DNS, and when the reading was taken.
-func (o *OwnerDNS) observeDNS(ctx context.Context, domain string, fresh bool, now time.Time) (map[string]uint32, bool, time.Time) {
+func (o *OwnerDNS) observeDNS(ctx context.Context, domain string, fresh bool, now time.Time) Reading {
 	if o.Observe == nil {
 		seen, ok := o.Read(ctx, domain)
-		return seen, ok, now
+		return Reading{Addresses: seen, Conclusive: ok, At: now}
 	}
 	r, got := o.Observe(ctx, domain, fresh)
 	if !got {
-		return map[string]uint32{}, false, now
+		return Reading{Addresses: map[string]uint32{}, At: now, Authoritative: map[string]bool{}}
 	}
-	at := r.At
-	if at.IsZero() {
-		at = now
+	if r.At.IsZero() {
+		r.At = now
 	}
-	return r.Addresses, r.Conclusive, at
+	return r
 }
 
 func observe(d *store.OwnerDNS, assigned map[string]string, leaving map[string]bool, seen map[string]uint32, ok bool, now time.Time) []string {

@@ -9,13 +9,13 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"time"
 
 	"github.com/dockwell/dockwell/internal/ingress"
 )
 
-// ProbeWait bounds one look at whether a server serves a domain.
-const ProbeWait = 3 * time.Second
+// ProbeWait bounds one look at whether a server serves a domain, as an
+// agent's look for it is bounded.
+const ProbeWait = ingress.LookWait
 
 // ProbeDomain says whether a server serves a domain as a visitor finds it: an HTTPS
 // request with the domain's name, to the server's address, for each of the domain's

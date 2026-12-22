@@ -32,6 +32,9 @@ type readStand struct {
 	reading store.OwnerDNS
 	readErr error
 	reads   int
+	// auth are the addresses the zone's own nameservers answered; nil is every
+	// address in the reading.
+	auth map[string]bool
 }
 
 func newReadStand(t *testing.T, b store.Backend, owner bool) *readStand {
@@ -65,12 +68,25 @@ func newReadStand(t *testing.T, b store.Backend, owner bool) *readStand {
 		t.Fatal(err)
 	}
 	s.dns.records = nil
-	s.reading = s.clear("192.0.2.1", "192.0.2.2")
-	s.guard.Owner = func(context.Context, string) (store.OwnerDNS, error) {
+	s.reading = s.clear("192.0.2.1")
+	s.guard.Owner = func(context.Context, string) (fleetingress.GuardReading, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.reads++
-		return s.reading, s.readErr
+		auth := s.auth
+		if auth == nil {
+			auth = map[string]bool{}
+			for ip, a := range s.reading.Addresses {
+				auth[ip] = a.InReading
+			}
+		}
+		// Stored, as a reading is, so a commit can tell whether it's the last.
+		if s.readErr == nil {
+			if err := s.db.Update(context.Background(), func(tx *store.Tx) error { return tx.PutOwnerDNS(context.Background(), domainName, s.reading) }); err != nil {
+				return fleetingress.GuardReading{}, err
+			}
+		}
+		return fleetingress.GuardReading{Stored: s.reading, Authoritative: auth}, s.readErr
 	}
 	return s
 }
@@ -102,7 +118,7 @@ func TestAClearReadingShowsAServerWhoseRecordsTheOwnerKeeps(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		s := newReadStand(t, b, true)
 		s.look(t)
-		s.set(s.clear("192.0.2.1", "192.0.2.2"), nil)
+		s.set(s.clear("192.0.2.1"), nil)
 		o, err := s.guard.Outage(t.Context(), []revision.FleetEdit{s.takeOff(t, "srv_2")})
 		if err != nil || o.Refused() {
 			t.Fatalf("refused with web-1 seen in DNS and proven: %v %+v", err, o)
@@ -244,7 +260,7 @@ func sixStand(t *testing.T, b store.Backend) *readStand {
 	if !s.records.IPv6Unchecked() {
 		t.Fatal("the control server reaches IPv6")
 	}
-	s.set(s.clear("192.0.2.1", "192.0.2.2", "2001:db8::1", "2001:db8::2"), nil)
+	s.set(s.clear("192.0.2.1", "2001:db8::1"), nil)
 	return s
 }
 
@@ -327,7 +343,11 @@ func TestEveryFieldOfTheSeenKeyIsInTheReading(t *testing.T) {
 	read := func(edit func(*store.OwnerDNS)) ownerRead {
 		d := store.OwnerDNS{Conclusive: now.UnixMilli(), Addresses: map[string]store.OwnerAddress{"192.0.2.1": {Family: 4, InReading: true}}}
 		edit(&d)
-		return ownerRead{reading: d}
+		auth := map[string]bool{}
+		for ip := range d.Addresses {
+			auth[ip] = true
+		}
+		return ownerRead{reading: d, authoritative: auth}
 	}
 	if !k.heldBy(read(func(*store.OwnerDNS) {}), now) {
 		t.Fatal("the key's own reading doesn't hold it")
@@ -342,10 +362,11 @@ func TestEveryFieldOfTheSeenKeyIsInTheReading(t *testing.T) {
 		"too old": read(func(d *store.OwnerDNS) {
 			d.Conclusive = now.Add(-fleetingress.OwnerSeenFor - time.Millisecond).UnixMilli()
 		}),
-		"from later":   read(func(d *store.OwnerDNS) { d.Conclusive = now.Add(time.Second).UnixMilli() }),
-		"never clear":  read(func(d *store.OwnerDNS) { d.Conclusive = 0 }),
-		"unreadable":   {err: errors.New("no answer"), reading: read(func(*store.OwnerDNS) {}).reading},
-		"another name": {},
+		"from later":              read(func(d *store.OwnerDNS) { d.Conclusive = now.Add(time.Second).UnixMilli() }),
+		"never clear":             read(func(d *store.OwnerDNS) { d.Conclusive = 0 }),
+		"unreadable":              {err: errors.New("no answer"), reading: read(func(*store.OwnerDNS) {}).reading},
+		"another name":            {},
+		"only a resolver's cache": {reading: read(func(*store.OwnerDNS) {}).reading, authoritative: map[string]bool{"192.0.2.1": false}},
 	} {
 		if name == "another name" {
 			// A reading is of one domain: the evidence holds none for this one.
@@ -370,7 +391,7 @@ func TestEveryFieldOfTheSeenKeyIsInTheReading(t *testing.T) {
 				continue
 			}
 			t.Run(string(fd.Name()), func(t *testing.T) {
-				s.set(s.clear("192.0.2.1", "192.0.2.2"), nil)
+				s.set(s.clear("192.0.2.1"), nil)
 				ed := s.takeOff(t, "srv_2")
 				after := proto.CloneOf(ed.After.(*resourcev1.Route))
 				changed(after.ProtoReflect(), fd)

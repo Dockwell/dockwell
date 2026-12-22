@@ -168,7 +168,7 @@ From `git grep` of placement, route, publishing and departure writes on main. Ea
 `Records.keep` withdraws a failing server's record only while a sibling of its name and type is live. It counts a sibling live with a standing that's healthy or unknown. That's failover, not a change the guard sees, but it can take out the last record the guard would have counted. So the count changes, one condition and no new state:
 
 - **Slice 1:** a sibling counts as live only with a known healthy standing. An unknown sibling keeps the failing server's record in DNS, as a lone record is kept today. This closes the risk on main for IPv4, and for IPv6 measured over IPv6. Where the control server has no IPv6, an AAAA's standing is borrowed from its server's IPv4 looks; for the keeper's failover, that borrowed standing keeps counting as main has it, a known one or an unknown one, so a failing server's AAAA still comes out on such installs (the lead's decision, amended above). The guard never counts it as proof.
-- **Slice 2:** a look over IPv6 from another server replaces the borrowed standing, for the keeper and the guard alike. Where it proves a server's IPv6, the keeper doesn't withdraw its AAAA because its IPv4 failed, as borrowed evidence never outweighs proof of the family itself.
+- **Slice 2, amended:** a look over IPv6 from another server is the guard's alone, taken for the check of one change and matched by exact key (address and paths); the keeper keeps slice 1's rule, with borrowed standing counting for failover as on main. Such looks run only while the guard asks, so a keeper rule on them would hold for 15 s after a check and nothing else, which the review found added risk for little value.
 
 ### 6. Keys and receipts
 
@@ -237,7 +237,7 @@ e2e: a new `web/e2e/fleet-departure-flow.ts`, desktop and phone:
 - The by-hand rule.
 - The automatic owner-kept stop through the guard.
 - `FleetLookCall` in the agent, and the control plane's choice of who looks: the leaving server first, then any other with a global IPv6 address.
-- The keeper's IPv6 rule of section 5.
+- The keeper's IPv6 rule of section 5, cut (section 5's amendment): the look over IPv6 is the guard's alone.
 
 Tests:
 - a blind or contradictory reading proves nothing, and keeps its family protected;
@@ -245,7 +245,7 @@ Tests:
 - a change on a by-hand domain always needs acceptance;
 - an agent's look is judged as the control plane's, against real Caddy;
 - a server without IPv6 is never asked;
-- an AAAA proven over IPv6 stays when its server's IPv4 fails.
+- an AAAA proven over IPv6 stays when its server's IPv4 fails (cut with the keeper's rule).
 
 e2e: `fleet-owner-dns-flow.ts` gains a stop that waits for a proven server.
 

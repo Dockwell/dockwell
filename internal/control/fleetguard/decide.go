@@ -4,7 +4,9 @@ package fleetguard
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"slices"
@@ -197,7 +199,11 @@ func serves(rt *resourcev1.Route) *resourcev1.Route {
 	out := proto.CloneOf(rt)
 	out.Publish = nil
 	if out.Fleet != nil {
+		// Who's leaving, and who's awaited back, is bookkeeping of membership,
+		// which the servers a route is on say: a change that only adds a server
+		// back serves as it did.
 		out.Fleet.Leaving = nil
+		out.Fleet.Awaiting = nil
 	}
 	return out
 }
@@ -304,6 +310,7 @@ type evidence struct {
 	// IPv6 for it, where the control server can't (ADR 0147, slice 2).
 	owner       map[string]ownerRead
 	lookedOver6 map[[2]string]bool
+	peerLooks   []fleetingress.LookProof
 }
 
 type domainEvidence struct {
@@ -492,7 +499,7 @@ func decideDomain(d *domain, ev evidence, de domainEvidence, now time.Time, name
 			gap.Message = fmt.Sprintf("No other server is shown to serve %s over %s: %s.", d.name, family, words)
 		}
 		if u := uncertain[f]; u != "" && code != "released" {
-			gap.Reason = "uncertain"
+			gap.Reason, gap.Uncertain = "uncertain", true
 			gap.Message = fmt.Sprintf("%s, and no other server is shown to serve it over %s.", u, family)
 		}
 		out.Gaps = append(out.Gaps, gap)
@@ -740,7 +747,10 @@ func (d *domain) recordsBy() recordsBy {
 // hold it with this one among them, or why it couldn't be taken.
 type ownerRead struct {
 	reading store.OwnerDNS
-	err     error
+	// authoritative are the addresses the zone's own nameservers answered in
+	// this reading: only those show a server in DNS.
+	authoritative map[string]bool
+	err           error
 }
 
 // seenKey is what a reading must hold to show a surviving server in a domain's
@@ -771,7 +781,18 @@ func (k seenKey) heldBy(r ownerRead, now time.Time) bool {
 		return false
 	}
 	for ip, a := range d.Addresses {
-		if a.InReading && a.Family == k.family && sameAddress(ip, k.address.String()) {
+		if a.InReading && a.Family == k.family && sameAddress(ip, k.address.String()) && authoritative(r, k.address) {
+			return true
+		}
+	}
+	return false
+}
+
+// authoritative says the zone's own nameservers answered address in r: a public
+// resolver's cached sighting never shows a server in DNS.
+func authoritative(r ownerRead, address netip.Addr) bool {
+	for ip, ok := range r.authoritative {
+		if ok && sameAddress(ip, address.String()) {
 			return true
 		}
 	}
@@ -826,9 +847,18 @@ func decideRead(d *domain, ev evidence, de domainEvidence, now time.Time, name f
 				}
 			}
 		}
+		// With no address to go by, nothing says which families DNS holds:
+		// both are protected, so a guarded change always has its gap.
+		if !protect[4] && !protect[6] {
+			protect[4], protect[6] = true, true
+		}
 	default:
 		r, ok := ev.owner[d.name]
 		switch {
+		case ok && errors.Is(r.err, errReadLate):
+			unsure(fmt.Sprintf("Dockwell couldn't read %s's DNS in time", d.name))
+		case ok && errors.Is(r.err, errSuperseded):
+			unsure(fmt.Sprintf("%s's DNS was read again while this was checked", d.name))
 		case !ok || r.err != nil:
 			unsure(fmt.Sprintf("Dockwell can't read %s's DNS", d.name))
 		case r.reading.Conclusive == 0 || r.reading.Blind != 0:
@@ -882,9 +912,58 @@ func decideRead(d *domain, ev evidence, de domainEvidence, now time.Time, name f
 			gap.Message = fmt.Sprintf("No other server is shown to serve %s over %s: %s.", d.name, family, words)
 		}
 		if u := uncertain[f]; u != "" && code != "no_server" {
-			gap.Reason = "dns_unclear"
+			gap.Reason, gap.Uncertain = "dns_unclear", true
 			gap.Message = fmt.Sprintf("%s, so no server is shown to serve it over %s.", u, family)
 		}
 		out.Gaps = append(out.Gaps, gap)
 	}
+	if d.records == recordsOwner {
+		out.Gaps = append(out.Gaps, stillSent(d, ev, now, name)...)
+	}
+}
+
+// stillSent are the gaps of each server a change takes off a domain whose
+// records its owner keeps, while visitors may still be sent to it (ADR 0147):
+// an address of its in DNS as last read, a resolver's cached sighting
+// included, or one that left DNS less than its TTL ago, as caches may still
+// hold it. The leaving flow waits for both; a change that doesn't, as an
+// automatic stop whose address came back, or Stop serving now, has the outage
+// to accept. Read again at commit, it can't pass on an older reading.
+func stillSent(d *domain, ev evidence, now time.Time, name func(string) string) []revision.FleetGap {
+	r, ok := ev.owner[d.name]
+	if !ok || r.err != nil {
+		return nil
+	}
+	after := d.serving(true)
+	var out []revision.FleetGap
+	for _, s := range d.serving(false) {
+		if slices.Contains(after, s) {
+			continue
+		}
+		mine := map[string]store.OwnerAddress{}
+		for ip, a := range r.reading.Addresses {
+			if a.ServerID == s || slices.ContainsFunc(ev.addresses[s], func(x netip.Addr) bool { return sameAddress(ip, x.String()) }) {
+				mine[ip] = a
+			}
+		}
+		ips := slices.Sorted(maps.Keys(mine))
+		for _, ip := range ips {
+			a := mine[ip]
+			family := revision.FamilyName(a.Family)
+			wait := time.Duration(max(60, a.TTL)) * time.Second
+			gap := revision.FleetGap{Domain: d.name, Family: a.Family, Address: ip}
+			switch {
+			case a.InReading && r.reading.Conclusive != 0:
+				gap.Reason = "still_in_dns"
+				gap.Message = fmt.Sprintf("DNS still sends visitors to %s over %s, so they get no answer there once %s stops serving %s. Remove it from %s's DNS.", ip, family, name(s), d.name, d.name)
+			case a.Absent != 0 && now.Before(time.UnixMilli(a.Absent).Add(wait)):
+				gap.Reason = "dns_cached"
+				gap.Message = fmt.Sprintf("%s left %s's DNS less than %d s ago, so caches may still send visitors to %s.", ip, d.name, int(wait/time.Second), name(s))
+			default:
+				continue
+			}
+			out = append(out, gap)
+		}
+	}
+	return out
 }

@@ -39,6 +39,8 @@ type returnsEngine interface {
 	Propose(ctx context.Context, p revision.Proposal) (*revision.Plan, error)
 	Apply(ctx context.Context, change string) error
 	Discard(ctx context.Context, change string, by revision.By) error
+	// FleetRefuses asks the fleet guard first, and records a refusal alone.
+	FleetRefuses(ctx context.Context, p revision.Proposal) (bool, error)
 }
 
 // Returns adds a server that a plan serving a domain from every server left out,
@@ -262,7 +264,21 @@ func (r *Returns) Once(ctx context.Context) error {
 		if len(edits) == 0 {
 			continue
 		}
-		plan, err := r.Engine.Propose(ctx, revision.Proposal{Summary: summary, Actor: by.Actor, Via: by.Via, Edits: edits, Notes: notes})
+		proposal := revision.Proposal{Summary: summary, Actor: by.Actor, Via: by.Via, Edits: edits, Notes: notes}
+		// The fleet guard is asked before anything is saved: a refused change
+		// leaves only its refusal, for Traffic path and the alert, never a plan,
+		// and it's tried again on the next tick. It never accepts an outage (ADR
+		// 0147).
+		refused, err := r.Engine.FleetRefuses(ctx, proposal)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", domain, err))
+			continue
+		}
+		if refused {
+			r.Logger.InfoContext(ctx, "a change waits until another server is shown to serve a domain", slog.String("domain", domain), slog.String("change", summary))
+			continue
+		}
+		plan, err := r.Engine.Propose(ctx, proposal)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", domain, err))
 			continue

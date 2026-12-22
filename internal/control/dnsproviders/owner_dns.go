@@ -55,26 +55,45 @@ func resolverAnswer(ctx context.Context, r DelegationReader, server, name, typ s
 // ReadOwnerDNS keeps positive sightings even during a split, so they can
 // interrupt a departure wait. Only an agreed answer can prove absence.
 func ReadOwnerDNS(ctx context.Context, r DelegationReader, name string) (map[string]uint32, bool) {
+	a := ReadOwnerAnswer(ctx, r, name)
+	return a.Seen, a.Conclusive
+}
+
+// OwnerAnswer is one reading of a name whose records its owner keeps: every
+// address seen, a public resolver's cached one among them, with the largest TTL
+// seen; those the zone's own nameservers answered; and whether the reading was
+// conclusive.
+type OwnerAnswer struct {
+	Seen          map[string]uint32
+	Authoritative map[string]bool
+	Conclusive    bool
+}
+
+// ReadOwnerAnswer reads as ReadOwnerDNS does, and says which addresses the zone's
+// own nameservers answered: a resolver's cached sighting counts for a departure's
+// wait, never as proof that DNS sends visitors to an address (ADR 0147).
+func ReadOwnerAnswer(ctx context.Context, r DelegationReader, name string) OwnerAnswer {
 	seen := map[string]uint32{}
+	authoritative := map[string]bool{}
 	ctx, cancel := context.WithTimeout(WithNameserverCache(ctx), 2*DelegationOverallTimeout)
 	defer cancel()
 	var ns []string
 	for zone := name; strings.Contains(zone, "."); {
 		d, err := r.Delegation(ctx, zone)
 		if err != nil || d.State == DelegationSplit || d.ParentState == DelegationSplit {
-			return seen, false
+			return OwnerAnswer{Seen: seen, Authoritative: authoritative}
 		}
 		if d.State == DelegationAgreed {
 			ns = NormalizeNameservers(d.Nameservers)
 			if d.ParentState == DelegationAgreed && !SameNameserverSet(ns, d.ParentNameservers) {
-				return seen, false
+				return OwnerAnswer{Seen: seen, Authoritative: authoritative}
 			}
 			break
 		}
 		_, zone, _ = strings.Cut(zone, ".")
 	}
 	if len(ns) == 0 || len(ns) > 64 {
-		return seen, false
+		return OwnerAnswer{Seen: seen, Authoritative: authoritative}
 	}
 	resolvers := DefaultPublicResolvers
 	if p, ok := r.(*PublicDelegationReader); ok {
@@ -118,6 +137,9 @@ func ReadOwnerDNS(ctx context.Context, r DelegationReader, name string) (map[str
 						if auth || ttl > 0 {
 							key := ip.Unmap().String()
 							seen[key] = max(seen[key], ttl)
+							if auth {
+								authoritative[key] = true
+							}
 							ips = append(ips, key)
 						}
 					}
@@ -134,5 +156,5 @@ func ReadOwnerDNS(ctx context.Context, r DelegationReader, name string) (map[str
 		}
 		wg.Wait()
 	}
-	return seen, conclusive
+	return OwnerAnswer{Seen: seen, Authoritative: authoritative, Conclusive: conclusive}
 }

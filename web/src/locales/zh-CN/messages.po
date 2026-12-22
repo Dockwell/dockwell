@@ -17971,6 +17971,9 @@ msgstr "它加入用户组 <0>{path}</0>，相当于 root。"
 msgid "It leads to <0>{leadsTo}</0> through a symlink, and the server's security rests on what is there, so reaching it is as good as root."
 msgstr "它通过符号链接指向 <0>{leadsTo}</0>，而服务器的安全取决于那里的内容，所以能访问它就相当于拥有 root。"
 
+msgid "It left DNS only just now, and caches may still hold it."
+msgstr "它刚刚离开 DNS，缓存可能仍保留着它。"
+
 msgid "It may be an older commit, or a fork's."
 msgstr "它可能是较早的提交，或来自某个分叉。"
 
@@ -18258,6 +18261,9 @@ msgstr "请使用带专用键前缀的缓存账号重新连接应用，或将应
 
 msgid "Recovery waits for the control plane to reach the same bound"
 msgstr "控制平面的运行时间达到同一等待阈值后，才会开始恢复"
+
+msgid "Remove it from the domain's DNS first, or they get no answer there."
+msgstr "请先将它从该域名的 DNS 中移除，否则访问者在那里得不到响应。"
 
 msgid "Remove the DS record at your registrar before turning off DNSSEC and changing nameservers."
 msgstr "请先在域名注册商处移除 DS 记录，再关闭 DNSSEC 并更改域名服务器。"
@@ -18755,6 +18761,9 @@ msgstr "DNS 仍指向 {ip} 的访客将得不到响应。"
 
 msgid "Visitors may still be sent to it until its record comes out, and for up to {window} after as caches expire."
 msgstr "在其记录移除之前，访客仍可能被发往它；记录移除后，缓存过期前最多还会持续 {window}。"
+
+msgid "Visitors may still be sent to {address} for {domain}"
+msgstr "访问 {domain} 的访问者仍可能被发送到 {address}"
 
 msgid "Volume data is deleted permanently and cannot be undone."
 msgstr "卷数据将被永久删除且无法撤销。"
@@ -26713,6 +26722,9 @@ msgstr "由于控制服务器没有 IPv6，AAAA 记录跟随 IPv4 检查"
 msgid "Add to {zone} move"
 msgstr "加入 {zone} 迁移"
 
+msgid "Answered HTTPS checks over {families} {seconds} s ago"
+msgstr "{seconds} 秒前通过 {families} 响应了 HTTPS 检查"
+
 msgid "Ask an install admin or someone with access to every project in {standaloneZone} to move the whole zone."
 msgstr "请让安装管理员或对 {standaloneZone} 中每个项目都有权限的人员迁移整个区域。"
 
@@ -26970,6 +26982,15 @@ msgstr "无托管记录"
 msgid "None of its nameservers answers for this domain"
 msgstr "它的域名服务器都不响应此域名的查询"
 
+msgid "Not proven: Dockwell doesn't read this domain's DNS"
+msgstr "未证明：Dockwell 不读取此域名的 DNS"
+
+msgid "Not proven: its address isn't in this domain's DNS"
+msgstr "未证明：它的地址不在此域名的 DNS 中"
+
+msgid "Not proven: no clear reading of this domain's DNS"
+msgstr "未证明：没有此域名 DNS 的明确读数"
+
 msgid "Not serving yet"
 msgstr "尚未提供服务"
 
@@ -26981,15 +27002,6 @@ msgstr "未通过 IPv6 证明：这里无法通过 IPv6 检查"
 
 msgid "Not shown over every family: no two looks in a row in the last 15 s"
 msgstr "并非每个地址族都得到证明：过去 15 秒内没有连续两次检查通过"
-
-msgid "Not shown: Dockwell doesn't read this domain's DNS"
-msgstr "未证明：Dockwell 不读取此域名的 DNS"
-
-msgid "Not shown: its address isn't in this domain's DNS"
-msgstr "未证明：它的地址不在此域名的 DNS 中"
-
-msgid "Not shown: no clear reading of this domain's DNS"
-msgstr "未证明：没有此域名 DNS 的明确读数"
 
 msgid "Out while {name} is down"
 msgstr "{name} 宕机期间已移出"

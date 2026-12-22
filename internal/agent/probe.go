@@ -93,7 +93,8 @@ func FleetLook(ctx context.Context, call *agentv1.FleetLookCall, roots *x509.Cer
 	if err != nil || call.GetDomain() == "" {
 		return &agentv1.FleetLookResult{Reason: "that isn't an address and a domain to look at"}
 	}
-	ctx, cancel := context.WithTimeout(ctx, ProbeTimeout)
+	// As long as the control plane's own look waits, so the two judge alike.
+	ctx, cancel := context.WithTimeout(ctx, ingress.LookWait)
 	defer cancel()
 	target := net.JoinHostPort(address.Unmap().String(), cmp.Or(port, "443"))
 	dial := func(ctx context.Context, network, _ string) (net.Conn, error) {

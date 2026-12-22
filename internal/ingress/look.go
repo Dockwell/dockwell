@@ -6,7 +6,13 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
+
+// LookWait bounds one look at whether a server serves a fleet domain, all its
+// paths together: the control plane's own looks and an agent's look for it
+// (ADR 0147) wait the same, so they can't disagree on a slow answer.
+const LookWait = 3 * time.Second
 
 // LookPaths are the paths a look at a fleet domain asks for: each of its fleet
 // routes' paths, with a leading slash, or the root where it has none.

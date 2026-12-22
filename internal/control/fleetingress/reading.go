@@ -23,6 +23,9 @@ type PublicReading struct {
 	// Read reads a name's addresses, each with the largest TTL seen, and whether
 	// the reading was conclusive.
 	Read func(ctx context.Context, name string) (map[string]uint32, bool)
+	// ReadAnswer, when set, reads in Read's place, and says too which addresses
+	// the zone's own nameservers answered.
+	ReadAnswer func(ctx context.Context, name string) Reading
 	// Guarded says the reader refuses private, loopback, link-local and the
 	// private network's nameservers at dial.
 	Guarded func() bool
@@ -39,6 +42,10 @@ type Reading struct {
 	Addresses  map[string]uint32
 	Conclusive bool
 	At         time.Time
+	// Authoritative are the addresses the zone's own nameservers answered, as
+	// against a public resolver's cached sighting; nil where the reader doesn't
+	// say, as a test's one answer, and then every address is.
+	Authoritative map[string]bool
 }
 
 type readingEntry struct {
@@ -58,7 +65,7 @@ func (p *PublicReading) now() time.Time {
 
 // CanRead says whether a trace may start a reading: the reader is guarded.
 func (p *PublicReading) CanRead() bool {
-	return p != nil && p.Read != nil && p.Guarded != nil && p.Guarded()
+	return p != nil && (p.Read != nil || p.ReadAnswer != nil) && p.Guarded != nil && p.Guarded()
 }
 
 // Last is the last reading kept for a domain, if any.
@@ -104,7 +111,7 @@ func (p *PublicReading) Get(ctx context.Context, name string, admit func() bool)
 // did before #1275: no person's request starts one. With fresh, as for a
 // certificate try, it never takes a finished reading.
 func (p *PublicReading) Scheduled(ctx context.Context, name string, fresh bool) (Reading, Outcome) {
-	if p == nil || p.Read == nil {
+	if p == nil || p.Read == nil && p.ReadAnswer == nil {
 		return Reading{}, Refused
 	}
 	return p.get(ctx, name, nil, fresh)
@@ -186,10 +193,16 @@ func (p *PublicReading) Len() int {
 }
 
 func (p *PublicReading) read(ctx context.Context, name string, e *readingEntry, f chan struct{}) {
-	addrs, conclusive := p.Read(ctx, name)
+	var r Reading
+	if p.ReadAnswer != nil {
+		r = p.ReadAnswer(ctx, name)
+	} else {
+		r.Addresses, r.Conclusive = p.Read(ctx, name)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	e.r = Reading{Addresses: addrs, Conclusive: conclusive, At: p.now()}
+	r.At = p.now()
+	e.r = r
 	e.done, e.flight = true, nil
 	close(f)
 	p.trim()

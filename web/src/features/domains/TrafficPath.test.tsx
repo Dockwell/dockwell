@@ -299,6 +299,36 @@ describe("a fleet domain's traffic path", () => {
     }
   });
 
+  it("tells passing HTTPS checks apart from proof where DNS isn't known to send visitors there (ADR 0147)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-21T09:00:10Z"));
+    try {
+      const checked = {
+        ...kept,
+        ingress: kept.ingress.map((i, n) =>
+          n === 0
+            ? {
+                ...i,
+                provenIpv4At: timestampFromDate(new Date("2026-12-21T09:00:06Z")),
+                unprovenReason: "Dockwell doesn't read this domain's DNS",
+              }
+            : i,
+        ),
+      };
+      renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+        domains: { getTrafficPath: () => ({ path: checked }) },
+      });
+      const ingress = await screen.findByRole("listitem", { name: "Ingress" });
+      const line = within(ingress).getByText(
+        "Answered HTTPS checks over IPv4 4 s ago · Not proven: Dockwell doesn't read this domain's DNS",
+      );
+      expect(line).toHaveAttribute("data-proof", "checked");
+      expect(within(ingress).queryByText(/Shown serving/)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows a change the fleet guard refused, and plans taking its servers off again (ADR 0147)", async () => {
     const user = userEvent.setup();
     const planFleet = vi.fn(() => ({

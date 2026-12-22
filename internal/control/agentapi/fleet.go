@@ -93,7 +93,14 @@ func (s *Session) FleetLook(ctx context.Context, domain, address string, paths [
 		return false, "", ErrOlderAgent
 	}
 	call := &agentv1.FleetLookCall{Domain: domain, Address: address, Paths: paths}
-	r, err := s.call(ctx, &agentv1.Call{Call: &agentv1.Call_FleetLook{FleetLook: call}}, lookTimeout, nil)
+	// Asked again on each attempt: a call can go to the server's newer stream,
+	// whose agent may not look.
+	r, err := s.call(ctx, &agentv1.Call{Call: &agentv1.Call_FleetLook{FleetLook: call}}, lookTimeout, func(on *Session) error {
+		if !on.LooksFleet() {
+			return ErrOlderAgent
+		}
+		return nil
+	})
 	if err != nil {
 		return false, "", err
 	}

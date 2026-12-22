@@ -1015,7 +1015,7 @@ export function useRisks(plan: Plan | undefined, applied = false, options?: Risk
   if (!applied && plan.fleetOutage) {
     for (const note of plan.notes) {
       if (note.reason !== "fleet_outage") continue;
-      const [domain = "", family = "", why = ""] = note.names;
+      const [domain = "", family = "", why = "", address = ""] = note.names;
       // Why, by the guard's reason, in the panel's words; its specifics, as the
       // control plane says them, under How this works.
       const words: Record<string, string> = {
@@ -1023,6 +1023,8 @@ export function useRisks(plan: Plan | undefined, applied = false, options?: Risk
         by_hand: t`Dockwell doesn't read its DNS, so no server can be shown to serve it.`,
         not_seen: t`No other server's address is in its DNS as Dockwell read it just now.`,
         dns_unclear: t`Dockwell has no clear reading of its DNS, so no server can be shown in it.`,
+        still_in_dns: t`Remove it from the domain's DNS first, or they get no answer there.`,
+        dns_cached: t`It left DNS only just now, and caches may still hold it.`,
         no_server: t`No server would be left serving it.`,
         not_shown: t`No other server has passed two looks in a row in the last 15 s.`,
         no_upstream: t`No other server reaches a replica this change keeps.`,
@@ -1038,8 +1040,10 @@ export function useRisks(plan: Plan | undefined, applied = false, options?: Risk
       };
       const said = words[why];
       out.push({
-        key: `fleet-outage-${domain}-${family}`,
-        title: t`This leaves ${domain} without a server on ${family}`,
+        key: `fleet-outage-${domain}-${family}-${why}-${address}`,
+        title: address
+          ? t`Visitors may still be sent to ${address} for ${domain}`
+          : t`This leaves ${domain} without a server on ${family}`,
         detail: said ?? <MachineWords>{note.message}</MachineWords>,
         ...(said ? { more: <MachineWords>{note.message}</MachineWords> } : {}),
       });

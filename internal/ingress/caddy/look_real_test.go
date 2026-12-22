@@ -100,7 +100,8 @@ func lookCertificate(t *testing.T, names ...string) (chain, key []byte, roots *x
 // own (ADR 0147): against real Caddy, the agent's look over its own probe client
 // and the control plane's ProbeDomain agree on every answer, a route that
 // serves, one with nothing behind it, the proxy's own answer for a path nothing
-// covers, and a certificate that isn't trusted.
+// covers, a certificate that isn't trusted, and an answer slower than a look
+// waits, as both wait ingress.LookWait.
 func TestAnAgentsLookIsJudgedAsTheControlPlanesOnRealCaddy(t *testing.T) {
 	bin := os.Getenv("DOCKWELL_TEST_CADDY")
 	if bin == "" {
@@ -124,7 +125,14 @@ func TestAnAgentsLookIsJudgedAsTheControlPlanesOnRealCaddy(t *testing.T) {
 	if err := c.SetCertificates(ctx, []ingress.DNSCert{{ID: "look", Name: shop, Names: []string{shop, bare}, Serves: []string{shop, bare}, Chain: chain, Key: key, NotAfter: time.Now().Add(time.Hour)}}, []string{shop, bare}); err != nil {
 		t.Fatal(err)
 	}
-	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("shop")) }))
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Longer than a look waits, but within what the agent's probe client
+		// would wait on its own.
+		if r.URL.Path == "/slow" {
+			time.Sleep(ingress.LookWait + 500*time.Millisecond)
+		}
+		_, _ = w.Write([]byte("shop"))
+	}))
 	t.Cleanup(app.Close)
 	up := strings.TrimPrefix(app.URL, "http://")
 	for _, r := range []ingress.Route{
@@ -154,6 +162,7 @@ func TestAnAgentsLookIsJudgedAsTheControlPlanesOnRealCaddy(t *testing.T) {
 		{"a path nothing covers", bare, nil, roots, false},
 		{"a path a route covers", bare, []string{"/api"}, roots, true},
 		{"a certificate that isn't trusted", shop, nil, x509.NewCertPool(), false},
+		{"an answer slower than a look waits", shop, []string{"/slow"}, roots, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			own := fleetingress.ProbeDomain(ctx, "127.0.0.1", port, tc.domain, tc.paths, tc.roots)

@@ -5,7 +5,6 @@ package fleetingress
 import (
 	"context"
 	"net/netip"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -219,85 +218,6 @@ func TestEachProbeIsStampedWhenItFinished(t *testing.T) {
 		}
 		if !at["srv_3"].Before(at["srv_1"]) {
 			t.Errorf("srv_3 finished first but isn't stamped first: %v", at)
-		}
-	})
-}
-
-// Where another server's look over IPv6 proves a server's IPv6, its AAAA stays
-// when its IPv4 fails: borrowed evidence never outweighs proof of the family
-// itself (ADR 0147 section 5). Without that look, it comes out as main has it.
-func TestAnAAAAProvenOverIPv6StaysWhenItsIPv4Fails(t *testing.T) {
-	storetest.Each(t, func(t *testing.T, b store.Backend) {
-		for _, peer := range []bool{true, false} {
-			s := newRecordStand(t, b)
-			route := "rte_6"
-			if !peer {
-				route = "rte_7"
-			}
-			s.routes = []Route{{ID: route, Environment: "env_a", Name: "api", Domain: "api.example.com", Ingress: []string{"srv_1", "srv_2"}}}
-			s.addresses["srv_1"] = append(s.addresses["srv_1"], netip.MustParseAddr("2001:db8::1"))
-			s.addresses["srv_2"] = append(s.addresses["srv_2"], netip.MustParseAddr("2001:db8::2"))
-			s.records.IPv6 = func() bool { return false }
-			s.put(t, route, "api.example.com", "AAAA", map[string]string{"srv_1": "2001:db8::1", "srv_2": "2001:db8::2"}, store.CloudflarePublished)
-			s.look(t, goodLooks)
-			s.set("srv_1", false)
-			for range badLooks + 1 {
-				if peer {
-					// The fleet guard asked srv_2 to look at srv_1 over IPv6, twice.
-					for range 2 {
-						s.records.PeerLook("srv_1", "api.example.com", netip.MustParseAddr("2001:db8::1"), nil, true, s.now)
-					}
-				}
-				s.look(t, 1)
-			}
-			got := s.states(t, route)["2001:db8::1"]
-			if peer && got != store.CloudflarePublished {
-				t.Errorf("an AAAA another server showed serving over IPv6 came out as its IPv4 failed: %s", got)
-			}
-			if !peer && got != store.CloudflareWithdrawn {
-				t.Errorf("with no look over IPv6, a failing server's AAAA stayed: %s", got)
-			}
-		}
-	})
-}
-
-// Another server's look stands for IPv6 only where the control server can't
-// reach it, only once two in a row are within ProvenFor, and never for IPv4; a
-// failed one starts it over, and an old one goes (ADR 0147).
-func TestAPeerLookIsEvidenceOfIPv6Only(t *testing.T) {
-	storetest.Each(t, func(t *testing.T, b store.Backend) {
-		s := newRecordStand(t, b)
-		s.addresses["srv_1"] = append(s.addresses["srv_1"], netip.MustParseAddr("2001:db8::1"))
-		s.records.IPv6 = func() bool { return false }
-		s.routes = []Route{{ID: "rte_1", Environment: "env_a", Name: "www", Domain: "app.example.com", Ingress: []string{"srv_1"}}}
-		s.look(t, 1)
-		a := netip.MustParseAddr("2001:db8::1")
-		s.records.PeerLook("srv_1", "app.example.com", a, nil, true, s.now)
-		if _, ok := s.records.ShownAt("srv_1", "app.example.com", IPv6); ok {
-			t.Fatal("one look proved IPv6")
-		}
-		s.records.PeerLook("srv_1", "app.example.com", a, nil, true, s.now)
-		if _, ok := s.records.ShownAt("srv_1", "app.example.com", IPv6); !ok {
-			t.Fatal("two looks in a row from another server didn't prove IPv6")
-		}
-		if got := s.records.Proofs("app.example.com"); !slices.ContainsFunc(got, func(p LookProof) bool { return p.Family == IPv6 && p.Address == a }) {
-			t.Errorf("the guard isn't given the IPv6 evidence: %+v", got)
-		}
-		s.records.PeerLook("srv_1", "app.example.com", a, nil, false, s.now)
-		if _, ok := s.records.ShownAt("srv_1", "app.example.com", IPv6); ok {
-			t.Error("a failed look left the proof standing")
-		}
-		s.records.PeerLook("srv_1", "app.example.com", netip.MustParseAddr("192.0.2.1"), nil, true, s.now)
-		s.records.PeerLook("srv_1", "app.example.com", netip.MustParseAddr("192.0.2.1"), nil, true, s.now)
-		if _, ok := s.records.ShownAt("srv_1", "app.example.com", IPv6); ok {
-			t.Error("a look at an IPv4 address proved IPv6")
-		}
-		for range 2 {
-			s.records.PeerLook("srv_1", "app.example.com", a, nil, true, s.now)
-		}
-		s.look(t, 4)
-		if _, ok := s.records.ShownAt("srv_1", "app.example.com", IPv6); ok {
-			t.Error("a look older than ProvenFor still proved IPv6")
 		}
 	})
 }
