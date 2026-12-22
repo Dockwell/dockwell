@@ -597,7 +597,7 @@ describe("the plan sheet", () => {
     });
     const sheet = await screen.findByRole("dialog", { name: "Review plan" });
     expect(within(sheet).getByRole("alert")).toHaveTextContent(
-      "This leaves app.example.com without a server on IPv6Dockwell can't check IPv6 from the control server.",
+      "This leaves app.example.com without a server on IPv6Dockwell can't check IPv6 from the control server, and no other server could look.",
     );
     expect(sheet).toHaveTextContent(
       "Visitors may still be sent to it until its record comes out, and for up to 5 minutes after as caches expire.",

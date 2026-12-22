@@ -17729,8 +17729,8 @@ msgstr "DigitalOcean lists a reserved IP as free while it's assigned to a Drople
 msgid "Docker cleanup permanently removes the selected Docker artifacts"
 msgstr "Docker cleanup permanently removes the selected Docker artifacts"
 
-msgid "Dockwell can't check IPv6 from the control server."
-msgstr "Dockwell can't check IPv6 from the control server."
+msgid "Dockwell can't check IPv6 from the control server, and no other server could look."
+msgstr "Dockwell can't check IPv6 from the control server, and no other server could look."
 
 msgid "Dockwell can't read its records at the DNS provider."
 msgstr "Dockwell can't read its records at the DNS provider."
@@ -17764,6 +17764,12 @@ msgstr "Dockwell doesn't keep {domain}'s DNS"
 
 msgid "Dockwell doesn't know these containers' secrets"
 msgstr "Dockwell doesn't know these containers' secrets"
+
+msgid "Dockwell doesn't read its DNS, so no server can be shown to serve it."
+msgstr "Dockwell doesn't read its DNS, so no server can be shown to serve it."
+
+msgid "Dockwell has no clear reading of its DNS, so no server can be shown in it."
+msgstr "Dockwell has no clear reading of its DNS, so no server can be shown in it."
 
 msgid "Dockwell keeps it under Integrations, where Put it back writes it again."
 msgstr "Dockwell keeps it under Integrations, where Put it back writes it again."
@@ -17970,6 +17976,9 @@ msgstr "It joins the group <0>{path}</0>, which is the same as root."
 msgid "It leads to <0>{leadsTo}</0> through a symlink, and the server's security rests on what is there, so reaching it is as good as root."
 msgstr "It leads to <0>{leadsTo}</0> through a symlink, and the server's security rests on what is there, so reaching it is as good as root."
 
+msgid "It left DNS only just now, and caches may still hold it."
+msgstr "It left DNS only just now, and caches may still hold it."
+
 msgid "It may be an older commit, or a fork's."
 msgstr "It may be an older commit, or a fork's."
 
@@ -18169,6 +18178,9 @@ msgstr "No other server has passed two looks in a row in the last 15 s."
 msgid "No other server reaches a replica this change keeps."
 msgstr "No other server reaches a replica this change keeps."
 
+msgid "No other server's address is in its DNS as Dockwell read it just now."
+msgstr "No other server's address is in its DNS as Dockwell read it just now."
+
 msgid "No other server's record is live at its DNS provider."
 msgstr "No other server's record is live at its DNS provider."
 
@@ -18254,6 +18266,9 @@ msgstr "Reconnect the app with its own prefixed cache user or run it beside the 
 
 msgid "Recovery waits for the control plane to reach the same bound"
 msgstr "Recovery waits for the control plane to reach the same bound"
+
+msgid "Remove it from the domain's DNS first, or they get no answer there."
+msgstr "Remove it from the domain's DNS first, or they get no answer there."
 
 msgid "Remove the DS record at your registrar before turning off DNSSEC and changing nameservers."
 msgstr "Remove the DS record at your registrar before turning off DNSSEC and changing nameservers."
@@ -18751,6 +18766,9 @@ msgstr "Visitors DNS still sends to {ip} get no answer."
 
 msgid "Visitors may still be sent to it until its record comes out, and for up to {window} after as caches expire."
 msgstr "Visitors may still be sent to it until its record comes out, and for up to {window} after as caches expire."
+
+msgid "Visitors may still be sent to {address} for {domain}"
+msgstr "Visitors may still be sent to {address} for {domain}"
 
 msgid "Volume data is deleted permanently and cannot be undone."
 msgstr "Volume data is deleted permanently and cannot be undone."
@@ -26260,6 +26278,9 @@ msgstr "{server} keeps serving until its addresses leave DNS"
 msgid "{server} stops serving at {end}"
 msgstr "{server} stops serving at {end}"
 
+msgid "{server} waits until another server is shown to serve {domain}"
+msgstr "{server} waits until another server is shown to serve {domain}"
+
 msgid "Changed in {providerName}, so removing it leaves it"
 msgstr "Changed in {providerName}, so removing it leaves it"
 
@@ -26706,6 +26727,9 @@ msgstr "AAAA records follow the IPv4 check, as the control server has no IPv6"
 msgid "Add to {zone} move"
 msgstr "Add to {zone} move"
 
+msgid "Answered HTTPS checks over {families} {seconds} s ago"
+msgstr "Answered HTTPS checks over {families} {seconds} s ago"
+
 msgid "Ask an install admin or someone with access to every project in {standaloneZone} to move the whole zone."
 msgstr "Ask an install admin or someone with access to every project in {standaloneZone} to move the whole zone."
 
@@ -26963,14 +26987,23 @@ msgstr "No managed records"
 msgid "None of its nameservers answers for this domain"
 msgstr "None of its nameservers answers for this domain"
 
+msgid "Not proven: Dockwell doesn't read this domain's DNS"
+msgstr "Not proven: Dockwell doesn't read this domain's DNS"
+
+msgid "Not proven: its address isn't in this domain's DNS"
+msgstr "Not proven: its address isn't in this domain's DNS"
+
+msgid "Not proven: no clear reading of this domain's DNS"
+msgstr "Not proven: no clear reading of this domain's DNS"
+
 msgid "Not serving yet"
 msgstr "Not serving yet"
 
 msgid "Not serving {domain} yet"
 msgstr "Not serving {domain} yet"
 
-msgid "Not shown over IPv6, as Dockwell can't check IPv6 from the control server"
-msgstr "Not shown over IPv6, as Dockwell can't check IPv6 from the control server"
+msgid "Not shown over IPv6: no look over IPv6 from here"
+msgstr "Not shown over IPv6: no look over IPv6 from here"
 
 msgid "Not shown over every family: no two looks in a row in the last 15 s"
 msgstr "Not shown over every family: no two looks in a row in the last 15 s"

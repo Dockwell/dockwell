@@ -20,8 +20,11 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
+	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -96,6 +99,45 @@ type Guard struct {
 	// Names are each server's name, by ID.
 	Names func() map[string]string
 	Now   func() time.Time
+	// Owner reads afresh the public DNS of a domain whose records its owner
+	// keeps (fleetingress.OwnerDNS.Guard). Nil reads none, so nothing shows a
+	// server in such a domain's DNS.
+	Owner func(ctx context.Context, domain string) (fleetingress.GuardReading, error)
+	// Peers look over IPv6 from another server of the fleet, where the control
+	// server can't reach IPv6. Nil asks none.
+	Peers PeerLooks
+	// ReadFor bounds reading public DNS and asking other servers to look, which
+	// a commit does while it holds DNS leases; zero is readFor.
+	ReadFor time.Duration
+}
+
+// readFor is how long a check of a change waits for public DNS and other
+// servers' looks: well inside a DNS lease's 45 s, which leaves 35 s to its
+// holder, so the commit has its time.
+const readFor = 15 * time.Second
+
+func (g *Guard) readFor() time.Duration {
+	if g.ReadFor > 0 {
+		return g.ReadFor
+	}
+	return readFor
+}
+
+// errReadLate is a reading of public DNS that didn't come back in time.
+var errReadLate = errors.New("it didn't answer in time")
+
+// errSuperseded is a reading another took the place of while a change was
+// checked.
+var errSuperseded = errors.New("it was read again while this was checked")
+
+// PeerLooks are the fleet's agents, as the guard asks one to look at another
+// server over IPv6 (ADR 0147, slice 2).
+type PeerLooks interface {
+	// LooksFleet says server is connected and its agent looks when asked.
+	LooksFleet(server string) bool
+	// Look has looker's agent look at domain at address, at each of paths, and
+	// says whether it was served there.
+	Look(ctx context.Context, looker, domain string, address netip.Addr, paths []string) (bool, error)
 }
 
 var _ revision.FleetProver = (*Guard)(nil)
@@ -207,6 +249,20 @@ func (g *Guard) Hold(ctx context.Context, edits []revision.FleetEdit, commit fun
 				return nil, nil
 			}
 			now := ev
+			// A domain's public DNS read again since this change's reading, by
+			// anyone, has superseded it: it proves nothing (ADR 0147).
+			if len(ev.owner) > 0 {
+				now.owner = maps.Clone(ev.owner)
+				for name, r := range now.owner {
+					stored, err := tx.OwnerDNS(ctx, name)
+					if err != nil {
+						return nil, err
+					}
+					if r.err == nil && stored.Checked != r.reading.Checked {
+						now.owner[name] = ownerRead{err: errSuperseded}
+					}
+				}
+			}
 			g.observe(&now)
 			return decide(again, now, g.now(), g.names()), nil
 		})
@@ -275,6 +331,9 @@ func (g *Guard) observe(ev *evidence) {
 	for name := range ev.domains {
 		ev.looks = append(ev.looks, g.Records.Proofs(name)...)
 	}
+	// Other servers' looks over IPv6 are evidence of this check alone, taken
+	// for it, and matched by exact key as the record keeper's own are.
+	ev.looks = append(ev.looks, ev.peerLooks...)
 	if g.Records.Addresses != nil {
 		ev.addresses = g.Records.Addresses()
 	}
@@ -338,15 +397,89 @@ func (g *Guard) gather(ctx context.Context, snap snapshot, scopes map[string]sco
 			servers[s] = true
 		}
 	}
-	for s := range servers {
-		if g.Status == nil {
-			ev.statuses[s] = statusRead{err: errors.New("no fleet status")}
+	g.readSlow(ctx, snap, servers, &ev)
+	return ev
+}
+
+// readSlow reads, side by side and under one deadline, what takes as long as
+// others answer: the public DNS of each domain whose records its owner keeps,
+// other servers' looks over IPv6, and each surviving server's fleet status. A
+// commit does this while it holds DNS leases, so the deadline leaves it its
+// time inside them, and nothing waits past it: what isn't in by then proves
+// nothing, and says it didn't answer in time.
+func (g *Guard) readSlow(ctx context.Context, snap snapshot, servers map[string]bool, ev *evidence) {
+	slow, cancel := context.WithTimeout(ctx, g.readFor())
+	defer cancel()
+	var mu sync.Mutex
+	owner := map[string]ownerRead{}
+	statuses := map[string]statusRead{}
+	var looked map[[2]string]bool
+	var proofs []fleetingress.LookProof
+	lookedDone := false
+	var wg sync.WaitGroup
+	for _, d := range snap.domains {
+		if d.records != recordsOwner {
 			continue
 		}
-		res, at, err := g.Status(ctx, s)
-		ev.statuses[s] = statusRead{result: res, at: at, err: err}
+		if g.Owner == nil {
+			owner[d.name] = ownerRead{err: errors.New("nothing reads DNS")}
+			continue
+		}
+		wg.Go(func() {
+			got, err := g.Owner(slow, d.name)
+			if slow.Err() != nil {
+				err = errReadLate
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			owner[d.name] = ownerRead{reading: got.Stored, authoritative: got.Authoritative, err: err}
+		})
 	}
-	return ev
+	for s := range servers {
+		if g.Status == nil {
+			statuses[s] = statusRead{err: errors.New("no fleet status")}
+			continue
+		}
+		wg.Go(func() {
+			res, at, err := g.Status(slow, s)
+			if slow.Err() != nil {
+				err = errReadLate
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			statuses[s] = statusRead{result: res, at: at, err: err}
+		})
+	}
+	wg.Go(func() {
+		l, p := g.lookOver6(slow, snap)
+		mu.Lock()
+		defer mu.Unlock()
+		looked, proofs, lookedDone = l, p, true
+	})
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-slow.Done():
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	ev.owner = maps.Clone(owner)
+	for _, d := range snap.domains {
+		if _, ok := ev.owner[d.name]; !ok && d.records == recordsOwner {
+			ev.owner[d.name] = ownerRead{err: errReadLate}
+		}
+	}
+	for s := range servers {
+		r, ok := statuses[s]
+		if !ok {
+			r = statusRead{err: errReadLate}
+		}
+		ev.statuses[s] = r
+	}
+	if lookedDone {
+		ev.lookedOver6, ev.peerLooks = looked, slices.Clone(proofs)
+	}
 }
 
 // snapshot reads, in tx, the fleet domains the edits touch and what they hold:
@@ -355,8 +488,9 @@ func (g *Guard) gather(ctx context.Context, snap snapshot, scopes map[string]sco
 // before and after. A domain is touched when its serving set shrinks, through a
 // route's servers or spec, its service's placement or run intent, or a cordon
 // of a server its entry sends to; or when where or how it's published changes.
-// Slice 1 guards a domain whose records Dockwell keeps before the change, the
-// change that releases them included.
+// It guards every domain a fleet route serves before the change, whoever keeps
+// its records: Dockwell, the change that releases them included, the owner, or
+// someone by hand.
 func (g *Guard) snapshot(ctx context.Context, tx *store.Tx, edits []revision.FleetEdit) (snapshot, error) {
 	byRoute := map[string]*revision.FleetEdit{}
 	type svcKey struct{ env, name string }
@@ -431,7 +565,7 @@ func (g *Guard) snapshot(ctx context.Context, tx *store.Tx, edits []revision.Fle
 	}
 	var out snapshot
 	for _, d := range all {
-		if !d.keptByDockwell() {
+		if d.records = d.recordsBy(); d.records == recordsNone {
 			continue
 		}
 		d.removeEntry = removingEntry[d.name]
@@ -564,4 +698,83 @@ func onlyAdds(before, after *resourcev1.RoutePublish) bool {
 // lost says some server of before isn't in after.
 func lost(before, after []string) bool {
 	return slices.ContainsFunc(before, func(s string) bool { return !slices.Contains(after, s) })
+}
+
+// lookOver6 has another server of the fleet look at each server that serves a
+// domain after the change over IPv6, where the control server can't reach IPv6
+// (ADR 0147, slice 2): twice in a row, as the record keeper's own looks prove.
+// It asks only now, while the guard checks a change, never in steady state, and
+// what they find is evidence of this check alone, each look of one address at
+// the paths the domain answers at after the change, to be matched by exact key.
+// Who looks is a server leaving the domain first, then any other with a global
+// IPv6 address whose agent looks; a server without IPv6, or an agent that
+// doesn't look, is never asked. It says which servers, by domain, were looked
+// at, and the evidence of each that two looks in a row found served.
+func (g *Guard) lookOver6(ctx context.Context, snap snapshot) (map[[2]string]bool, []fleetingress.LookProof) {
+	if g.Peers == nil || g.Records == nil || g.Records.Addresses == nil || !g.Records.IPv6Unchecked() {
+		return nil, nil
+	}
+	addresses := g.Records.Addresses()
+	global6 := func(s string) bool {
+		a := addressOf(evidence{addresses: addresses}, s, 6)
+		return a.IsValid() && a.IsGlobalUnicast() && !a.IsPrivate()
+	}
+	var others []string
+	for s := range addresses {
+		others = append(others, s)
+	}
+	slices.Sort(others)
+	type ask struct {
+		domain, server string
+		address        netip.Addr
+		paths, lookers []string
+	}
+	var asks []ask
+	for _, d := range snap.domains {
+		before, after := d.serving(false), d.serving(true)
+		paths := lookKeyOf(d, "", 6, netip.Addr{}).paths
+		for _, s := range after {
+			address := addressOf(evidence{addresses: addresses}, s, 6)
+			if !address.IsValid() {
+				continue
+			}
+			var lookers []string
+			for _, l := range slices.Concat(slices.DeleteFunc(slices.Clone(before), func(x string) bool { return slices.Contains(after, x) }), others) {
+				if l != s && !slices.Contains(lookers, l) && global6(l) && g.Peers.LooksFleet(l) {
+					lookers = append(lookers, l)
+				}
+			}
+			asks = append(asks, ask{domain: d.name, server: s, address: address, paths: paths, lookers: lookers})
+		}
+	}
+	var mu sync.Mutex
+	looked := map[[2]string]bool{}
+	var proofs []fleetingress.LookProof
+	var wg sync.WaitGroup
+	for _, a := range asks {
+		wg.Go(func() {
+			for _, l := range a.lookers {
+				var at []time.Time
+				serving, err := g.Peers.Look(ctx, l, a.domain, a.address, a.paths)
+				if err != nil {
+					continue
+				}
+				if serving {
+					at = append(at, g.now())
+					if serving, err = g.Peers.Look(ctx, l, a.domain, a.address, a.paths); err == nil && serving {
+						at = append(at, g.now())
+					}
+				}
+				mu.Lock()
+				looked[[2]string{a.domain, a.server}] = true
+				if len(at) == 2 {
+					proofs = append(proofs, fleetingress.LookProof{Server: a.server, Domain: a.domain, Family: fleetingress.IPv6, Address: a.address, Paths: slices.Clone(a.paths), At: at})
+				}
+				mu.Unlock()
+				return
+			}
+		})
+	}
+	wg.Wait()
+	return looked, proofs
 }

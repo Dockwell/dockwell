@@ -282,7 +282,7 @@ describe("a fleet domain's traffic path", () => {
             ? {
                 ...i,
                 provenIpv4At: timestampFromDate(new Date("2026-12-21T09:00:06Z")),
-                unprovenReason: "Dockwell can't check IPv6 from the control server",
+                unprovenReason: "No look over IPv6 from here",
               }
             : i,
         ),
@@ -292,10 +292,38 @@ describe("a fleet domain's traffic path", () => {
       });
       const ingress = await screen.findByRole("listitem", { name: "Ingress" });
       expect(
-        within(ingress).getByText(
-          "Shown serving over IPv4 4 s ago · Not shown over IPv6, as Dockwell can't check IPv6 from the control server",
-        ),
+        within(ingress).getByText("Shown serving over IPv4 4 s ago · Not shown over IPv6: no look over IPv6 from here"),
       ).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tells passing HTTPS checks apart from proof where DNS isn't known to send visitors there (ADR 0147)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-21T09:00:10Z"));
+    try {
+      const checked = {
+        ...kept,
+        ingress: kept.ingress.map((i, n) =>
+          n === 0
+            ? {
+                ...i,
+                provenIpv4At: timestampFromDate(new Date("2026-12-21T09:00:06Z")),
+                unprovenReason: "Dockwell doesn't read this domain's DNS",
+              }
+            : i,
+        ),
+      };
+      renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+        domains: { getTrafficPath: () => ({ path: checked }) },
+      });
+      const ingress = await screen.findByRole("listitem", { name: "Ingress" });
+      const line = within(ingress).getByText(
+        "Answered HTTPS checks over IPv4 4 s ago · Not proven: Dockwell doesn't read this domain's DNS",
+      );
+      expect(line).toHaveAttribute("data-proof", "checked");
+      expect(within(ingress).queryByText(/Shown serving/)).not.toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }

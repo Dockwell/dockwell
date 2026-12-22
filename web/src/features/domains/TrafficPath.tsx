@@ -2236,16 +2236,30 @@ function ProofLine({ ingress }: { ingress: TrafficIngress }) {
   }
   const families = new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(shown);
   const seconds = latest ? ago(latest) : 0;
-  const why =
-    ingress.unprovenReason === "Dockwell can't check IPv6 from the control server"
-      ? t`Not shown over IPv6, as Dockwell can't check IPv6 from the control server`
-      : ingress.unprovenReason
-        ? t`Not shown over every family: no two looks in a row in the last 15 s`
-        : "";
+  // The control plane's reasons, by their words, in the panel's (ADR 0147).
+  // Those of DNS say that passing HTTPS checks isn't proof: what DNS holds
+  // isn't known to send visitors there.
+  const dns: Record<string, string> = {
+    "Dockwell doesn't read this domain's DNS": t`Not proven: Dockwell doesn't read this domain's DNS`,
+    "Dockwell has no clear reading of this domain's DNS": t`Not proven: no clear reading of this domain's DNS`,
+    "Its address isn't in this domain's DNS": t`Not proven: its address isn't in this domain's DNS`,
+  };
+  const reason = ingress.unprovenReason;
+  const why = !reason
+    ? ""
+    : reason === "No look over IPv6 from here"
+      ? t`Not shown over IPv6: no look over IPv6 from here`
+      : (dns[reason] ?? t`Not shown over every family: no two looks in a row in the last 15 s`);
   if (!latest && !why) return null;
+  const checkedOnly = reason in dns;
+  const state = checkedOnly ? "checked" : latest && !why ? "proven" : why && !latest ? "unproven" : "partly";
   return (
-    <span className="traffic-meta traffic-proof">
-      {latest ? t`Shown serving over ${families} ${seconds} s ago` : null}
+    <span className="traffic-meta traffic-proof" data-proof={state}>
+      {latest
+        ? checkedOnly
+          ? t`Answered HTTPS checks over ${families} ${seconds} s ago`
+          : t`Shown serving over ${families} ${seconds} s ago`
+        : null}
       {latest && why ? " · " : null}
       {why}
     </span>

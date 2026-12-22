@@ -3,8 +3,10 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/netguard"
 )
 
@@ -57,22 +60,73 @@ func Probe(ctx context.Context, call *agentv1.ProbeCall) *agentv1.ProbeResult {
 		return &agentv1.ProbeResult{Said: "that isn't a URL to ask"}
 	}
 	req.Header.Set("User-Agent", "dockwell-probe")
-	client := &http.Client{
-		Transport: &http.Transport{
-			DialContext:         probeDialer,
-			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
-			TLSHandshakeTimeout: ProbeTimeout,
-			DisableKeepAlives:   true,
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	resp, err := client.Do(req)
+	resp, err := probeClient(probeDialer, &tls.Config{MinVersion: tls.VersionTLS12}).Do(req)
 	if err != nil {
 		return &agentv1.ProbeResult{Said: probeWords(err)}
 	}
 	_, _ = io.CopyN(io.Discard, resp.Body, 4096)
 	_ = resp.Body.Close()
 	return &agentv1.ProbeResult{Answered: resp.StatusCode < http.StatusInternalServerError, Said: resp.Status}
+}
+
+// probeClient is the client a probe asks with: through dial, which guards
+// where it may connect, following no redirect and keeping no connection.
+func probeClient(dial func(ctx context.Context, network, address string) (net.Conn, error), tlsConfig *tls.Config) *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			DialContext:         dial,
+			TLSClientConfig:     tlsConfig,
+			TLSHandshakeTimeout: ProbeTimeout,
+			DisableKeepAlives:   true,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// FleetLook looks at a fleet domain at another server's address, as a visitor
+// finds it (ADR 0147): for each path, one HTTPS GET with the domain's name, sent
+// to the address through the probe's guarded dialer and client, its certificate
+// checked against roots (nil is the system's) and its answer judged as the
+// control plane judges its own looks. port is 443 unless a test's.
+func FleetLook(ctx context.Context, call *agentv1.FleetLookCall, roots *x509.CertPool, port string) *agentv1.FleetLookResult {
+	address, err := netip.ParseAddr(call.GetAddress())
+	if err != nil || call.GetDomain() == "" {
+		return &agentv1.FleetLookResult{Reason: "that isn't an address and a domain to look at"}
+	}
+	// As long as the control plane's own look waits, so the two judge alike.
+	ctx, cancel := context.WithTimeout(ctx, ingress.LookWait)
+	defer cancel()
+	target := net.JoinHostPort(address.Unmap().String(), cmp.Or(port, "443"))
+	dial := func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return probeDialer(ctx, network, target)
+	}
+	client := probeClient(dial, &tls.Config{ServerName: call.GetDomain(), RootCAs: roots, MinVersion: tls.VersionTLS12})
+	for _, path := range ingress.LookPaths(call.GetPaths()) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ingress.LookURL(call.GetDomain(), path), http.NoBody)
+		if err != nil {
+			return &agentv1.FleetLookResult{Reason: "that isn't a path to look at"}
+		}
+		req.Header.Set("User-Agent", "Dockwell-fleet-ingress-check")
+		resp, err := client.Do(req)
+		if err != nil {
+			return &agentv1.FleetLookResult{Reason: probeWords(err)}
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		_ = resp.Body.Close()
+		if ok, why := ingress.LookAnswer(resp.StatusCode, resp.Header); !ok {
+			return &agentv1.FleetLookResult{Reason: why}
+		}
+	}
+	return &agentv1.FleetLookResult{Serving: true}
+}
+
+// LoopbackFleetLook is FleetLook for a server that asks nothing beyond itself, as
+// under a test: it looks only at a loopback address, and answers nothing else.
+func LoopbackFleetLook(ctx context.Context, call *agentv1.FleetLookCall) *agentv1.FleetLookResult {
+	if a, err := netip.ParseAddr(call.GetAddress()); err != nil || !a.IsLoopback() {
+		return nil
+	}
+	return FleetLook(ctx, call, nil, "")
 }
 
 // probeWords says why a probe found nothing, in a few words.

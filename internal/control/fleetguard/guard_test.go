@@ -95,6 +95,10 @@ type stand struct {
 	statuses map[string]*agentv1.FleetStatusResult
 	routeID  string
 	svcID    string
+	// spec is the route as stored, where a test stores another; nil is
+	// Cloudflare's.
+	spec      *resourcev1.Route
+	addresses map[string][]netip.Addr
 }
 
 const domainName = "app.example.com"
@@ -156,7 +160,7 @@ func newStand(t *testing.T, b store.Backend) *stand {
 		t.Fatal(err)
 	}
 	s.routeID, s.svcID = "route_1", "service_1"
-	addresses := map[string][]netip.Addr{"srv_1": {netip.MustParseAddr("192.0.2.1")}, "srv_2": {netip.MustParseAddr("192.0.2.2")}}
+	s.addresses = map[string][]netip.Addr{"srv_1": {netip.MustParseAddr("192.0.2.1")}, "srv_2": {netip.MustParseAddr("192.0.2.2")}}
 	s.records = &fleetingress.Records{
 		DB: db,
 		Routes: func(context.Context) ([]fleetingress.Route, error) {
@@ -165,7 +169,7 @@ func newStand(t *testing.T, b store.Backend) *stand {
 		Healthy: func(_ context.Context, server, _ string, _ []string, _ fleetingress.Family) (bool, bool) {
 			return s.healthy[server], true
 		},
-		Addresses: func() map[string][]netip.Addr { return addresses },
+		Addresses: func() map[string][]netip.Addr { return s.addresses },
 		Now:       func() time.Time { return s.now },
 	}
 	// Each server reaches its own replica, and the other's over the private network.
@@ -205,6 +209,9 @@ func (s *stand) look(t *testing.T) {
 
 func (s *stand) route(t *testing.T) *resourcev1.Route {
 	t.Helper()
+	if s.spec != nil {
+		return proto.CloneOf(s.spec)
+	}
 	return &resourcev1.Route{Domain: domainName, Service: "shop", Port: 8080, Fleet: &resourcev1.RouteFleet{}, Publish: &resourcev1.RoutePublish{Provider: "cf"}}
 }
 

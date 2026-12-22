@@ -79,7 +79,7 @@ const refusal = Buffer.concat([
       bytes(1, "fleet_outage"),
       bytes(
         2,
-        `Dockwell can't check IPv6 from the control server, so no server is shown to serve ${DOMAIN} over IPv6.`,
+        `Dockwell can't check IPv6 from the control server, and no other server could look, so no server is shown to serve ${DOMAIN} over IPv6.`,
       ),
       bytes(4, DOMAIN),
       bytes(4, "IPv6"),
@@ -174,7 +174,7 @@ async function refusedDrain(page: Page, run: FlowRun): Promise<void> {
     await sheet
       .getByRole("alert")
       .filter({ hasText: `This leaves ${DOMAIN} without a server on IPv6` })
-      .filter({ hasText: "Dockwell can't check IPv6 from the control server." })
+      .filter({ hasText: "Dockwell can't check IPv6 from the control server, and no other server could look." })
       .waitFor();
     await sheet
       .getByText("Visitors may still be sent to it until its record comes out, and for up to 1 minute after", {

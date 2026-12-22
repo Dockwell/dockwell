@@ -277,6 +277,10 @@ func (f *fleetIngress) ownerDNS(cfg *Config) {
 		Read: func(ctx context.Context, domain string) (map[string]uint32, bool) {
 			return dnsproviders.ReadOwnerDNS(ctx, reader, domain)
 		},
+		ReadAnswer: func(ctx context.Context, domain string) fleetingress.Reading {
+			a := dnsproviders.ReadOwnerAnswer(ctx, reader, domain)
+			return fleetingress.Reading{Addresses: a.Seen, Conclusive: a.Conclusive, Authoritative: a.Authoritative}
+		},
 		Guarded: dnsproviders.DialsOnlyInternet,
 	}
 	f.view.Reading = reading
@@ -359,6 +363,29 @@ func (f *fleetIngress) guard(cfg *Config) {
 			return out
 		},
 	}
+	if o := f.view.Owner; o != nil {
+		g.Owner = o.Guard
+	}
+	if cfg.Agents != nil {
+		g.Peers = peerLooks{cfg.Agents}
+	}
 	f.guarded = g
 	f.changes.SetFleetProver(g)
+}
+
+// peerLooks are the agents the fleet guard asks to look over IPv6 (ADR 0147).
+type peerLooks struct{ agents *agentapi.Agents }
+
+func (p peerLooks) LooksFleet(server string) bool {
+	s, ok := p.agents.Session(server)
+	return ok && s.LooksFleet()
+}
+
+func (p peerLooks) Look(ctx context.Context, looker, domain string, address netip.Addr, paths []string) (bool, error) {
+	s, ok := p.agents.Session(looker)
+	if !ok {
+		return false, resource.ErrNotConnected
+	}
+	serving, _, err := s.FleetLook(ctx, domain, address.String(), paths)
+	return serving, err
 }

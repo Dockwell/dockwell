@@ -77,3 +77,35 @@ func (s *Session) ConfigureCloudEntry(ctx context.Context, id string, sources []
 	}
 	return nil
 }
+
+// lookTimeout is how long an agent has for a look at a fleet domain: what a
+// visitor would wait, with room for the stream.
+const lookTimeout = 10 * time.Second
+
+// LooksFleet says whether a server's agent looks at a fleet domain at another
+// server's address, as its Hello said (ADR 0147).
+func (s *Session) LooksFleet() bool { return s.looksFleet }
+
+// FleetLook asks the agent to look at domain at another server's address, at
+// each of paths, and says whether that server served it, and why not.
+func (s *Session) FleetLook(ctx context.Context, domain, address string, paths []string) (bool, string, error) {
+	if !s.looksFleet {
+		return false, "", ErrOlderAgent
+	}
+	call := &agentv1.FleetLookCall{Domain: domain, Address: address, Paths: paths}
+	// Asked again on each attempt: a call can go to the server's newer stream,
+	// whose agent may not look.
+	r, err := s.call(ctx, &agentv1.Call{Call: &agentv1.Call_FleetLook{FleetLook: call}}, lookTimeout, func(on *Session) error {
+		if !on.LooksFleet() {
+			return ErrOlderAgent
+		}
+		return nil
+	})
+	if err != nil {
+		return false, "", err
+	}
+	if r.GetFleetLook() == nil {
+		return false, "", fmt.Errorf("%s's agent said nothing of its look: %w", s.name, ErrOlderAgent)
+	}
+	return r.GetFleetLook().GetServing(), r.GetFleetLook().GetReason(), nil
+}

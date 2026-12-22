@@ -487,6 +487,8 @@ message Draining {}
 // Hello introduces the agent at the start of a stream.
 message Hello {
   bool answers_challenges = 780;
+  // Looks at a fleet domain on another server's address when asked (ADR 0147).
+  bool looks_fleet = 821;
   DrainCapabilities drains = 770;
   // True when the agent keeps the port paths of links whose database runs on
   // another server (MeshDesired.port_paths), with their readers, bindings and
@@ -1119,6 +1121,8 @@ message Call {
   // What to do.
   oneof call {
     PutChallengeCall put_challenge = 780;
+    // Look at a fleet domain on another server's address (ADR 0147).
+    FleetLookCall fleet_look = 820;
     // Compare resources with what the server has, and judge each step.
     PlanCall plan = 3;
     // Replace the server's desired preview allocations (ADR 0139).
@@ -3334,6 +3338,7 @@ message CallResult {
   oneof result {
     // The call failed.
     CallError error = 2;
+    FleetLookResult fleet_look = 820;
     // The steps a plan call judged, in the order it was given resources.
     PlanResult plan = 3;
     PreviewSleep preview_sleep = 755;
@@ -5037,4 +5042,21 @@ message PutChallengeCall {
   string key_authorization = 3;
   google.protobuf.Timestamp expires_at = 4;
   bool remove = 5;
+}
+
+// FleetLookCall asks the agent to look at a fleet domain as a visitor finds it,
+// at another server's address: one HTTPS GET with the domain's name for each
+// path, as the control plane's own looks make (ADR 0147). The control plane asks
+// only while its fleet guard checks a change, for a family it can't reach.
+message FleetLookCall {
+  string domain = 1;
+  string address = 2;
+  repeated string paths = 3;
+}
+
+// FleetLookResult says whether the server served the domain, and, where it
+// didn't, why in a few words.
+message FleetLookResult {
+  bool serving = 1;
+  string reason = 2;
 }
