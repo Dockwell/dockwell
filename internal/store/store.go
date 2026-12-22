@@ -56,6 +56,9 @@ type DB struct {
 	// badChunks tracks unreadable history chunks already logged on this store.
 	badChunksMu sync.Mutex
 	badChunks   map[chunkKey]struct{}
+	// badProgress tracks changes whose unreadable step rows were already logged.
+	badProgressMu sync.Mutex
+	badProgress   map[string]struct{}
 	// gate is held for reading by each write under way, and for writing while a
 	// fence goes up, so Fence returns once no write is under way.
 	gate sync.RWMutex

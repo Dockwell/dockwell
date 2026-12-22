@@ -564,7 +564,7 @@ func TestPostgresPromotionResumesARecordedFailureWithoutRepointing(t *testing.T)
 						cause = errors.Join(cause, resource.ErrPostgresDrainAborted)
 						message = cause.Error()
 					}
-					progress, _ := e.failed(p.Change, i, cause)
+					progress := e.failed(p.Change, i, cause)
 					if !e.deployed(ctx, p.Change, &committed.items[j], "srv_B", cause, progress) {
 						t.Fatal("could not record the failed promotion step")
 					}

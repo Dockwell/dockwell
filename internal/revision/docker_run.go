@@ -51,7 +51,7 @@ func checkEngineHolds(ctx context.Context, tx *store.Tx, id string, p *Plan) err
 }
 
 func (e *Engine) saveEngineStep(ctx context.Context, id string, i int, state StepState, message string, d *v1.DockerUpgradeProgress) error {
-	_, u := e.step(id, i, state, message)
+	u := e.step(id, i, state, message)
 	if u == nil {
 		return errors.New("the Docker step has no progress record")
 	}
@@ -59,7 +59,6 @@ func (e *Engine) saveEngineStep(ctx context.Context, id string, i int, state Ste
 	e.live[id].Steps[i].DockerUpgrade = d
 	u.Step.DockerUpgrade = d
 	e.pmu.Unlock()
-	p := e.progress(id)
 	err := e.db.Revise(ctx, func(tx *store.RevisionTx) error {
 		key := engineHold(u.Step.Server)
 		held, err := tx.GetSetting(ctx, key)
@@ -78,7 +77,7 @@ func (e *Engine) saveEngineStep(ctx context.Context, id string, i int, state Ste
 				return err
 			}
 		}
-		return writeProgress(ctx, tx, id, p, e.now())
+		return writeUpdate(ctx, tx, id, u, e.now())
 	})
 	if err == nil {
 		e.announce(id, u)

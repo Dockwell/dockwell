@@ -3,8 +3,12 @@
 package revision
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"slices"
@@ -207,6 +211,100 @@ func testDiscard(t *testing.T, backend store.Backend) {
 	if f["srv_A"].docker.Runs != 0 {
 		t.Error("a discarded change ran")
 	}
+}
+
+// Stop just before the last rule. Every completed step must be readable
+// from disk and occupy exactly its own JSON, with the initial checkpoint
+// untouched. A restored backup must be able to finish the same change.
+func TestStepWritesAndMidApplyBackup(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		ctx := t.Context()
+		e, f, db, location := setupAt(t, b, "srv_A")
+		edits := make([]Edit, 16)
+		for i := range edits {
+			edits[i] = rule("srv_A", fmt.Sprintf("rule-%02d", i), uint32(10000+i))
+		}
+		plan := propose(t, e, "Open ports", edits...)
+		snapshot := filepath.Join(t.TempDir(), "control.db")
+		first := stored(t, db, plan.Change)
+		var before store.Change
+		agent := f["srv_A"].agent
+		calls := 0
+		f["srv_A"].agent = hooked{Agent: agent, before: func(resource.Step) {
+			calls++
+			if calls == len(edits) {
+				before = stored(t, db, plan.Change)
+				if _, err := db.SnapshotControl(ctx, snapshot); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}}
+		apply(t, e, plan)
+		f["srv_A"].agent = agent
+		if got := storetest.Dump(t, location)["change_step_progress"]; len(got) != 0 {
+			t.Fatalf("finished change left %d step rows", len(got))
+		}
+		restored, err := store.OpenExisting(ctx, snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer restored.Close()
+		got := stored(t, restored, plan.Change)
+		if got.State != store.ChangeApplying || !bytes.Equal(got.Progress, before.Progress) || !bytes.Equal(got.Plan, first.Plan) {
+			t.Fatalf("restored change differs from the one applying: %s", got.Progress)
+		}
+		progress, err := decodeProgress(got.Progress)
+		if err != nil || len(progress.Steps) != len(edits) {
+			t.Fatalf("restored progress: %s, %v", got.Progress, err)
+		}
+		dump := storetest.Dump(t, snapshot)
+		if !slices.ContainsFunc(dump["changes"], func(row string) bool {
+			if !strings.HasPrefix(row, "id="+plan.Change+"\x00") {
+				return false
+			}
+			_, rest, _ := strings.Cut(row, "\x00progress=")
+			raw, _, _ := strings.Cut(rest, "\x00")
+			states := steps(t, store.Change{Progress: []byte(raw)})
+			return len(states) == len(edits) && !slices.ContainsFunc(states, func(s StepState) bool { return s != StepQueued })
+		}) {
+			t.Fatal("a step rewrote the full checkpoint")
+		}
+		rows := dump["change_step_progress"]
+		last := len(edits) - 1
+		if len(rows) != len(edits) || progress.Steps[last].State != StepRunning {
+			t.Fatalf("restored %d rows and last state %v", len(rows), progress.Steps[last].State)
+		}
+		for i := range edits {
+			step := &progress.Steps[i]
+			raw, err := json.Marshal(step)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := fmt.Sprintf("change_id=%s\x00position=%d\x00progress=%s\x00", plan.Change, i, raw)
+			if i != last && step.State != StepDone || !slices.Contains(rows, want) {
+				t.Fatalf("step %d should have just %d bytes of progress: %s", i, len(raw), raw)
+			}
+		}
+		if err := restored.View(ctx, func(tx *store.Tx) error {
+			for i := range progress.Steps {
+				deps, err := tx.Deployments(ctx, progress.Steps[i].ResourceID, 1)
+				if err != nil {
+					return err
+				}
+				want := store.DeploymentLive
+				if i == last {
+					want = store.DeploymentPending
+				}
+				if len(deps) != 1 || deps[0].State != want {
+					t.Errorf("step %d: deployments %+v, want %s", i, deps, want)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		finishesOnTheNextStart(t, restored, f, plan.Change, len(edits))
+	})
 }
 
 // Resume carries a change's progress over: what ran before the stop stays

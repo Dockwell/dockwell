@@ -512,11 +512,9 @@ func (e *Engine) progress(changeID string) *Progress {
 	return &c
 }
 
-// step moves one step on in a change's live progress. It returns the
-// progress as it now stands, to record, and the update to tell the
-// change's watchers with announce once it is on record; nil for both if
-// the change or the step isn't tracked.
-func (e *Engine) step(changeID string, i int, state StepState, message string) (*Progress, *Update) {
+// step moves one step on in a change's live progress. It returns just that
+// step to record and then announce, or nil if the step isn't tracked.
+func (e *Engine) step(changeID string, i int, state StepState, message string) *Update {
 	e.pmu.Lock()
 	var slow *StepProgress
 	var elapsed time.Duration
@@ -528,7 +526,7 @@ func (e *Engine) step(changeID string, i int, state StepState, message string) (
 	}()
 	p, ok := e.live[changeID]
 	if !ok || i < 0 || i >= len(p.Steps) {
-		return nil, nil
+		return nil
 	}
 	s := &p.Steps[i]
 	now := e.now()
@@ -560,8 +558,7 @@ func (e *Engine) step(changeID string, i int, state StepState, message string) (
 	// What a step waited for is over once it runs again or ends.
 	s.Confirm = nil
 	step := *s
-	c := p.clone()
-	return &c, &Update{Index: i, Step: &step}
+	return &Update{Index: i, Step: &step}
 }
 
 const slowApplyStep = 30 * time.Second
@@ -591,23 +588,23 @@ func (e *Engine) logSlowApplyStep(changeID string, i int, s StepProgress, elapse
 }
 
 // finished ends a step that ran, saying what it did in the end.
-func (e *Engine) finished(changeID string, i int, said string, did resource.Action) (*Progress, *Update) {
-	p, u := e.step(changeID, i, StepDone, said)
-	if p == nil {
-		return nil, nil
+func (e *Engine) finished(changeID string, i int, said string, did resource.Action) *Update {
+	u := e.step(changeID, i, StepDone, said)
+	if u == nil {
+		return nil
 	}
 	e.pmu.Lock()
 	defer e.pmu.Unlock()
 	if live, ok := e.live[changeID]; ok {
 		live.Steps[i].Did = &did
 	}
-	p.Steps[i].Did, u.Step.Did = &did, &did
-	return p, u
+	u.Step.Did = &did
+	return u
 }
 
 // failed is step for a step that failed, with what a person reads about it,
 // what the server said, and what it comes down to.
-func (e *Engine) failed(changeID string, i int, err error) (*Progress, *Update) {
+func (e *Engine) failed(changeID string, i int, err error) *Update {
 	plain, detail := resource.Explain(err)
 	reason, lost := resource.ReasonOf(err), errors.Is(err, resource.ErrLost)
 	var problem string
@@ -616,9 +613,9 @@ func (e *Engine) failed(changeID string, i int, err error) (*Progress, *Update) 
 			problem, reason = string(data), ReasonDNSMoveRefused
 		}
 	}
-	p, u := e.step(changeID, i, StepFailed, plain)
-	if p == nil {
-		return nil, nil
+	u := e.step(changeID, i, StepFailed, plain)
+	if u == nil {
+		return nil
 	}
 	say := func(s *StepProgress) { s.Detail, s.Reason, s.Lost, s.DNSMoveProblem = detail, reason, lost, problem }
 	e.pmu.Lock()
@@ -626,9 +623,8 @@ func (e *Engine) failed(changeID string, i int, err error) (*Progress, *Update) 
 	if live, ok := e.live[changeID]; ok && i < len(live.Steps) {
 		say(&live.Steps[i])
 	}
-	say(&p.Steps[i])
 	say(u.Step)
-	return p, u
+	return u
 }
 
 // progressed updates what a step that is running says, as its driver says
@@ -675,33 +671,34 @@ func (e *Engine) awaits(changeID string, i int, w resource.AccessWait) {
 }
 
 // firstStartRetry records a bounded first-start recovery attempt on a running
-// step so watchers see it immediately and reports whether it was newly added.
-func (e *Engine) firstStartRetry(changeID string, index int, r resource.FirstStartRetry) bool {
+// step so watchers see it immediately and returns a new attempt to record.
+func (e *Engine) firstStartRetry(changeID string, index int, r resource.FirstStartRetry) *Update {
 	if r.Attempt <= 0 {
-		return false
+		return nil
 	}
 	e.pmu.Lock()
 	defer e.pmu.Unlock()
 	p, ok := e.live[changeID]
 	if !ok || index < 0 || index >= len(p.Steps) || p.Steps[index].State != StepRunning {
-		return false
+		return nil
 	}
 	s := &p.Steps[index]
 	if len(s.FirstStartRetries) >= container.MongoFirstStartRetries {
-		return false
+		return nil
 	}
 	if slices.ContainsFunc(s.FirstStartRetries, func(existing resource.FirstStartRetry) bool {
 		return existing.Attempt == r.Attempt
 	}) {
-		return false
+		return nil
 	}
 	saved := make([]resource.FirstStartRetry, len(s.FirstStartRetries)+1)
 	copy(saved, s.FirstStartRetries)
 	saved[len(s.FirstStartRetries)] = r
 	s.FirstStartRetries = saved
 	step := *s
-	e.publishLocked(changeID, Update{Index: index, Step: &step})
-	return true
+	u := Update{Index: index, Step: &step}
+	e.publishLocked(changeID, u)
+	return &u
 }
 
 // Awaiting is what a change waits for on a server, if it waits there for its
@@ -1064,6 +1061,13 @@ func DecodePlan(b []byte) (*Plan, error) {
 		return nil, fmt.Errorf("can't read a stored plan: %w", err)
 	}
 	return &p, nil
+}
+
+func init() {
+	store.RegisterStepProgressValidator(func(raw []byte) bool {
+		var step StepProgress
+		return json.Unmarshal(raw, &step) == nil
+	})
 }
 
 // decodeProgress reads progress as the store keeps it; none is empty.

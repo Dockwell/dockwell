@@ -397,6 +397,17 @@ func (e *Engine) checkExternalAccess(ctx context.Context, tx *store.Tx, items []
 		}
 		return nil
 	}
+	// Index the stored and edited deny rules once. Each wide allow used to
+	// query and sort every firewall rule on its server all over again.
+	denies := map[string][]string{}
+	for _, rules := range stored {
+		for i := range rules {
+			r := &rules[i]
+			if _, ok := ExternalOf(r.Name, ExternalDeny); ok {
+				denies[r.Scope] = append(denies[r.Scope], r.Name)
+			}
+		}
+	}
 	var allows []*item
 	for i := range items {
 		it := &items[i]
@@ -422,6 +433,9 @@ func (e *Engine) checkExternalAccess(ctx context.Context, tx *store.Tx, items []
 		case firewallRuleKind:
 			for _, which := range []string{ExternalAllow, ExternalDeny} {
 				if svc, ok := ExternalOf(it.ref.Name, which); ok {
+					if which == ExternalDeny {
+						denies[it.ref.Scope] = append(denies[it.ref.Scope], it.ref.Name)
+					}
 					if err := look(svc, it.ref.Scope); err != nil {
 						return err
 					}
@@ -467,6 +481,10 @@ func (e *Engine) checkExternalAccess(ctx context.Context, tx *store.Tx, items []
 	}
 	// An allow on a server's external port that isn't the list's own rule, and lets
 	// in more than a list may, reaches past the list.
+	for server, names := range denies {
+		slices.Sort(names)
+		denies[server] = slices.Compact(names)
+	}
 	for _, it := range allows {
 		r := it.spec.(*resourcev1.FirewallRule)
 		if _, own := ExternalOf(it.ref.Name, ExternalAllow); own && r.GetPort() != 0 {
@@ -475,7 +493,7 @@ func (e *Engine) checkExternalAccess(ctx context.Context, tx *store.Tx, items []
 		if _, err := AllowFrom(r.GetSources()); err == nil && r.GetPort() != 0 {
 			continue
 		}
-		guarded, name, err := e.externalPortOn(ctx, tx, items, it.ref.Scope, r)
+		guarded, name, err := e.externalPortOn(ctx, tx, items, it.ref.Scope, denies[it.ref.Scope], r)
 		if err != nil {
 			return err
 		}
@@ -604,21 +622,8 @@ func externalMissing(p *resourcev1.PortMapping, allow, deny *resourcev1.Firewall
 
 // externalPortOn says whether a rule's port, on a server, is a database's external
 // port there as the change leaves it, and that database's name.
-func (e *Engine) externalPortOn(ctx context.Context, tx *store.Tx, items []item, server string, r *resourcev1.FirewallRule) (bool, string, error) {
-	stored, err := tx.ListResources(ctx, server, string(firewallRuleKind))
-	if err != nil {
-		return false, "", err
-	}
-	names := map[string]bool{}
-	for i := range stored {
-		names[stored[i].Name] = true
-	}
-	for i := range items {
-		if items[i].ref.Kind == firewallRuleKind && items[i].ref.Scope == server {
-			names[items[i].ref.Name] = true
-		}
-	}
-	for _, rule := range slices.Sorted(maps.Keys(names)) {
+func (e *Engine) externalPortOn(ctx context.Context, tx *store.Tx, items []item, server string, denies []string, r *resourcev1.FirewallRule) (bool, string, error) {
+	for _, rule := range denies {
 		svcID, ok := ExternalOf(rule, ExternalDeny)
 		if !ok {
 			continue

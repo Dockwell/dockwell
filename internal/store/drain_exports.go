@@ -119,7 +119,7 @@ func (t *Tx) exportMutation(ctx context.Context, subject string, change, rewrite
 		return errors.New("can't record a drain export without the event renderer")
 	}
 	if change {
-		c, err := scanChange(t.queryRow(ctx, "SELECT "+changeColumns+" FROM changes WHERE id=?", subject))
+		c, err := t.scanChange(t.queryRow(ctx, "SELECT "+t.changeColumns()+" FROM changes WHERE id=?", subject))
 		if err != nil {
 			return err
 		}
@@ -128,7 +128,7 @@ func (t *Tx) exportMutation(ctx context.Context, subject string, change, rewrite
 		}
 		// The original's UndoneBy or rollback progress changes with its revert.
 		if c.Reverts != "" && (c.State == ChangeApplied || c.Actor == systemActor) {
-			original, err := scanChange(t.queryRow(ctx, "SELECT "+changeColumns+" FROM changes WHERE id=?", c.Reverts))
+			original, err := t.scanChange(t.queryRow(ctx, "SELECT "+t.changeColumns()+" FROM changes WHERE id=?", c.Reverts))
 			if err != nil {
 				return err
 			}

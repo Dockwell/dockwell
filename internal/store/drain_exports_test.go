@@ -36,7 +36,7 @@ func TestOnlyExportingWritersMutateEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]int{
-		"insertEvent": 1, "UpdateEvent": 1, "CreateChange": 1, "StartApplying": 1, "SetChangeProgress": 1, "SetChangeState": 1,
+		"insertEvent": 1, "UpdateEvent": 1, "CreateChange": 1, "StartApplying": 1, "SetChangeProgress": 1, "SetStepProgress": 1, "SetChangeState": 1,
 		"RecordCIDeploy": 1, "EnqueueCIStatusForChange": 1, "CIStatusMarkDelivered": 3,
 		"CIStatusMarkRetry": 1, "CIStatusMarkSuperseded": 1, "CIStatusMarkFinal": 1, "CIStatusRequeueLatest": 1,
 		// Preview groups don't name changes. Restore edits an offline copy.
@@ -525,7 +525,7 @@ func TestDrainHoldsAcrossConnectionEdit(t *testing.T) {
 	})
 }
 
-var exportWrite = regexp.MustCompile(`(?i)\b(INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE)\s+(audit_events|changes|ci_deploy_origins|ci_status_outbox)\b`)
+var exportWrite = regexp.MustCompile(`(?i)\b(INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE)\s+(audit_events|changes|change_step_progress|ci_deploy_origins|ci_status_outbox)\b`)
 
 // Fold concatenations before counting all statements in each SQL string.
 // Keep unknown fragments separate so a dynamic column list doesn't hide a write.
@@ -748,10 +748,10 @@ func TestDrainProgressStartsAtActivation(t *testing.T) {
 			if err := tx.CreateChange(ctx, c); err != nil {
 				return err
 			}
-			if err := tx.StartApplying(ctx, c.ID, c.Actor, "panel", []byte("{}"), time.Now()); err != nil {
+			if err := tx.StartApplying(ctx, c.ID, c.Actor, "panel", []byte(`{"steps":[{"state":1}]}`), time.Now()); err != nil {
 				return err
 			}
-			return tx.SetChangeProgress(ctx, c.ID, []byte(`{"steps":[{"state":2,"message":"before activation"}]}`))
+			return tx.SetStepProgress(ctx, c.ID, 0, []byte(`{"state":2,"message":"before activation"}`))
 		})
 		subscribe(t, db, "second", drain.SourceActivity)
 		var p store.DrainPosition

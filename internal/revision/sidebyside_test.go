@@ -98,7 +98,12 @@ func (fakeUpgrader) Forget(string) {}
 // again does, the store, and where it is.
 func onHosts(t *testing.T, do *hostsDo, ids ...string) (e *Engine, again func() *Engine, db *store.DB, location string) {
 	t.Helper()
-	_, f, db, location := setupAt(t, store.SQLite, ids...)
+	return onHostsAt(t, store.SQLite, do, ids...)
+}
+
+func onHostsAt(t *testing.T, backend store.Backend, do *hostsDo, ids ...string) (e *Engine, again func() *Engine, db *store.DB, location string) {
+	t.Helper()
+	_, f, db, location := setupAt(t, backend, ids...)
 	kinds := testKinds().With(&host.Driver{})
 	for _, id := range ids {
 		f[id].agent = resource.Local{Drivers: resource.NewRegistry(&host.Driver{Units: fakeUnits{id, do}, Upgrader: fakeUpgrader{id, do}}), Server: id}
@@ -533,4 +538,35 @@ func TestAResumedRunNamesTheServerThatFailed(t *testing.T) {
 	if c := stored(t, db, p.Change); c.State != store.ChangeFailed || !strings.HasPrefix(c.Error, "srv_C: ") {
 		t.Errorf("the resumed change ended %s: %q, want failed naming srv_C", c.State, c.Error)
 	}
+}
+
+// A watcher reconnecting while both agents are busy reads each running
+// step from the store, even before either has returned a result.
+func TestAWavesRunningStepsAreRecorded(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		servers := []string{"srv_A", "srv_B"}
+		entered := make(chan struct{}, len(servers))
+		release := make(chan struct{})
+		defer close(release)
+		e, _, db, _ := onHostsAt(t, backend, &hostsDo{unit: func(context.Context, string) error {
+			entered <- struct{}{}
+			<-release
+			return nil
+		}}, servers...)
+		p := rollOut(t, e, 2, servers, restartNginx("srv_A"), restartNginx("srv_B"))
+		if err := e.Start(t.Context(), p.Change, By{Actor: "usr_test"}); err != nil {
+			t.Fatal(err)
+		}
+		for range servers {
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("both agents should be running")
+			}
+		}
+		want := map[string]StepState{"srv_A": StepRunning, "srv_B": StepRunning}
+		if got := stepStates(t, db, p.Change); !maps.Equal(got, want) {
+			t.Errorf("recorded steps = %v, want %v", got, want)
+		}
+	})
 }

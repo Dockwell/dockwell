@@ -180,7 +180,7 @@ func (e *Engine) undoSSHKeys(ctx context.Context, c store.Change, p *Plan, by By
 }
 
 func (e *Engine) saveSSHStep(ctx context.Context, c store.Change, i int, state StepState, message string, d *v1.SshKeyProgress, q *wire.SshKeyRotation) error {
-	_, u := e.step(c.ID, i, state, message)
+	u := e.step(c.ID, i, state, message)
 	if u == nil {
 		return errors.New("missing SSH step progress")
 	}
@@ -188,7 +188,6 @@ func (e *Engine) saveSSHStep(ctx context.Context, c store.Change, i int, state S
 	e.live[c.ID].Steps[i].SSHKeys = d
 	u.Step.SSHKeys = d
 	e.pmu.Unlock()
-	p := e.progress(c.ID)
 	err := e.db.Revise(ctx, func(tx *store.RevisionTx) error {
 		plan := q.Reviewed
 		if q.Operation == "retry" || q.Operation == "release" {
@@ -208,7 +207,7 @@ func (e *Engine) saveSSHStep(ctx context.Context, c store.Change, i int, state S
 				return err
 			}
 		}
-		return writeProgress(ctx, tx, c.ID, p, e.now())
+		return writeUpdate(ctx, tx, c.ID, u, e.now())
 	})
 	if err == nil {
 		e.announce(c.ID, u)
