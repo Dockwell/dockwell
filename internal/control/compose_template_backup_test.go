@@ -5,6 +5,7 @@ package control
 import (
 	"database/sql"
 	"net/url"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -116,6 +117,10 @@ func restoreTemplateTestPostgres(t *testing.T, location, target string) {
 	dump, err := exec.CommandContext(t.Context(), "pg_dump", "--no-owner", "--no-privileges", "--clean", "--if-exists", "--schema", source, connection).CombinedOutput()
 	if err != nil {
 		if strings.Contains(string(dump), "server version mismatch") {
+			// In CI a skip hides that nothing proves the round trip (#1310).
+			if os.Getenv("CI") == "true" {
+				t.Fatalf("pg_dump is older than the PostgreSQL test server, so CI would skip the backup round trip: %s. Put the service's own client on PATH with scripts/ci-pg-client.sh.", strings.TrimSpace(string(dump)))
+			}
 			t.Skip("pg_dump is older than the PostgreSQL test server")
 		}
 		t.Fatalf("pg_dump: %v: %s", err, dump)

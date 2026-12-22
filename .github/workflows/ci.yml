@@ -104,6 +104,11 @@ jobs:
       - name: Go modules, tried again if the proxy breaks off
         if: steps.pick.outputs.run == 'true'
         run: scripts/go-mod-download.sh
+      # The service's own pg_dump and psql, so the backup round trip tests run: the
+      # runner's pg_dump is older than the server and a test fails on that in CI (#1310).
+      - name: PostgreSQL client of the service's version
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/ci-pg-client.sh "$RUNNER_TEMP/pg-client"
       - name: Test
         if: steps.pick.outputs.run == 'true'
         # SQLite is C made into Go. Leave its pointer checks off, and keep the race
@@ -262,6 +267,11 @@ jobs:
       - name: Go modules, tried again if the proxy breaks off
         if: steps.pick.outputs.run == 'true'
         run: scripts/go-mod-download.sh
+      # The service's own pg_dump and psql, so the backup round trip tests run: the
+      # runner's pg_dump is older than the server and a test fails on that in CI (#1310).
+      - name: PostgreSQL client of the service's version
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/ci-pg-client.sh "$RUNNER_TEMP/pg-client"
       - name: Test
         if: steps.pick.outputs.run == 'true'
         # As the Go job runs the other packages: 8 tests at a time, and the SQLite driver's pointer checks off.
