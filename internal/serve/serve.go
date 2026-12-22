@@ -7,10 +7,12 @@
 package serve
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -182,6 +184,12 @@ func HandlerOptions(logger *slog.Logger) []connect.HandlerOption {
 	return []connect.HandlerOption{
 		connect.WithInterceptors(logInterceptor{logger: logger}),
 		connect.WithReadMaxBytes(MaxMessageBytes),
+		// Connect defaults to a separate gzip pool per procedure. Reuse the
+		// same pool across these handlers, with Connect's default codec settings.
+		connect.WithCompression("gzip",
+			func() connect.Decompressor { return &gzip.Reader{} },
+			func() connect.Compressor { return gzip.NewWriter(io.Discard) },
+		),
 		connect.WithCompressMinBytes(compressMinBytes),
 		connect.WithRecover(recoverRPC(logger)),
 	}

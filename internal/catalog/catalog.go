@@ -146,9 +146,31 @@ func Load(commit string) (*Catalog, error) {
 // and pgAdmin sit among the others rather than after them all, and É with E. Two of
 // one name keep an order of their own, by ID.
 func sortEntries(entries []*catalogv1.Entry) {
-	slices.SortFunc(entries, func(a, b *catalogv1.Entry) int {
-		return cmp.Or(strings.Compare(sortKey(a.GetName()), sortKey(b.GetName())), strings.Compare(a.GetName(), b.GetName()), strings.Compare(a.GetId(), b.GetId()))
+	if len(entries) < 2 {
+		return
+	}
+	type keyedEntry struct {
+		entry *catalogv1.Entry
+		key   string
+	}
+	keys := make([]keyedEntry, len(entries))
+	fold := transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
+	for i, entry := range entries {
+		name := entry.GetName()
+		folded, _, err := transform.String(fold, name)
+		if err != nil {
+			folded = name
+		}
+		keys[i] = keyedEntry{entry, strings.ToLower(folded)}
+	}
+	slices.SortFunc(keys, func(a, b keyedEntry) int {
+		return cmp.Or(strings.Compare(a.key, b.key),
+			strings.Compare(a.entry.GetName(), b.entry.GetName()),
+			strings.Compare(a.entry.GetId(), b.entry.GetId()))
 	})
+	for i, k := range keys {
+		entries[i] = k.entry
+	}
 }
 
 // BuiltIn returns the entries built into the binary alone, Dockwell/catalog's
@@ -166,15 +188,6 @@ func BuiltIn(commit string) (*Catalog, error) {
 		out.entries[i] = e
 	}
 	return out, nil
-}
-
-// sortKey is a name as it sorts: in lower case, with its accents taken off.
-func sortKey(name string) string {
-	folded, _, err := transform.String(transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC), name)
-	if err != nil {
-		folded = name
-	}
-	return strings.ToLower(folded)
 }
 
 // With returns the catalog with a source's entries beside its own, sorted as it is.
