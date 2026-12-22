@@ -17402,6 +17402,60 @@ msgstr "来自 {where} 的{what}"
 msgid "{what} from {where} with URL part encoding"
 msgstr "从 {where} 读取 {what} 并进行 URL 片段编码"
 
+msgid "A write to its records hasn't been answered yet."
+msgstr "对其记录的一次写入尚未得到回应。"
+
+msgid "Dockwell can't check IPv6 from the control server, and no other server could look."
+msgstr "Dockwell 无法从控制服务器检查 IPv6，也没有其他服务器能代为检查。"
+
+msgid "Dockwell can't read its records at the DNS provider."
+msgstr "Dockwell 无法在 DNS 服务商处读取其记录。"
+
+msgid "Dockwell can't tell whether its records are live, and no other server is shown to serve it."
+msgstr "Dockwell 无法判断其记录是否生效，且没有其他服务器被证明在为它提供服务。"
+
+msgid "Dockwell can't verify the reserved IP holder at DigitalOcean."
+msgstr "Dockwell 无法验证 DigitalOcean 上预留 IP 所属的服务器。"
+
+msgid "Dockwell doesn't read its DNS, so no server can be shown to serve it."
+msgstr "Dockwell 不读取其 DNS，因此无法证明有服务器在为它提供服务。"
+
+msgid "Dockwell has no clear reading of its DNS, so no server can be shown in it."
+msgstr "Dockwell 没有其 DNS 的明确读数，因此无法证明有服务器在其中。"
+
+msgid "Dockwell stops keeping its records, so no server can be shown to serve it."
+msgstr "Dockwell 将不再维护其记录，因此无法证明有服务器在为它提供服务。"
+
+msgid "It left DNS only just now, and caches may still hold it."
+msgstr "它刚刚离开 DNS，缓存可能仍保留着它。"
+
+msgid "No other proven server has room for the DigitalOcean reserved IP."
+msgstr "其他已验证的服务器均无空位接收 DigitalOcean 预留 IP。"
+
+msgid "No other server has an address of that family."
+msgstr "没有其他服务器拥有该地址族的地址。"
+
+msgid "No other server has passed two looks in a row in the last 15 s."
+msgstr "过去 15 秒内没有其他服务器连续两次通过检查。"
+
+msgid "No other server reaches a replica this change keeps."
+msgstr "没有其他服务器能到达此变更保留的副本。"
+
+msgid "No other server's address is in its DNS as Dockwell read it just now."
+msgstr "在 Dockwell 刚刚读取的 DNS 中，没有其他服务器的地址。"
+
+msgid "No other server's record is live at its DNS provider."
+msgstr "没有其他服务器的记录在其 DNS 提供商处生效。"
+
+msgid "No server left eligible for its Hetzner entry is shown to serve it."
+msgstr "剩余可用于其 Hetzner 入口的服务器均未被证明在为它提供服务。"
+
+msgid "No server would be left serving it."
+msgstr "将不会剩下任何为它提供服务的服务器。"
+
+msgid "Remove it from the domain's DNS first, or they get no answer there."
+msgstr "请先将它从该域名的 DNS 中移除，否则访问者在那里得不到响应。"
+
 msgid "1Panel still manages {container}"
 msgstr "1Panel 仍在管理 {container}"
 
@@ -17437,9 +17491,6 @@ msgstr "文件中的同名服务会替换它，文件未提到的服务会被删
 
 msgid "A service of the same name in the file replaces it."
 msgstr "文件中的同名服务会替换它。"
-
-msgid "A write to its records hasn't been answered yet."
-msgstr "对其记录的一次写入尚未得到回应。"
 
 msgid "Activity and the audit log"
 msgstr "动态和审计日志"
@@ -17733,18 +17784,6 @@ msgstr "根据 DigitalOcean 的标价，预留 IP 分配给 Droplet 时免费，
 msgid "Docker cleanup permanently removes the selected Docker artifacts"
 msgstr "Docker 清理将永久删除所选 Docker 对象"
 
-msgid "Dockwell can't check IPv6 from the control server, and no other server could look."
-msgstr "Dockwell 无法从控制服务器检查 IPv6，也没有其他服务器能代为检查。"
-
-msgid "Dockwell can't read its records at the DNS provider."
-msgstr "Dockwell 无法在 DNS 服务商处读取其记录。"
-
-msgid "Dockwell can't tell whether its records are live, and no other server is shown to serve it."
-msgstr "Dockwell 无法判断其记录是否生效，且没有其他服务器被证明在为它提供服务。"
-
-msgid "Dockwell can't verify the reserved IP holder at DigitalOcean."
-msgstr "Dockwell 无法验证 DigitalOcean 上预留 IP 所属的服务器。"
-
 msgid "Dockwell checks public DNS and proves the certificate by HTTP on every ingress."
 msgstr "Dockwell 会检查公共 DNS，并通过每台入口服务器上的 HTTP 验证证书。"
 
@@ -17769,12 +17808,6 @@ msgstr "Dockwell 不管理 {domain} 的 DNS"
 msgid "Dockwell doesn't know these containers' secrets"
 msgstr "Dockwell 不知道这些容器的密钥"
 
-msgid "Dockwell doesn't read its DNS, so no server can be shown to serve it."
-msgstr "Dockwell 不读取其 DNS，因此无法证明有服务器在为它提供服务。"
-
-msgid "Dockwell has no clear reading of its DNS, so no server can be shown in it."
-msgstr "Dockwell 没有其 DNS 的明确读数，因此无法证明有服务器在其中。"
-
 msgid "Dockwell keeps it under Integrations, where Put it back writes it again."
 msgstr "Dockwell 会在集成中保留它，可在那里用“恢复”重新写入。"
 
@@ -17786,9 +17819,6 @@ msgstr "{branch} 有了新提交，Dockwell 随之移动了它。"
 
 msgid "Dockwell removes the webhook from GitLab."
 msgstr "Dockwell 会从 GitLab 移除 Webhook。"
-
-msgid "Dockwell stops keeping its records, so no server can be shown to serve it."
-msgstr "Dockwell 将不再维护其记录，因此无法证明有服务器在为它提供服务。"
 
 msgid "Dockwell stops managing {detail} for {path} at {provider}"
 msgstr "Dockwell 不再管理 {provider} 上 {path} 的 {detail}"
@@ -17980,9 +18010,6 @@ msgstr "它加入用户组 <0>{path}</0>，相当于 root。"
 msgid "It leads to <0>{leadsTo}</0> through a symlink, and the server's security rests on what is there, so reaching it is as good as root."
 msgstr "它通过符号链接指向 <0>{leadsTo}</0>，而服务器的安全取决于那里的内容，所以能访问它就相当于拥有 root。"
 
-msgid "It left DNS only just now, and caches may still hold it."
-msgstr "它刚刚离开 DNS，缓存可能仍保留着它。"
-
 msgid "It may be an older commit, or a fork's."
 msgstr "它可能是较早的提交，或来自某个分叉。"
 
@@ -18170,36 +18197,12 @@ msgstr "备库确认同步复制后，已提交的写入不会丢失。每次写
 msgid "No login or address limit found on the old proxy"
 msgstr "在旧代理上未发现登录或地址限制"
 
-msgid "No other proven server has room for the DigitalOcean reserved IP."
-msgstr "其他已验证的服务器均无空位接收 DigitalOcean 预留 IP。"
-
-msgid "No other server has an address of that family."
-msgstr "没有其他服务器拥有该地址族的地址。"
-
-msgid "No other server has passed two looks in a row in the last 15 s."
-msgstr "过去 15 秒内没有其他服务器连续两次通过检查。"
-
-msgid "No other server reaches a replica this change keeps."
-msgstr "没有其他服务器能到达此变更保留的副本。"
-
-msgid "No other server's address is in its DNS as Dockwell read it just now."
-msgstr "在 Dockwell 刚刚读取的 DNS 中，没有其他服务器的地址。"
-
-msgid "No other server's record is live at its DNS provider."
-msgstr "没有其他服务器的记录在其 DNS 提供商处生效。"
-
 msgid "No pair has passed both relay tests yet."
 msgstr "还没有服务器对通过两段中继链路的测试。"
 
 #. placeholder {0}: server.serverName
 msgid "No rule allows the WireGuard tunnel {tunnels} on {0}"
 msgstr "{0} 上没有规则允许 WireGuard 隧道 {tunnels}"
-
-msgid "No server left eligible for its Hetzner entry is shown to serve it."
-msgstr "剩余可用于其 Hetzner 入口的服务器均未被证明在为它提供服务。"
-
-msgid "No server would be left serving it."
-msgstr "将不会剩下任何为它提供服务的服务器。"
 
 msgid "No tested path connects {firstServer} and {secondServer}"
 msgstr "{firstServer} 和 {secondServer} 之间没有通过测试的路径"
@@ -18270,9 +18273,6 @@ msgstr "请使用带专用键前缀的缓存账号重新连接应用，或将应
 
 msgid "Recovery waits for the control plane to reach the same bound"
 msgstr "控制平面的运行时间达到同一等待阈值后，才会开始恢复"
-
-msgid "Remove it from the domain's DNS first, or they get no answer there."
-msgstr "请先将它从该域名的 DNS 中移除，否则访问者在那里得不到响应。"
 
 msgid "Remove the DS record at your registrar before turning off DNSSEC and changing nameservers."
 msgstr "请先在域名注册商处移除 DS 记录，再关闭 DNSSEC 并更改域名服务器。"

@@ -1434,6 +1434,14 @@ message TrafficPath {
   string refused_change = 825;
   string refused_reason = 826;
   repeated string refused_server_ids = 827;
+  // Why, in the guard's own reason code, for the panel to word in the reader's
+  // language; empty for a refusal kept before it was, which shows
+  // refused_reason alone. The family is 4 or 6; the address and the time are
+  // set only for a leaving server's address DNS still sends visitors to.
+  string refused_gap_reason = 828;
+  int32 refused_gap_family = 829;
+  string refused_gap_address = 833;
+  google.protobuf.Timestamp refused_gap_until = 834;
 }
 
 // CertificateWait identifies the public address holding up a fleet renewal.

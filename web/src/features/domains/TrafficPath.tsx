@@ -42,11 +42,14 @@ import { reasonOf, sentence } from "../../lib/errors";
 import { formatDateTime } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { useNow } from "../../lib/time";
+import { useKnownNames } from "../activity/knownNames";
+import { type KnownNames, summaryInWords } from "../activity/summaries";
 import { AddDomainSheet } from "../apps/AddDomainSheet";
 import { environmentOf } from "../apps/app";
 import { usePlaces, useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { fleetGapWords } from "../changes/fleetGapWords";
 import { isGuardedKind, providerCardName, providerDisplayName } from "../dns/dns";
 import { GuardedIssues, ProviderRestoreHold } from "../dns/GuardedDns";
 import { useDnsMoveDetail } from "../dns/moveWords";
@@ -2179,6 +2182,7 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
  */
 function RefusedChange({ path }: { path: Path }) {
   const { t, i18n } = useLingui();
+  const known = useKnownNames();
   const sheet = useChangeSheet();
   const transport = useTransport();
   const may = useMay()(
@@ -2191,7 +2195,14 @@ function RefusedChange({ path }: { path: Path }) {
   const names = new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(
     path.ingress.filter((i) => off.includes(i.serverId)).map((i) => i.serverName),
   );
-  const change = path.refusedChange;
+  // The change in the panel's words where it has them, and the gap by its code; the control plane's own text
+  // stays for a refusal kept before it carried a code, or a code the panel has no words for.
+  // The domain it shows is a name it knows, as are the servers it lists.
+  const here: KnownNames = {
+    has: (name) => known.has(name) || name === path.domain || path.ingress.some((i) => i.serverName === name),
+  };
+  const change = summaryInWords(path.refusedChange, i18n, here) ?? path.refusedChange;
+  const why = (path.refusedGapReason && fleetGapWords(path.refusedGapReason, i18n)) || path.refusedReason;
   return (
     <Callout
       tone="warning"
@@ -2218,7 +2229,7 @@ function RefusedChange({ path }: { path: Path }) {
         ) : undefined
       }
     >
-      {path.refusedReason}
+      {why}
     </Callout>
   );
 }

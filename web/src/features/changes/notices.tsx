@@ -44,6 +44,7 @@ import { RefLink } from "../shell/RefLink";
 import { When } from "../shell/When";
 import { useScheduleWords } from "../updates/scheduleWords";
 import { MachineWords } from "./FailureNotice";
+import { fleetGapWords } from "./fleetGapWords";
 import { gitHookResumeEffect } from "./GitHookReview";
 import { PlaceCacheReader } from "./PlaceCacheReader";
 import {
@@ -926,7 +927,7 @@ export interface RiskOptions {
 }
 
 export function useRisks(plan: Plan | undefined, applied = false, options?: RiskOptions): Notice[] {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const { servers: fleetServers } = useFleetView();
   const mayPlan = useMay()(ChangeService.method.proposeChange, { install: true }).allowed;
   const restoreNotices = useRestoreNotices();
@@ -1018,27 +1019,7 @@ export function useRisks(plan: Plan | undefined, applied = false, options?: Risk
       const [domain = "", family = "", why = "", address = ""] = note.names;
       // Why, by the guard's reason, in the panel's words; its specifics, as the
       // control plane says them, under How this works.
-      const words: Record<string, string> = {
-        ipv6_unchecked: t`Dockwell can't check IPv6 from the control server, and no other server could look.`,
-        by_hand: t`Dockwell doesn't read its DNS, so no server can be shown to serve it.`,
-        not_seen: t`No other server's address is in its DNS as Dockwell read it just now.`,
-        dns_unclear: t`Dockwell has no clear reading of its DNS, so no server can be shown in it.`,
-        still_in_dns: t`Remove it from the domain's DNS first, or they get no answer there.`,
-        dns_cached: t`It left DNS only just now, and caches may still hold it.`,
-        no_server: t`No server would be left serving it.`,
-        not_shown: t`No other server has passed two looks in a row in the last 15 s.`,
-        no_upstream: t`No other server reaches a replica this change keeps.`,
-        record_not_live: t`No other server's record is live at its DNS provider.`,
-        record_unreadable: t`Dockwell can't read its records at the DNS provider.`,
-        record_unresolved: t`A write to its records hasn't been answered yet.`,
-        no_address: t`No other server has an address of that family.`,
-        entry_unknown: t`Dockwell can't verify the reserved IP holder at DigitalOcean.`,
-        entry_busy: t`No other proven server has room for the DigitalOcean reserved IP.`,
-        no_target: t`No server left eligible for its Hetzner entry is shown to serve it.`,
-        released: t`Dockwell stops keeping its records, so no server can be shown to serve it.`,
-        uncertain: t`Dockwell can't tell whether its records are live, and no other server is shown to serve it.`,
-      };
-      const said = words[why];
+      const said = fleetGapWords(why, i18n);
       out.push({
         key: `fleet-outage-${domain}-${family}-${why}-${address}`,
         title: address

@@ -50755,6 +50755,21 @@ components:
                     type: array
                     items:
                         type: string
+                refusedGapReason:
+                    type: string
+                    description: |-
+                        Why, in the guard's own reason code, for the panel to word in the reader's
+                         language; empty for a refusal kept before it was, which shows
+                         refused_reason alone. The family is 4 or 6; the address and the time are
+                         set only for a leaving server's address DNS still sends visitors to.
+                refusedGapFamily:
+                    type: integer
+                    format: int32
+                refusedGapAddress:
+                    type: string
+                refusedGapUntil:
+                    type: string
+                    format: date-time
             description: |-
                 TrafficPath is how a request for a fleet domain travels, in four steps: DNS,
                  ingress, route and replica (ADR 0120).

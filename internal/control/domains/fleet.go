@@ -718,6 +718,15 @@ func (h *Handler) buildTrafficPath(
 		}
 		if ok {
 			path.RefusedChange, path.RefusedReason, path.RefusedServerIds = r.Summary, r.Message, r.ServerIDs
+			if r.Reason != "" {
+				path.RefusedGapReason, path.RefusedGapFamily, path.RefusedGapAddress = r.Reason, 4, r.Address
+				if r.Family == 6 {
+					path.RefusedGapFamily = 6
+				}
+				if r.Until > 0 {
+					path.RefusedGapUntil = timestamppb.New(time.UnixMilli(r.Until))
+				}
+			}
 		}
 	}
 	for iBr := range plan.routes {

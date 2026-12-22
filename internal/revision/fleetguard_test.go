@@ -523,6 +523,33 @@ func TestARefusalIsKnownByWhatItsOf(t *testing.T) {
 	}
 }
 
+// A refusal keeps the gap's code for the panel to word, and one stored before it
+// was kept still reads back, with its message alone.
+func TestARefusalKeepsItsGapsCode(t *testing.T) {
+	e, _, db := setupFleet(t, store.SQLite, map[string]float64{"srv_A": 0.8, "srv_B": 0.5})
+	ctx := t.Context()
+	env := production(t, db)
+	servedRoute(t, db, env, "app.example.com")
+	out := gaps(4)
+	out.Gaps[0].Reason, out.Gaps[0].Address, out.Gaps[0].Until = "dns_cached", "203.0.113.9", 1_700_000_000_000
+	e.fleetRefused(ctx, store.Change{ID: "chg_one", Summary: "Drain srv_A", Actor: SystemActor}, out, system, "drain", []string{"srv_A"})
+	got, ok, err := e.FleetRefusalOf(ctx, "app.example.com")
+	if err != nil || !ok || got.Reason != "dns_cached" || got.Address != "203.0.113.9" || got.Until != 1_700_000_000_000 {
+		t.Fatalf("the gap's code was lost: %+v, %v, %v", got, ok, err)
+	}
+	old := `{"x":{"Summary":"Drain srv_A","Change":"chg_old","Domain":"app.example.com","Family":4,"Message":"No other server is shown.","Since":"2026-01-01T00:00:00Z","Last":"2026-01-01T00:00:00Z","ServerIDs":["srv_A"],"Routes":null}}`
+	if err := db.Update(ctx, func(tx *store.Tx) error { return tx.PutSetting(ctx, fleetRefusalsSetting, []byte(old)) }); err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]FleetRefusal
+	if err := db.View(ctx, func(tx *store.Tx) (err error) { m, err = readRefusals(ctx, tx); return }); err != nil {
+		t.Fatal(err)
+	}
+	if r := m["x"]; r.Message != "No other server is shown." || r.Reason != "" || r.Family != 4 {
+		t.Errorf("an older refusal read back as %+v", r)
+	}
+}
+
 // New labels on a server reach the guard, as they decide whether it may be a
 // Hetzner entry's target (the re-check's M6).
 func TestARelabelReachesTheGuard(t *testing.T) {

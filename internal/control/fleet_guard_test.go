@@ -350,7 +350,7 @@ func TestARefusedJoinRollbackStaysAndShowsOnTrafficPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := path.Msg.GetPath(); p.GetRefusedChange() == "" || p.GetRefusedReason() == "" || !slices.Contains(p.GetRefusedServerIds(), ms.second) {
+	if p := path.Msg.GetPath(); p.GetRefusedChange() == "" || p.GetRefusedReason() == "" || p.GetRefusedGapReason() == "" || p.GetRefusedGapFamily() == 0 || !slices.Contains(p.GetRefusedServerIds(), ms.second) {
 		t.Fatalf("Traffic path doesn't show the refused rollback: change %q, reason %q, servers %v", p.GetRefusedChange(), p.GetRefusedReason(), p.GetRefusedServerIds())
 	}
 }
