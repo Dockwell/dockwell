@@ -36662,11 +36662,11 @@ msgstr "无法用通行密钥确认"
 msgid "Couldn't sign in"
 msgstr "登录失败"
 
-msgid "Created a Hetzner fleet entry"
-msgstr "已创建 Hetzner 集群入口"
-
 msgid "Created a deploy key"
 msgstr "创建了部署密钥"
+
+msgid "Created a fleet entry"
+msgstr "已创建集群入口"
 
 msgid "Created deploy key {name}"
 msgstr "创建了部署密钥 {name}"
@@ -36761,8 +36761,8 @@ msgstr "拒绝续签 {name} 的证书"
 msgid "Released a Docker upgrade hold"
 msgstr "解除了 Docker 升级锁定"
 
-msgid "Removed a Hetzner fleet entry"
-msgstr "已移除 Hetzner 集群入口"
+msgid "Removed a fleet entry"
+msgstr "已移除集群入口"
 
 msgid "Removed shared values from a preview"
 msgstr "从一个预览中移除了共享值"
@@ -36847,6 +36847,9 @@ msgstr "开始轮换部署密钥 {name}"
 
 msgid "Stopped a Docker upgrade"
 msgstr "停止了 Docker 升级"
+
+msgid "Stopped managing a DigitalOcean reserved IP"
+msgstr "已停止管理 DigitalOcean 预留 IP"
 
 msgid "Stopped sharing a value with previews"
 msgstr "停止与预览共享一个值"

@@ -50,6 +50,7 @@
   "claim_link.create",
   "cloud_entry.create",
   "cloud_entry.delete",
+  "cloud_entry.release",
   "cloud_server.create",
   "cloud_server.delete",
   "cloud_server.join_attempt",

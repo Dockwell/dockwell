@@ -36667,11 +36667,11 @@ msgstr "Couldn't confirm with a passkey"
 msgid "Couldn't sign in"
 msgstr "Couldn't sign in"
 
-msgid "Created a Hetzner fleet entry"
-msgstr "Created a Hetzner fleet entry"
-
 msgid "Created a deploy key"
 msgstr "Created a deploy key"
+
+msgid "Created a fleet entry"
+msgstr "Created a fleet entry"
 
 msgid "Created deploy key {name}"
 msgstr "Created deploy key {name}"
@@ -36766,8 +36766,8 @@ msgstr "Refused to renew the certificate of {name}"
 msgid "Released a Docker upgrade hold"
 msgstr "Released a Docker upgrade hold"
 
-msgid "Removed a Hetzner fleet entry"
-msgstr "Removed a Hetzner fleet entry"
+msgid "Removed a fleet entry"
+msgstr "Removed a fleet entry"
 
 msgid "Removed shared values from a preview"
 msgstr "Removed shared values from a preview"
@@ -36852,6 +36852,9 @@ msgstr "Started rotating deploy key {name}"
 
 msgid "Stopped a Docker upgrade"
 msgstr "Stopped a Docker upgrade"
+
+msgid "Stopped managing a DigitalOcean reserved IP"
+msgstr "Stopped managing a DigitalOcean reserved IP"
 
 msgid "Stopped sharing a value with previews"
 msgstr "Stopped sharing a value with previews"

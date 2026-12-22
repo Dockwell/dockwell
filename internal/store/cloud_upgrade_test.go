@@ -234,6 +234,11 @@ func restoreEntryDump(t *testing.T, source, dest string) {
 	}
 	dump, err := exec.CommandContext(t.Context(), "pg_dump", "--no-owner", "--no-acl", "--schema", from, "--dbname", db).Output()
 	if err != nil {
+		// As in restoreTemplateTestPostgres, an older pg_dump cannot
+		// dump a newer server. Keep the upgrade and bundle tests running.
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok && bytes.Contains(exit.Stderr, []byte("server version mismatch")) {
+			t.Skipf("pg_dump is older than the PostgreSQL test server: %s", bytes.TrimSpace(exit.Stderr))
+		}
 		t.Fatalf("dumping the 0096 schema: %v", err)
 	}
 	// storetest already created the destination schema and owns its cleanup.
