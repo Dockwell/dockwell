@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path"
@@ -121,8 +122,12 @@ func (db *DB) migrate(ctx context.Context) error {
 	return db.migrateTo(ctx, all, len(all))
 }
 
-// migrateTo applies migrations up to version target, in one transaction.
+// migrateTo applies migrations up to version target, in one transaction. It
+// runs at open, before the SQLite statement cache is enabled.
 func (db *DB) migrateTo(ctx context.Context, all []migration, target int) error {
+	if db.readStatements != nil || db.writeStatements != nil {
+		return errors.New("can't migrate a store already open for queries")
+	}
 	d := db.dialect
 	return db.update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, d.schema(`CREATE TABLE IF NOT EXISTS schema_migrations (
