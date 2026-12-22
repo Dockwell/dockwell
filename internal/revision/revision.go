@@ -7009,12 +7009,19 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	stopped := func(err error, untouched bool) result {
 		return result{outcome: stopHere, err: err, untouched: untouched}
 	}
+	// A reconnect during a long call must see every running step in the wave,
+	// even if no agent has returned yet.
+	startStep := func(q queued) {
+		u := e.step(c.ID, q.index, StepRunning, stepMessage(StepRunning, q.step, q.name))
+		if e.recordUpdate(ctx, c.ID, u) {
+			e.announce(c.ID, u)
+		}
+	}
 	// runProvider takes a step at Cloudflare, which the control plane takes itself, not
 	// the route's server, with mu held but for the call (ADR 0104).
 	runProvider := func(qi int, q queued) result {
 		it := byRef[q.step.Ref]
-		u := e.step(c.ID, q.index, StepRunning, stepMessage(StepRunning, q.step, q.name))
-		e.announce(c.ID, u)
+		startStep(q)
 		route, step := publishRouteOf(it, q.server), *q.step.Provider
 		callCtx, called := e.calling(ctx)
 		mu.Unlock()
@@ -7079,8 +7086,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		loss := plan.LossMove
 		staleCopy := loss != nil && q.server == loss.Source && q.step.Ref == loss.Service && q.step.Action == resource.ActionDelete
 		if it.ref.Kind == pgreplica.Kind {
-			u := e.step(c.ID, q.index, StepRunning, stepMessage(StepRunning, q.step, q.name))
-			e.announce(c.ID, u)
+			startStep(q)
 			callCtx, called := e.calling(ctx)
 			mu.Unlock()
 			said, err := e.takeReplicaStep(callCtx, it, q.server)
@@ -7112,7 +7118,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 				}
 				return stopped(err, false)
 			}
-			u = e.finished(c.ID, q.index, said, q.step.Action)
+			u := e.finished(c.ID, q.index, said, q.step.Action)
 			placement := q.server
 			if was := it.replicaRemoval(); was != nil {
 				placement = was.GetServer()
@@ -7267,9 +7273,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		finishingReboot := it.waitsForServer() && q.step.Finishing
 		waitedReboot := asked
 		if !finishingReboot && !waitedReboot {
-			running := stepMessage(StepRunning, q.step, q.name)
-			u := e.step(c.ID, q.index, StepRunning, running)
-			e.announce(c.ID, u)
+			startStep(q)
 		}
 		callCtx, called := e.calling(ctx)
 		if m := plan.FleetMove; m != nil && IsRollback(c) && q.server == m.Target && q.step.Ref.Kind == volumeKind && q.step.Action == resource.ActionDelete {

@@ -1368,21 +1368,28 @@ func testARetriedApplyThatLostTheRaceIsntBlamedOnThePlan(t *testing.T, backend s
 // Watchers hear that a step ended only once the store has it, as for a
 // change: a step whose record can't be written isn't announced done.
 func TestAStepIsAnnouncedOnlyOnceRecorded(t *testing.T) {
-	storetest.Each(t, testAStepIsAnnouncedOnlyOnceRecorded)
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		t.Run("deployment", func(t *testing.T) {
+			testAStepIsAnnouncedOnlyOnceRecorded(t, backend, "deployments", "state")
+		})
+		t.Run("progress", func(t *testing.T) {
+			testAStepIsAnnouncedOnlyOnceRecorded(t, backend, "change_step_progress", "progress")
+		})
+	})
 }
 
-func testAStepIsAnnouncedOnlyOnceRecorded(t *testing.T, backend store.Backend) {
+func testAStepIsAnnouncedOnlyOnceRecorded(t *testing.T, backend store.Backend, table, column string) {
 	e, f, db, location := setupAt(t, backend, "srv_A")
 	p := propose(t, e, "Open http and https", rule("srv_A", "http", 80), rule("srv_A", "https", 443))
 	restore := func() {}
 	f["srv_A"].agent = hooked{Agent: f["srv_A"].agent, apply: func(_ context.Context, step resource.Step, _ proto.Message) error {
 		switch step.Ref.Name {
 		case "http":
-			restore = storetest.FailUpdates(t, location, "deployments", "state") // as a full disk would
+			restore = storetest.FailUpdates(t, location, table, column) // as a full disk would
 		case "https":
 			restore()
-			if got := steps(t, stored(t, db, p.Change)); !slices.Equal(got, []StepState{StepQueued, StepQueued}) {
-				t.Errorf("the failed deployment left progress behind: %v", got)
+			if got := steps(t, stored(t, db, p.Change)); !slices.Equal(got, []StepState{StepRunning, StepRunning}) {
+				t.Errorf("the failed write left progress behind: %v", got)
 			}
 		}
 		return nil
