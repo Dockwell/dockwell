@@ -372,6 +372,7 @@ async function settingsFixture(page: Page, url: string, server: string, dir?: st
 
 export const flow: Flow = {
   order: 286,
+  shard: 2,
   async run(page, { origin, step }) {
     step("Docker settings: validate drafts, review reload and restart, and show recovery");
     const path = await ownServerPath(page, origin);

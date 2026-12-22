@@ -281,4 +281,4 @@ export async function settingsFlow(page: Page, { origin, step, shoot }: Settings
 }
 
 /** Where sign-in.ts runs this among the flows, on the fake engine (flows.ts). */
-export const flow: Flow = { order: 90, run: (page, run) => settingsFlow(page, run) };
+export const flow: Flow = { order: 90, shard: 3, run: (page, run) => settingsFlow(page, run) };

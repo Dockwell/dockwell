@@ -123,4 +123,4 @@ export async function tasksFlow(page: Page, { origin, step, shoot }: TasksFlowOp
 }
 
 /** Where sign-in.ts runs this among the flows, on the fake engine (flows.ts). */
-export const flow: Flow = { order: 62, run: (page, run) => tasksFlow(page, run) };
+export const flow: Flow = { order: 62, shard: 1, run: (page, run) => tasksFlow(page, run) };

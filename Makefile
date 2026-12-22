@@ -188,24 +188,27 @@ control-move: build-go build-agent ## Move a control plane between two full buil
 	scripts/control-move.sh $(BIN) $(AGENT_BIN) bin/fakedocker
 
 .PHONY: e2e
-e2e: build ## Claim, sign in, run the panel's flows, follow logs, walk a server's files, read its updates, use its terminal and invite someone in headless Chromium, with a virtual passkey and a fake Docker Engine (SHOTS=dir saves screenshots)
+e2e: build ## Claim, sign in, run the panel's flows, follow logs, walk a server's files, read its updates, use its terminal and invite someone in headless Chromium, with a virtual passkey and a fake Docker Engine (SHOTS=dir saves screenshots; E2E_SHARD=n runs only CI runner n's share)
 	go build -o bin/fakedocker ./scripts/fakedocker
 	go build -o bin/gitserve ./scripts/gitserve
 	go build -o bin/gitsshserve ./scripts/gitsshserve
 	go build -o bin/sftpserve ./scripts/sftpserve
 	@# Every script runs whatever the one before did, and each says how it went, so one failure
 	@# doesn't hide the rest (#634); then it fails if any did.
-	@failed=""; \
-	run() { name=$$1; shift; "$$@" || failed="$$failed $$name"; }; \
-	run sign-in env DOCKWELL_E2E_GITSERVE=bin/gitserve DOCKWELL_E2E_GITSSHSERVE=bin/gitsshserve node web/e2e/sign-in.ts $(BIN) --fake-docker bin/fakedocker $(if $(SHOTS),--shots $(SHOTS)); \
-	run drains scripts/drains-e2e.sh $(if $(SHOTS),--shots $(SHOTS)); \
-	run logs node web/e2e/logs.ts $(BIN) $(if $(SHOTS),--shots $(SHOTS)); \
-	run files node web/e2e/files.ts $(BIN) $(if $(SHOTS),--shots $(SHOTS)); \
-	run updates node web/e2e/updates.ts $(BIN) $(if $(SHOTS),--shots $(SHOTS)); \
-	run terminal node web/e2e/terminal.ts $(BIN) --fake-docker bin/fakedocker $(if $(SHOTS),--shots $(SHOTS)); \
-	run invites node web/e2e/invites.ts $(BIN) $(if $(SHOTS),--shots $(SHOTS)); \
+	@# CI runs the flows on three runners (web/e2e/flows.ts): sign-in.ts signs in on each and runs
+	@# the flows of its shard, and each other script runs on the one runner named before it. Without
+	@# E2E_SHARD, one run does all of it.
+	@failed=""; shard="$(E2E_SHARD)"; \
+	run() { at=$$1; name=$$2; shift 2; if [ -n "$$shard" ] && [ "$$shard" != "$$at" ]; then return 0; fi; "$$@" || failed="$$failed $$name"; }; \
+	run "$$shard" sign-in env DOCKWELL_E2E_GITSERVE=bin/gitserve DOCKWELL_E2E_GITSSHSERVE=bin/gitsshserve node web/e2e/sign-in.ts $(BIN) --fake-docker bin/fakedocker $(if $(E2E_SHARD),--shard $(E2E_SHARD)) $(if $(SHOTS),--shots $(SHOTS)); \
+	run 2 drains scripts/drains-e2e.sh $(if $(SHOTS),--shots $(SHOTS)); \
+	run 3 logs node web/e2e/logs.ts $(BIN) $(if $(SHOTS),--shots $(SHOTS)); \
+	run 3 files node web/e2e/files.ts $(BIN) $(if $(SHOTS),--shots $(SHOTS)); \
+	run 3 updates node web/e2e/updates.ts $(BIN) $(if $(SHOTS),--shots $(SHOTS)); \
+	run 3 terminal node web/e2e/terminal.ts $(BIN) --fake-docker bin/fakedocker $(if $(SHOTS),--shots $(SHOTS)); \
+	run 3 invites node web/e2e/invites.ts $(BIN) $(if $(SHOTS),--shots $(SHOTS)); \
 	if [ -n "$$failed" ]; then echo "e2e: these failed:$$failed. Each says why above." >&2; exit 1; fi; \
-	echo "e2e: sign-in, logs, files, updates, terminal and invites passed"
+	echo "e2e: ran $(if $(E2E_SHARD),shard $(E2E_SHARD) of 3,all of it) and it passed"
 
 .PHONY: chaos
 chaos: build build-agent ## Break a change and local reconciliation, then check recovery on Docker (CHAOS_FAKE_DOCKER=1 uses the fake Engine)

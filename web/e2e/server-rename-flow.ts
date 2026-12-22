@@ -312,4 +312,4 @@ async function shoot(page: Page, folder: string | undefined, name: string): Prom
 }
 
 /** Where sign-in.ts runs this among the flows (flows.ts): after the labels flow, which ends as it began. */
-export const flow: Flow = { order: 82.6, run: (page, run) => serverRenameFlow(page, run) };
+export const flow: Flow = { order: 82.6, shard: 2, run: (page, run) => serverRenameFlow(page, run) };

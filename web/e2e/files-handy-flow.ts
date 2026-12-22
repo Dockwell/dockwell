@@ -64,6 +64,7 @@ async function writeCode(page: Page, code: ReturnType<Page["getByRole"]>, value:
 
 export const flow: Flow = {
   order: 55,
+  shard: 2,
   async run(page, { origin, step, shoot }) {
     // Use /tmp explicitly so test files never sit inside a home directory (which requires passkey step-up).
     const root = mkdtempSync(join("/tmp", "dockwell-handy-"));

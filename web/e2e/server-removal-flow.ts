@@ -142,4 +142,4 @@ export async function serverRemovalFlow(
 }
 
 /** Where sign-in.ts runs this among the flows (flows.ts): before the panel domain's, which restarts the control plane. */
-export const flow: Flow = { order: 98.5, run: (page, run) => serverRemovalFlow(page, run) };
+export const flow: Flow = { order: 98.5, shard: 1, run: (page, run) => serverRemovalFlow(page, run) };

@@ -23,6 +23,7 @@ function fail(message: string): never {
 
 export const flow: Flow = {
   order: 98.2,
+  shard: 1,
   run: async (page, { origin, step, shoot, bin, data, env }) => {
     const cli = (args: string[], input?: string) =>
       execFileSync(bin, [...args, "--data-dir", data, "--log-format", "json"], {

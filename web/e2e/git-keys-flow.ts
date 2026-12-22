@@ -78,6 +78,7 @@ async function assertFitsPhone(page: Page, where: string): Promise<void> {
 
 export const flow: Flow = {
   order: 16,
+  shard: 1,
   run: async (page, run) => {
     const bin = process.env["DOCKWELL_E2E_GITSSHSERVE"];
     if (!bin) fail("DOCKWELL_E2E_GITSSHSERVE is not set. Run e2e with make e2e");

@@ -43,6 +43,7 @@ async function layouts(page: Page, label: string) {
 
 export const flow: Flow = {
   order: 72,
+  shard: 1,
   run: async (page, { origin, step, shoot, socket }) => {
     const name = "workload-fixture";
     const secret = "unread-workload-fixture";

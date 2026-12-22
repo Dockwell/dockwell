@@ -285,4 +285,4 @@ export async function firewallFlow(page: Page, { origin, step, shoot, env }: Fir
 }
 
 /** Where sign-in.ts runs this among the flows, on the fake engine (flows.ts). */
-export const flow: Flow = { order: 88, run: (page, run) => firewallFlow(page, run) };
+export const flow: Flow = { order: 88, shard: 1, run: (page, run) => firewallFlow(page, run) };

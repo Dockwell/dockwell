@@ -27,6 +27,7 @@ async function expectRightClickPlacementAndFocus(page: Page, row: Locator, kind:
 
 export const flow: Flow = {
   order: 99,
+  shard: 1,
   run: async (page, run) => {
     const { origin, step, shoot } = run;
     step("lists: create an empty project from the Projects header");

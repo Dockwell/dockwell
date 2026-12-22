@@ -13,6 +13,7 @@ function fail(message: string): never {
 
 export const flow: Flow = {
   order: 45,
+  shard: 1,
   run: async (page, { origin, step, shoot }) => {
     step("projects: a project with nothing in it is made, as a deleted app's would be left");
     await page.goto(`${origin}/`);

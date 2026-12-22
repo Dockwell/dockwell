@@ -287,6 +287,7 @@ async function reservedEntry(page: Page, origin: string, zh: boolean) {
 
 export const flow: Flow = {
   order: 82.6,
+  shard: 3,
   async run(signedIn, { context, origin, step, shoot }) {
     await connectAndDisconnect(signedIn, origin, step);
     for (const [width, height] of [

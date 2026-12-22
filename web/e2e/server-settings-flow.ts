@@ -196,4 +196,4 @@ export async function serverSettingsFlow(
   await atWidth(page, { width: 1440, height: 900 });
 }
 
-export const flow: Flow = { order: 82.7, run: (page, run) => serverSettingsFlow(page, run) };
+export const flow: Flow = { order: 82.7, shard: 1, run: (page, run) => serverSettingsFlow(page, run) };

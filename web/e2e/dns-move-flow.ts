@@ -595,6 +595,7 @@ async function fitsPhone(page: Page, what: string): Promise<void> {
 export const flow: Flow = {
   // Runs right after hetzner-dns-flow.ts (99.8).
   order: 99.9,
+  shard: 1,
   run: async (page, { bin, data, origin, step, shoot }) => {
     const delBase = process.env["DOCKWELL_TEST_DELEGATION"];
     const hzBase = process.env["DOCKWELL_TEST_HETZNER"];

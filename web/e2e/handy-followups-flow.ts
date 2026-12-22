@@ -11,6 +11,7 @@ const pad = (n: number) => String(n + 1).padStart(2, "0");
 
 export const flow: Flow = {
   order: 115,
+  shard: 3,
   run: async (page, run) => {
     const { origin, step, socket } = run;
     const serverPath = await ownServerPath(page, origin);

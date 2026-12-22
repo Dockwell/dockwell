@@ -55,6 +55,7 @@ async function fitsPhone(dialog: Locator) {
 
 export const flow: Flow = {
   order: 99,
+  shard: 3,
   run: async (page, { origin, bin, data, env, step }) => {
     const cli = (args: string[], input?: string) =>
       execFileSync(bin, [...args, "--data-dir", data, "--log-format", "json"], {

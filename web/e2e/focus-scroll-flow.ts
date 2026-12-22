@@ -96,6 +96,7 @@ async function tabUnderPins(page: Page, what: string): Promise<number> {
 
 export const flow: Flow = {
   order: 1245,
+  shard: 2,
   async run(page, { origin, step }) {
     const folder = mkdtempSync(join("/tmp", "dockwell-focus-scroll-"));
     try {

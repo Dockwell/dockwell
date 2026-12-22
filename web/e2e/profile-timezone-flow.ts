@@ -29,6 +29,7 @@ function clockInZone(iso: string, timeZone: string): string {
 
 export const flow: Flow = {
   order: 98.4,
+  shard: 1,
   run: async (page, { origin, step, shoot }) => {
     const shotDir = process.env["DOCKWELL_PROFILE_TZ_SHOTS"];
     if (shotDir) mkdirSync(shotDir, { recursive: true });

@@ -170,4 +170,4 @@ export async function fleetActionsFlow(
 }
 
 /** Where sign-in.ts runs this among the flows: after system services, before the second server leaves (flows.ts). */
-export const flow: Flow = { order: 96.5, run: (page, run) => fleetActionsFlow(page, run) };
+export const flow: Flow = { order: 96.5, shard: 1, run: (page, run) => fleetActionsFlow(page, run) };

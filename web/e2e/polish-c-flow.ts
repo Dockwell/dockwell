@@ -17,6 +17,7 @@ async function apply(plan: Locator) {
 
 export const flow: Flow = {
   order: 103,
+  shard: 2,
   async run(page, { origin, step }) {
     await atWidth(page, { width: 1440, height: 900 });
     await page.goto(`${origin}/apps`);

@@ -11,6 +11,7 @@ import { atWidth, LONG_HOSTNAME, onTop } from "./sheets.ts";
 
 export const flow: Flow = {
   order: 99.25,
+  shard: 3,
   run: async (page, run) => {
     const { bin, data, origin, step, shoot } = run;
     const proc = process.env["DOCKWELL_TEST_PROC"];

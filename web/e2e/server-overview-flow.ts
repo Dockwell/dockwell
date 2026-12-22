@@ -109,4 +109,8 @@ export async function serverOverviewFlow(page: Page, { origin, step, shoot, brea
 }
 
 /** Where sign-in.ts runs this among the flows, on the fake engine (flows.ts). */
-export const flow: Flow = { order: 85, run: (page, run) => serverOverviewFlow(page, { ...run, breakdown: true }) };
+export const flow: Flow = {
+  order: 85,
+  shard: 3,
+  run: (page, run) => serverOverviewFlow(page, { ...run, breakdown: true }),
+};

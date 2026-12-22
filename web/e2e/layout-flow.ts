@@ -279,4 +279,4 @@ const TABLE_PAGES = [
 ];
 
 /** Where sign-in.ts runs this among the flows, on the fake engine (flows.ts). */
-export const flow: Flow = { order: 85, run: (page, run) => layoutFlow(page, run) };
+export const flow: Flow = { order: 85, shard: 1, run: (page, run) => layoutFlow(page, run) };

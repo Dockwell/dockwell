@@ -444,4 +444,4 @@ export async function catalogFlow(page: Page, { origin, step, shoot, docker, cat
 }
 
 /** Where sign-in.ts runs this among the flows, on the fake engine (flows.ts). */
-export const flow: Flow = { order: 40, run: (page, run) => catalogFlow(page, run) };
+export const flow: Flow = { order: 40, shard: 1, run: (page, run) => catalogFlow(page, run) };

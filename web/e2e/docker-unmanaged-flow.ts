@@ -7,6 +7,7 @@ import { atWidth, onTop } from "./sheets.ts";
 
 export const flow: Flow = {
   order: 71,
+  shard: 2,
   run: async (page, { origin, step, shoot, socket }) => {
     const server = await ownServerPath(page, origin);
     const inventory = `${origin}${server}/docker/containers`;

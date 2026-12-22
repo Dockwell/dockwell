@@ -8,6 +8,7 @@ import { atWidth } from "./sheets.ts";
 
 export const flow: Flow = {
   order: 91.5,
+  shard: 1,
   run: async (page, { origin, step, shoot, bin, data, env }) => {
     const config = join(data, "ci-deploy-cli");
     const cli = (args: string[], token = "") =>

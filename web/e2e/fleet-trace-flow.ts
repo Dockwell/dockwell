@@ -191,6 +191,7 @@ function redirected(): Buffer {
 
 export const flow: Flow = {
   order: 527,
+  shard: 1,
   async run(page, { origin, step, shoot }) {
     // The real control plane refuses a host it doesn't serve, before reading anything.
     step("Trace: a host Dockwell doesn't serve is refused");

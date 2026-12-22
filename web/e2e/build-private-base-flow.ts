@@ -115,6 +115,7 @@ export async function buildPrivateBaseFlow(page: Page, { origin, step, shoot, gi
 /** After registry-logins-flow.ts, which connects GitHub's registry, as it reads private images too. */
 export const flow: Flow = {
   order: 98,
+  shard: 1,
   run: async (page, run) => {
     if (!process.env["DOCKWELL_TEST_REGISTRY"]) {
       run.step("build from a private base: there's no registry stand-in on this engine, so nothing signs in");

@@ -936,4 +936,8 @@ export async function appsFlow(
 }
 
 /** Where sign-in.ts runs this among the flows, on the fake engine (flows.ts). */
-export const flow: Flow = { order: 10, run: (page, run) => appsFlow(page, { ...run, failing: "nginx:broken" }) };
+export const flow: Flow = {
+  order: 10,
+  shard: 1,
+  run: (page, run) => appsFlow(page, { ...run, failing: "nginx:broken" }),
+};

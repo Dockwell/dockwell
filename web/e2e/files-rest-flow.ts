@@ -10,6 +10,7 @@ import { atWidth } from "./sheets.ts";
 
 export const flow: Flow = {
   order: 56,
+  shard: 3,
   async run(page, { origin, step, shoot }) {
     const folder = mkdtempSync("/tmp/dockwell-files-rest-");
     const nested = join(folder, "notes");

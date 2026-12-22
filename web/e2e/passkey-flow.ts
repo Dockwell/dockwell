@@ -126,4 +126,4 @@ export async function passkeyFlow(page: Page, { origin, step, shoot }: Pick<Flow
 }
 
 /** After Settings, before the server pages that take a passkey, on the fake engine (flows.ts). */
-export const flow: Flow = { order: 93, run: (page, run) => passkeyFlow(page, run) };
+export const flow: Flow = { order: 93, shard: 2, run: (page, run) => passkeyFlow(page, run) };

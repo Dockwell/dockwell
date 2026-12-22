@@ -78,6 +78,7 @@ async function fitsHeading(sheet: Locator) {
 
 export const flow: Flow = {
   order: 1112,
+  shard: 3,
   async run(page, { origin, step, shoot }) {
     const path = await ownServerPath(page, origin);
     const server = path.split("/").at(-1);

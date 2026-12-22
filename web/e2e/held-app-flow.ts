@@ -142,4 +142,4 @@ async function heldAppFlow(page: Page, { origin, step, shoot, catalogDir }: Flow
   await shoot(page, "held-app-activity");
 }
 
-export const flow: Flow = { order: 46, run: (page, run) => heldAppFlow(page, run) };
+export const flow: Flow = { order: 46, shard: 1, run: (page, run) => heldAppFlow(page, run) };

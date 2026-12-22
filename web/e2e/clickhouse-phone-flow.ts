@@ -6,6 +6,7 @@ import { bytes, number } from "./wire.ts";
 
 export const flow: Flow = {
   order: 56,
+  shard: 2,
   run: async (_page, { context, origin, shoot, step }) => {
     step("ClickHouse: users, user actions and backups fit at 390 px");
     const phone = await context.newPage();

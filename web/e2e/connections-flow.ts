@@ -33,6 +33,7 @@ const UNREACHED = /Can't reach it|No answer/;
 
 export const flow: Flow = {
   order: 98,
+  shard: 1,
   run: async (page, { origin, step, shoot, bin, data, env }) => {
     const cli = (args: string[], input?: string) =>
       execFileSync(bin, [...args, "--data-dir", data, "--log-format", "json"], {

@@ -22,6 +22,7 @@ const IMAGE = "ghcr.io/example/private:1.0";
 
 export const flow: Flow = {
   order: 97,
+  shard: 1,
   run: async (page, { origin, socket, step, shoot }) => {
     if (!process.env["DOCKWELL_TEST_REGISTRY"]) {
       step("registry logins: there's no registry stand-in on this engine, so nothing signs in");

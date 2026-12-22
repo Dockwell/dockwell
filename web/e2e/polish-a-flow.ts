@@ -13,6 +13,7 @@ import { bytes, number } from "./wire.ts";
  */
 export const flow: Flow = {
   order: 98,
+  shard: 3,
   run: async (page, run) => {
     const { origin, step } = run;
 

@@ -91,6 +91,7 @@ function planReply(server: string, push: Buffer, destination: string, outcome: 0
 
 export const flow: Flow = {
   order: 1.7,
+  shard: 2,
   async run(page, { origin, socket, step, shoot }) {
     const serverPath = await ownServerPath(page, origin);
     const server = serverPath.split("/").at(-1) ?? "";

@@ -275,6 +275,7 @@ async function resumeHeldHook(page: Page, run: FlowRun, overview: string) {
 
 export const flow: Flow = {
   order: 17,
+  shard: 3,
   async run(page, run) {
     const { origin, step } = run;
     const fake = process.env["DOCKWELL_TEST_GITLAB"];

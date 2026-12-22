@@ -72,6 +72,7 @@ function ingress(): Buffer {
 
 export const flow: Flow = {
   order: 528,
+  shard: 1,
   async run(page, { origin, step, shoot }) {
     const watch = /ServerService\/WatchServers(\?|$)/;
     const listIngress = /DomainService\/ListIngress(\?|$)/;
