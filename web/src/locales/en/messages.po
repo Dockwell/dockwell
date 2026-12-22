@@ -15099,6 +15099,9 @@ msgstr "published ports may stop answering until Docker restarts"
 msgid "pulls with <0>{loginList}</0>"
 msgstr "pulls with <0>{loginList}</0>"
 
+msgid "restarts on its new server"
+msgstr "restarts on its new server"
+
 msgid "rolling, with nothing stopped"
 msgstr "rolling, with nothing stopped"
 
@@ -15111,6 +15114,9 @@ msgstr "stays paused until unpaused"
 msgid "stays stopped until started"
 msgstr "stays stopped until started"
 
+msgid "unavailable while it restarts"
+msgstr "unavailable while it restarts"
+
 msgid "unpauses and verifies health"
 msgstr "unpauses and verifies health"
 
@@ -15120,6 +15126,9 @@ msgstr "visitors lose {0} addresses"
 
 msgid "visitors lose {lost}"
 msgstr "visitors lose {lost}"
+
+msgid "visitors may lose access to unproven domains"
+msgstr "visitors may lose access to unproven domains"
 
 msgid "what it serves pauses while it restarts"
 msgstr "what it serves pauses while it restarts"
@@ -17738,8 +17747,8 @@ msgstr "Dockwell can't read its records at the DNS provider."
 msgid "Dockwell can't tell whether its records are live, and no other server is shown to serve it."
 msgstr "Dockwell can't tell whether its records are live, and no other server is shown to serve it."
 
-msgid "Dockwell cannot verify the reserved IP holder at DigitalOcean."
-msgstr "Dockwell cannot verify the reserved IP holder at DigitalOcean."
+msgid "Dockwell can't verify the reserved IP holder at DigitalOcean."
+msgstr "Dockwell can't verify the reserved IP holder at DigitalOcean."
 
 msgid "Dockwell checks public DNS and proves the certificate by HTTP on every ingress."
 msgstr "Dockwell checks public DNS and proves the certificate by HTTP on every ingress."
@@ -26332,6 +26341,12 @@ msgstr "through Dockwell's tunnel"
 msgid "through {tunnel}"
 msgstr "through {tunnel}"
 
+msgid "<0>{ip}</0> costs $5.00 a month while unassigned."
+msgstr "<0>{ip}</0> costs $5.00 a month while unassigned."
+
+msgid "<0>{ip}</0> on {holder}"
+msgstr "<0>{ip}</0> on {holder}"
+
 msgid "Add a reserved IP"
 msgstr "Add a reserved IP"
 
@@ -26368,23 +26383,20 @@ msgstr "No server here can take {ip}."
 msgid "Reaches no server"
 msgstr "Reaches no server"
 
+msgid "Reserved IP needs cleanup"
+msgstr "Reserved IP needs cleanup"
+
 msgid "Review entry"
 msgstr "Review entry"
 
 msgid "Review reserved IP setup on Servers"
 msgstr "Review reserved IP setup on Servers"
 
-msgid "{ip} costs $5.00 a month while unassigned."
-msgstr "{ip} costs $5.00 a month while unassigned."
-
 msgid "{ip} disappeared or moved at DigitalOcean without Dockwell."
 msgstr "{ip} disappeared or moved at DigitalOcean without Dockwell."
 
 msgid "{ip} may still be billed at DigitalOcean."
 msgstr "{ip} may still be billed at DigitalOcean."
-
-msgid "{ip} on {holder}"
-msgstr "{ip} on {holder}"
 
 msgid "A shared certificate"
 msgstr "A shared certificate"

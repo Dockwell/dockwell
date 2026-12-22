@@ -1032,7 +1032,7 @@ export function useRisks(plan: Plan | undefined, applied = false, options?: Risk
         record_unreadable: t`Dockwell can't read its records at the DNS provider.`,
         record_unresolved: t`A write to its records hasn't been answered yet.`,
         no_address: t`No other server has an address of that family.`,
-        entry_unknown: t`Dockwell cannot verify the reserved IP holder at DigitalOcean.`,
+        entry_unknown: t`Dockwell can't verify the reserved IP holder at DigitalOcean.`,
         entry_busy: t`No other proven server has room for the DigitalOcean reserved IP.`,
         no_target: t`No server left eligible for its Hetzner entry is shown to serve it.`,
         released: t`Dockwell stops keeping its records, so no server can be shown to serve it.`,

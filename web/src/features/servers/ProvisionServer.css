@@ -7,6 +7,23 @@
   min-width: 0;
 }
 
+fieldset.cloud-fields {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+fieldset.cloud-fields > legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+}
+
+.cloud-fields > .dw-text-caption {
+  margin: 0;
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+
 .cloud-server-choice {
   display: flex;
   flex-wrap: wrap;

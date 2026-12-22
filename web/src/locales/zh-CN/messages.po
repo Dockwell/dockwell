@@ -3593,7 +3593,7 @@ msgid "Retry cleanup"
 msgstr "重试清理"
 
 msgid "Review entry removal"
-msgstr "审核入口移除计划"
+msgstr "审查入口移除计划"
 
 msgid "Turn off DNSSEC"
 msgstr "关闭 DNSSEC"
@@ -15094,6 +15094,9 @@ msgstr "在 Docker 重启前，发布的端口可能无法访问"
 msgid "pulls with <0>{loginList}</0>"
 msgstr "拉取使用 <0>{loginList}</0>"
 
+msgid "restarts on its new server"
+msgstr "将在新服务器上重启"
+
 msgid "rolling, with nothing stopped"
 msgstr "滚动发布，不停止任何内容"
 
@@ -15106,6 +15109,9 @@ msgstr "保持暂停，直到取消暂停"
 msgid "stays stopped until started"
 msgstr "保持停止，直到手动启动"
 
+msgid "unavailable while it restarts"
+msgstr "重启期间不可用"
+
 msgid "unpauses and verifies health"
 msgstr "取消暂停并验证运行状态"
 
@@ -15115,6 +15121,9 @@ msgstr "访问者将失去 {0} 个地址"
 
 msgid "visitors lose {lost}"
 msgstr "访问者将失去 {lost}"
+
+msgid "visitors may lose access to unproven domains"
+msgstr "访客可能无法访问未验证的域名"
 
 msgid "what it serves pauses while it restarts"
 msgstr "重启期间其提供的服务会暂停"
@@ -17733,7 +17742,7 @@ msgstr "Dockwell 无法在 DNS 服务商处读取其记录。"
 msgid "Dockwell can't tell whether its records are live, and no other server is shown to serve it."
 msgstr "Dockwell 无法判断其记录是否生效，且没有其他服务器被证明在为它提供服务。"
 
-msgid "Dockwell cannot verify the reserved IP holder at DigitalOcean."
+msgid "Dockwell can't verify the reserved IP holder at DigitalOcean."
 msgstr "Dockwell 无法验证 DigitalOcean 上预留 IP 所属的服务器。"
 
 msgid "Dockwell checks public DNS and proves the certificate by HTTP on every ingress."
@@ -26327,6 +26336,12 @@ msgstr "经 Dockwell 的隧道"
 msgid "through {tunnel}"
 msgstr "经 {tunnel}"
 
+msgid "<0>{ip}</0> costs $5.00 a month while unassigned."
+msgstr "<0>{ip}</0> 未分配时每月收费 5.00 美元。"
+
+msgid "<0>{ip}</0> on {holder}"
+msgstr "<0>{ip}</0> 位于 {holder}"
+
 msgid "Add a reserved IP"
 msgstr "添加预留 IP"
 
@@ -26363,23 +26378,20 @@ msgstr "这里没有服务器可接收 {ip}。"
 msgid "Reaches no server"
 msgstr "未连接到任何服务器"
 
+msgid "Reserved IP needs cleanup"
+msgstr "预留 IP 需要清理"
+
 msgid "Review entry"
 msgstr "查看入口计划"
 
 msgid "Review reserved IP setup on Servers"
-msgstr "前往服务器页面审核预留 IP 设置"
-
-msgid "{ip} costs $5.00 a month while unassigned."
-msgstr "{ip} 未分配时每月收费 5.00 美元。"
+msgstr "前往服务器页面审查预留 IP 设置"
 
 msgid "{ip} disappeared or moved at DigitalOcean without Dockwell."
 msgstr "{ip} 已从 DigitalOcean 消失或被 Dockwell 以外的操作移动。"
 
 msgid "{ip} may still be billed at DigitalOcean."
 msgstr "DigitalOcean 可能仍在对 {ip} 收费。"
-
-msgid "{ip} on {holder}"
-msgstr "{ip} 位于 {holder}"
 
 msgid "A shared certificate"
 msgstr "一张共享证书"
@@ -30847,7 +30859,7 @@ msgid "Deleting {name}'s servers at {title} is paused after the restore"
 msgstr "恢复后，{name} 在 {title} 的服务器删除已暂停"
 
 msgid "DigitalOcean couldn't be read. Check the account before reviewing."
-msgstr "无法读取 DigitalOcean 的信息。请先检查账户，再进行审核。"
+msgstr "无法读取 DigitalOcean 的信息。请先检查账户，再进行审查。"
 
 msgid "DigitalOcean hasn't confirmed deletion."
 msgstr "DigitalOcean 尚未确认删除。"

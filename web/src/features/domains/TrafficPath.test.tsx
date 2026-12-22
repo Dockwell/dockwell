@@ -4546,7 +4546,7 @@ describe("DigitalOcean reserved IPv4", () => {
     [{ holder: "", stateReason: "unreadable" }, "Can't tell at DigitalOcean"],
   ] as const)("shows the current observation %j", async (value, words) => {
     open(value);
-    expect(await screen.findByText(words)).toBeVisible();
+    expect(await screen.findByText((_, el) => el?.textContent === words && el.children.length <= 1)).toBeVisible();
   });
   it("opens Servers for a pending reserved IP and never guesses a state from English", async () => {
     open({ addresses: [], holder: "" });

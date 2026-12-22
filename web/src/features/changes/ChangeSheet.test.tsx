@@ -602,6 +602,8 @@ describe("the plan sheet", () => {
     expect(sheet).toHaveTextContent(
       "Visitors may still be sent to it until its record comes out, and for up to 5 minutes after as caches expire.",
     );
+    expect(within(sheet).getByText(/visitors may lose access to unproven domains/)).toBeInTheDocument();
+    expect(within(sheet).queryByText(/no downtime expected/)).not.toBeInTheDocument();
     const stop = await within(sheet).findByRole("button", { name: /Stop serving anyway/ });
     expect(stop).toBeDisabled();
     await user.type(within(sheet).getByLabelText("Type a1b2c3d4 to apply it"), "a1b2c3d4");
@@ -627,6 +629,8 @@ describe("the plan sheet", () => {
     const sheet = await screen.findByRole("dialog", { name: "Review plan" });
     expect(await within(sheet).findByText("web restarts on web-1")).toBeInTheDocument();
     expect(within(sheet).getByText("web is unavailable until it starts there.")).toBeInTheDocument();
+    expect(within(sheet).getByText(/unavailable while it restarts/)).toBeInTheDocument();
+    expect(within(sheet).queryByText(/no downtime expected/)).not.toBeInTheDocument();
     expect(within(sheet).queryByRole("button", { name: /Stop serving anyway/ })).not.toBeInTheDocument();
     expect(within(sheet).queryByLabelText(/^Type /)).not.toBeInTheDocument();
   });
