@@ -858,7 +858,7 @@ func decideRead(d *domain, ev evidence, de domainEvidence, now time.Time, name f
 		case ok && errors.Is(r.err, errReadLate):
 			unsure(fmt.Sprintf("Dockwell couldn't read %s's DNS in time", d.name))
 		case ok && errors.Is(r.err, errSuperseded):
-			unsure(fmt.Sprintf("%s's DNS was read again while this was checked", d.name))
+			unsure(d.name + "'s DNS was read again while this was checked")
 		case !ok || r.err != nil:
 			unsure(fmt.Sprintf("Dockwell can't read %s's DNS", d.name))
 		case r.reading.Conclusive == 0 || r.reading.Blind != 0:

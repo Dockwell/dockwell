@@ -80,12 +80,12 @@ func TestACommitDoesntJudgeASupersededReading(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		s := newReadStand(t, b, true)
 		s.look(t)
-		clear := true
+		conclusive := true
 		o := realOwner(s, func(context.Context, string) fleetingress.Reading {
-			return fleetingress.Reading{Addresses: map[string]uint32{"192.0.2.1": 60}, Conclusive: clear}
+			return fleetingress.Reading{Addresses: map[string]uint32{"192.0.2.1": 60}, Conclusive: conclusive}
 		})
 		err := s.guard.Hold(t.Context(), []revision.FleetEdit{s.takeOff(t, "srv_2")}, func(ctx context.Context, judge func(context.Context, *store.Tx) (*revision.FleetOutage, error)) error {
-			clear = false
+			conclusive = false
 			s.now = s.now.Add(time.Second)
 			if latest, err := o.Guard(ctx, domainName); err != nil || latest.Stored.Blind == 0 {
 				t.Fatalf("the stand's second reading isn't blind: %+v %v", latest.Stored, err)

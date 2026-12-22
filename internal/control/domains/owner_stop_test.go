@@ -238,7 +238,8 @@ func TestTheAutomaticStopWaitsWhenTheAddressComesBack(t *testing.T) {
 		reads := 0
 		s.onRead = func() {
 			// The tick's own reading still finds it gone; the guard's find it back.
-			if reads++; reads == 2 {
+			reads++
+			if reads == 2 {
 				s.seen["192.0.2.2"] = 60
 			}
 		}
