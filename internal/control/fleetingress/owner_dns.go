@@ -35,6 +35,47 @@ type OwnerDNS struct {
 	Ready       func(string, string) bool
 	Refresh     func(context.Context, string, string)
 	locks       [32]sync.Mutex
+
+	// auth is, by domain, which addresses the zone's own nameservers answered
+	// in its last reading, and that reading's generation, for Traffic path.
+	authMu sync.Mutex
+	auth   map[string]authAnswer
+}
+
+type authAnswer struct {
+	checked int64
+	set     map[string]bool
+}
+
+// answered keeps which addresses the zone's own nameservers answered in the
+// reading of generation checked.
+func (o *OwnerDNS) answered(domain string, checked int64, r Reading) {
+	set := r.Authoritative
+	if set == nil {
+		set = map[string]bool{}
+		for ip := range r.Addresses {
+			set[ip] = true
+		}
+	}
+	o.authMu.Lock()
+	defer o.authMu.Unlock()
+	if o.auth == nil {
+		o.auth = map[string]authAnswer{}
+	}
+	o.auth[strings.ToLower(domain)] = authAnswer{checked: checked, set: set}
+}
+
+// Authoritative is which addresses the zone's own nameservers answered in the
+// reading of generation checked, or false where that isn't known, as after a
+// restart until the next reading: only those show a server in DNS (ADR 0147).
+func (o *OwnerDNS) Authoritative(domain string, checked int64) (map[string]bool, bool) {
+	o.authMu.Lock()
+	defer o.authMu.Unlock()
+	a, ok := o.auth[strings.ToLower(domain)]
+	if !ok || a.checked != checked {
+		return nil, false
+	}
+	return a.set, true
 }
 
 // OwnerRoute groups all ingress placements for one name, including departures.
@@ -263,6 +304,18 @@ func (o *OwnerDNS) check(ctx context.Context, r *OwnerRoute, reason CheckReason)
 			d.State = int32(path.State)
 		}
 		err = o.Records.DB.Update(ctx, func(tx *store.Tx) error {
+			// Each reading's checked time is its generation: strictly later than
+			// the one it takes the place of, so a commit can tell it was read again
+			// even within a millisecond (ADR 0147).
+			if read {
+				was, err := tx.OwnerDNS(ctx, r.Domain)
+				if err != nil {
+					return err
+				}
+				if d.Checked <= was.Checked {
+					d.Checked = was.Checked + 1
+				}
+			}
 			for _, ip := range expired {
 				if err := tx.DeleteOwnerAddress(ctx, r.Domain, ip); err != nil {
 					return err
@@ -270,6 +323,9 @@ func (o *OwnerDNS) check(ctx context.Context, r *OwnerRoute, reason CheckReason)
 			}
 			return tx.PutOwnerDNS(ctx, r.Domain, d)
 		})
+		if err == nil && read {
+			o.answered(r.Domain, d.Checked, taken)
+		}
 	}
 	return path, renewal, d, taken, err
 }
@@ -355,21 +411,40 @@ func ipFamily(ip string) int {
 	return 4
 }
 
+// AddressEnd says, of an address an owner-kept domain's DNS held, whether it
+// was ever seen there, whether it's out of DNS, and when caches stop sending
+// visitors to it once out: its TTL after it left, at least 60 s, or 48 hours
+// where no TTL was seen. The automatic stop's wait and the fleet guard both go
+// by it (ADR 0143, ADR 0147).
+func AddressEnd(a store.OwnerAddress) (seen, out bool, end time.Time) {
+	if a.First == 0 {
+		return false, false, time.Time{}
+	}
+	if a.Absent == 0 {
+		return true, false, time.Time{}
+	}
+	wait := 48 * time.Hour
+	if a.TTL != 0 {
+		wait = time.Duration(max(60, a.TTL)) * time.Second
+	}
+	return true, true, time.UnixMilli(a.Absent).Add(wait)
+}
+
 func stopTime(d *store.OwnerDNS, server string, complete bool) time.Time {
 	var until time.Time
 	for _, a := range d.Addresses {
-		if a.ServerID != server || a.First == 0 {
+		if a.ServerID != server {
 			continue
 		}
-		if a.Absent == 0 {
+		seen, out, end := AddressEnd(a)
+		if !seen {
+			continue
+		}
+		if !out {
 			return time.Time{}
 		}
-		wait := 48 * time.Hour
-		if a.TTL != 0 {
-			wait = time.Duration(max(60, a.TTL)) * time.Second
-		}
-		if t := time.UnixMilli(a.Absent).Add(wait); t.After(until) {
-			until = t
+		if end.After(until) {
+			until = end
 		}
 	}
 	// Without a published address, absence only counts if both families
@@ -500,6 +575,13 @@ func (o *OwnerDNS) Problems(ctx context.Context) ([]string, error) {
 	for domain := range routes {
 		delete(unused, domain)
 	}
+	o.authMu.Lock()
+	for domain := range o.auth {
+		if _, ok := routes[domain]; !ok && routes[strings.ToLower(domain)] == nil {
+			delete(o.auth, domain)
+		}
+	}
+	o.authMu.Unlock()
 	if len(unused) > 0 {
 		if err := o.Records.DB.Update(ctx, func(tx *store.Tx) error {
 			for domain, checked := range unused {

@@ -204,14 +204,26 @@ func (h *Handler) ownerTraffic(ctx context.Context, path *dockwellv1.TrafficPath
 	inDNS := func(is4 bool) bool {
 		return slices.ContainsFunc(p.GetSeen(), func(ip string) bool { a, err := netip.ParseAddr(ip); return err == nil && a.Unmap().Is4() == is4 })
 	}
+	// Only the zone's own nameservers' answer shows a server in DNS: a
+	// resolver's cached sighting doesn't. Where that answer isn't known, as
+	// after a restart until the next reading, the line is an HTTPS check alone.
+	auth, known := h.Fleet.Owner.Authoritative(plan.domain, d.Checked)
+	answered := func(a netip.Addr) bool {
+		for ip, ok := range auth {
+			if b, err := netip.ParseAddr(ip); ok && err == nil && b.Unmap() == a {
+				return true
+			}
+		}
+		return false
+	}
 	for _, ti := range path.GetIngress() {
-		if d.Conclusive == 0 || d.Blind != 0 {
+		if d.Conclusive == 0 || d.Blind != 0 || !known {
 			ti.UnprovenReason = UnprovenUnclear
 			continue
 		}
 		// Only a family DNS holds asks it: one it doesn't hold isn't protected.
 		for _, a := range addresses[ti.GetServerId()] {
-			if a = a.Unmap(); inDNS(a.Is4()) && !slices.Contains(p.GetSeen(), a.String()) {
+			if a = a.Unmap(); inDNS(a.Is4()) && !answered(a) {
 				ti.UnprovenReason = UnprovenNotSeen
 			}
 		}

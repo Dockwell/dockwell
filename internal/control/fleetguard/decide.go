@@ -19,6 +19,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/control/fleetingress"
+	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
@@ -498,8 +499,11 @@ func decideDomain(d *domain, ev evidence, de domainEvidence, now time.Time, name
 		default:
 			gap.Message = fmt.Sprintf("No other server is shown to serve %s over %s: %s.", d.name, family, words)
 		}
-		if u := uncertain[f]; u != "" && code != "released" {
-			gap.Reason, gap.Uncertain = "uncertain", true
+		// Uncertain is the evidence's, whatever the words: a release or a
+		// domain left with no server can be uncertain too.
+		gap.Uncertain = uncertain[f] != ""
+		if u := uncertain[f]; u != "" && code != "released" && code != "no_server" && code != "no_target" {
+			gap.Reason = "uncertain"
 			gap.Message = fmt.Sprintf("%s, and no other server is shown to serve it over %s.", u, family)
 		}
 		out.Gaps = append(out.Gaps, gap)
@@ -911,8 +915,9 @@ func decideRead(d *domain, ev evidence, de domainEvidence, now time.Time, name f
 		default:
 			gap.Message = fmt.Sprintf("No other server is shown to serve %s over %s: %s.", d.name, family, words)
 		}
+		gap.Uncertain = uncertain[f] != ""
 		if u := uncertain[f]; u != "" && code != "no_server" {
-			gap.Reason, gap.Uncertain = "dns_unclear", true
+			gap.Reason = "dns_unclear"
 			gap.Message = fmt.Sprintf("%s, so no server is shown to serve it over %s.", u, family)
 		}
 		out.Gaps = append(out.Gaps, gap)
@@ -950,15 +955,20 @@ func stillSent(d *domain, ev evidence, now time.Time, name func(string) string) 
 		for _, ip := range ips {
 			a := mine[ip]
 			family := revision.FamilyName(a.Family)
-			wait := time.Duration(max(60, a.TTL)) * time.Second
+			// The automatic stop's own rule: an address never seen counts for
+			// nothing; one not out of DNS, as last read, is live; one out is
+			// cached until its TTL runs out, or for 48 hours where none was seen.
+			seen, gone, end := fleetingress.AddressEnd(a)
 			gap := revision.FleetGap{Domain: d.name, Family: a.Family, Address: ip}
 			switch {
-			case a.InReading && r.reading.Conclusive != 0:
+			case !seen:
+				continue
+			case !gone || a.InReading:
 				gap.Reason = "still_in_dns"
 				gap.Message = fmt.Sprintf("DNS still sends visitors to %s over %s, so they get no answer there once %s stops serving %s. Remove it from %s's DNS.", ip, family, name(s), d.name, d.name)
-			case a.Absent != 0 && now.Before(time.UnixMilli(a.Absent).Add(wait)):
-				gap.Reason = "dns_cached"
-				gap.Message = fmt.Sprintf("%s left %s's DNS less than %d s ago, so caches may still send visitors to %s.", ip, d.name, int(wait/time.Second), name(s))
+			case now.Before(end):
+				gap.Reason, gap.Until = "dns_cached", end.UnixMilli()
+				gap.Message = fmt.Sprintf("%s left %s's DNS, and caches may still send visitors to %s there for up to %s more.", ip, d.name, name(s), human.Span(end.Sub(now)))
 			default:
 				continue
 			}

@@ -123,34 +123,6 @@ func (g *Guard) readFor() time.Duration {
 	return readFor
 }
 
-// readOwners reads afresh, side by side, the public DNS of each domain whose
-// records its owner keeps; one not read by ctx's end says so.
-func (g *Guard) readOwners(ctx context.Context, snap snapshot) map[string]ownerRead {
-	out := map[string]ownerRead{}
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	for _, d := range snap.domains {
-		if d.records != recordsOwner {
-			continue
-		}
-		if g.Owner == nil {
-			out[d.name] = ownerRead{err: errors.New("nothing reads DNS")}
-			continue
-		}
-		wg.Go(func() {
-			got, err := g.Owner(ctx, d.name)
-			if ctx.Err() != nil {
-				err = errReadLate
-			}
-			mu.Lock()
-			out[d.name] = ownerRead{reading: got.Stored, authoritative: got.Authoritative, err: err}
-			mu.Unlock()
-		})
-	}
-	wg.Wait()
-	return out
-}
-
 // errReadLate is a reading of public DNS that didn't come back in time.
 var errReadLate = errors.New("it didn't answer in time")
 
@@ -425,26 +397,89 @@ func (g *Guard) gather(ctx context.Context, snap snapshot, scopes map[string]sco
 			servers[s] = true
 		}
 	}
-	// What's read of public DNS and asked of other servers takes as long as they
-	// answer, so it's read side by side, under one deadline that leaves the
-	// commit its time inside the leases. What isn't read in time proves nothing.
+	g.readSlow(ctx, snap, servers, &ev)
+	return ev
+}
+
+// readSlow reads, side by side and under one deadline, what takes as long as
+// others answer: the public DNS of each domain whose records its owner keeps,
+// other servers' looks over IPv6, and each surviving server's fleet status. A
+// commit does this while it holds DNS leases, so the deadline leaves it its
+// time inside them, and nothing waits past it: what isn't in by then proves
+// nothing, and says it didn't answer in time.
+func (g *Guard) readSlow(ctx context.Context, snap snapshot, servers map[string]bool, ev *evidence) {
 	slow, cancel := context.WithTimeout(ctx, g.readFor())
 	defer cancel()
+	var mu sync.Mutex
+	owner := map[string]ownerRead{}
+	statuses := map[string]statusRead{}
+	var looked map[[2]string]bool
+	var proofs []fleetingress.LookProof
+	lookedDone := false
 	var wg sync.WaitGroup
-	var owner map[string]ownerRead
-	wg.Go(func() { owner = g.readOwners(slow, snap) })
-	wg.Go(func() { ev.lookedOver6, ev.peerLooks = g.lookOver6(slow, snap) })
-	wg.Wait()
-	ev.owner = owner
-	for s := range servers {
-		if g.Status == nil {
-			ev.statuses[s] = statusRead{err: errors.New("no fleet status")}
+	for _, d := range snap.domains {
+		if d.records != recordsOwner {
 			continue
 		}
-		res, at, err := g.Status(ctx, s)
-		ev.statuses[s] = statusRead{result: res, at: at, err: err}
+		if g.Owner == nil {
+			owner[d.name] = ownerRead{err: errors.New("nothing reads DNS")}
+			continue
+		}
+		wg.Go(func() {
+			got, err := g.Owner(slow, d.name)
+			if slow.Err() != nil {
+				err = errReadLate
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			owner[d.name] = ownerRead{reading: got.Stored, authoritative: got.Authoritative, err: err}
+		})
 	}
-	return ev
+	for s := range servers {
+		if g.Status == nil {
+			statuses[s] = statusRead{err: errors.New("no fleet status")}
+			continue
+		}
+		wg.Go(func() {
+			res, at, err := g.Status(slow, s)
+			if slow.Err() != nil {
+				err = errReadLate
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			statuses[s] = statusRead{result: res, at: at, err: err}
+		})
+	}
+	wg.Go(func() {
+		l, p := g.lookOver6(slow, snap)
+		mu.Lock()
+		defer mu.Unlock()
+		looked, proofs, lookedDone = l, p, true
+	})
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-slow.Done():
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	ev.owner = maps.Clone(owner)
+	for _, d := range snap.domains {
+		if _, ok := ev.owner[d.name]; !ok && d.records == recordsOwner {
+			ev.owner[d.name] = ownerRead{err: errReadLate}
+		}
+	}
+	for s := range servers {
+		r, ok := statuses[s]
+		if !ok {
+			r = statusRead{err: errReadLate}
+		}
+		ev.statuses[s] = r
+	}
+	if lookedDone {
+		ev.lookedOver6, ev.peerLooks = looked, slices.Clone(proofs)
+	}
 }
 
 // snapshot reads, in tx, the fleet domains the edits touch and what they hold:

@@ -60,6 +60,14 @@ func (r *reviewReturn) Apply(ctx context.Context, change string) error {
 	return r.Discard(ctx, change, revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic})
 }
 
+// ApplyAutomatic reviews an automatic stop, which applies in one step, as Apply
+// reviews a plan: accepted, and not applied.
+func (r *reviewReturn) ApplyAutomatic(_ context.Context, p revision.Proposal) error {
+	r.notes = append(r.notes, p.Notes...)
+	r.accepted = true
+	return nil
+}
+
 func TestOwnerDNSReturnAndPermissions(t *testing.T) {
 	storetest.Each(t, testOwnerDNSLifecycle)
 }

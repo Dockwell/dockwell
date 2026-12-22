@@ -41,6 +41,8 @@ type returnsEngine interface {
 	Discard(ctx context.Context, change string, by revision.By) error
 	// FleetRefuses asks the fleet guard first, and records a refusal alone.
 	FleetRefuses(ctx context.Context, p revision.Proposal) (bool, error)
+	// ApplyAutomatic records and commits an automatic change in one step.
+	ApplyAutomatic(ctx context.Context, p revision.Proposal) error
 }
 
 // Returns adds a server that a plan serving a domain from every server left out,
@@ -222,6 +224,7 @@ func (r *Returns) Once(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
+		stops := len(edits) > 0
 		if len(edits) == 0 {
 			ready := r.Ready
 			if group[0].spec.GetFleet().GetOwnerDns() {
@@ -276,6 +279,19 @@ func (r *Returns) Once(ctx context.Context) error {
 		}
 		if refused {
 			r.Logger.InfoContext(ctx, "a change waits until another server is shown to serve a domain", slog.String("domain", domain), slog.String("change", summary))
+			continue
+		}
+		if stops {
+			// The stop is recorded and committed in one transaction: refused by
+			// the guard at commit, as when the address came back since, it leaves
+			// only its refusal, and waits for the next tick.
+			if err := r.Engine.ApplyAutomatic(ctx, proposal); err != nil {
+				if errors.Is(err, revision.ErrFleetOutage) {
+					r.Logger.InfoContext(ctx, "a server waits to stop serving a domain until another is shown to serve it", slog.String("domain", domain), slog.String("reason", err.Error()))
+					continue
+				}
+				errs = append(errs, fmt.Errorf("%s: %w", domain, err))
+			}
 			continue
 		}
 		plan, err := r.Engine.Propose(ctx, proposal)

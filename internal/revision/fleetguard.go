@@ -21,6 +21,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/human"
+	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -58,6 +59,28 @@ type FleetGap struct {
 	// Address is, for a gap of a leaving server's address DNS still sends
 	// visitors to, that address: each is a gap of its own.
 	Address string `json:",omitempty"`
+	// Until is, for an address out of DNS that caches may still hold, when
+	// they stop, in Unix milliseconds.
+	Until int64 `json:",omitempty"`
+}
+
+// exposedBeyond says g, of a leaving server's address, exposes more than
+// reviewed did: live in DNS is more than cached, and cached is more the longer
+// caches may hold it.
+func (g FleetGap) exposedBeyond(reviewed FleetGap) bool {
+	rank := func(x FleetGap) int {
+		switch x.Reason {
+		case "dns_cached":
+			return 1
+		case "still_in_dns":
+			return 2
+		}
+		return 0
+	}
+	if rank(g) != rank(reviewed) {
+		return rank(g) > rank(reviewed)
+	}
+	return g.Until > reviewed.Until
 }
 
 // FleetLeaving is one record of a server a change takes off a fleet domain, and
@@ -139,7 +162,8 @@ func (o *FleetOutage) grownGap(reviewed *FleetOutage) *FleetGap {
 		g := &o.Gaps[i]
 		if !slices.ContainsFunc(was, func(r FleetGap) bool {
 			uncertain := func(x FleetGap) bool { return x.Uncertain || x.Reason == "uncertain" }
-			return strings.EqualFold(r.Domain, g.Domain) && r.Family == g.Family && r.Address == g.Address && (!uncertain(*g) || uncertain(r))
+			return strings.EqualFold(r.Domain, g.Domain) && r.Family == g.Family && r.Address == g.Address && (!uncertain(*g) || uncertain(r)) &&
+				(g.Address == "" || !g.exposedBeyond(r))
 		}) {
 			return g
 		}
@@ -848,4 +872,38 @@ func (e *Engine) FleetRefuses(ctx context.Context, p Proposal) (bool, error) {
 	}
 	e.fleetRefused(ctx, store.Change{Summary: p.Summary, Actor: cmpOr(p.Actor, SystemActor)}, outage, By{Actor: cmpOr(p.Actor, SystemActor)}, "change", departing(items))
 	return true, nil
+}
+
+// ApplyAutomatic records and commits an automatic change of routes in one
+// transaction, as the private network's measured paths are (ADR 0147). The
+// fleet guard judges it inside that transaction, so a change it refuses at
+// commit leaves nothing but its refusal, as FleetRefuses does before: no
+// change, planned or discarded, for a change tried again on every tick.
+func (e *Engine) ApplyAutomatic(ctx context.Context, p Proposal) error {
+	if len(p.Edits) == 0 || slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Ref.Kind != routeKind }) {
+		return fault.New(ErrInvalid, "only route edits apply automatically in one step")
+	}
+	c := store.Change{
+		ID: id.New(id.Change), Summary: p.Summary, Actor: SystemActor,
+		State: store.ChangePlanned, CreatedAt: e.now(), ProposedVia: ViaAutomatic,
+	}
+	if !e.enter() {
+		return stopping(c.ID)
+	}
+	defer e.exit()
+	items, err := e.items(ctx, p.Edits, false)
+	if err != nil {
+		return err
+	}
+	e.own(c.ID)
+	if err := e.claim(c.ID, "", items, false); err != nil {
+		e.letGo(ctx, c.ID)
+		return err
+	}
+	r, err := e.commitOwned(ctx, c, nil, items, By{Actor: SystemActor, Via: ViaAutomatic}, &newChangePlan{notes: p.Notes})
+	if err != nil {
+		e.letGo(ctx, c.ID)
+		return err
+	}
+	return e.run(context.WithoutCancel(ctx), r)
 }

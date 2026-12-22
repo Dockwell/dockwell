@@ -40,6 +40,7 @@ type stopStand struct {
 	eng     *revision.Engine
 	ret     *Returns
 	rec     *fleetingress.Records
+	owner   *fleetingress.OwnerDNS
 	env     string
 	mu      sync.Mutex
 	now     time.Time
@@ -51,13 +52,19 @@ type stopStand struct {
 
 func newStopStand(t *testing.T, backend store.Backend) *stopStand {
 	t.Helper()
+	return newStopStandTTL(t, backend, 60)
+}
+
+// newStopStandTTL is newStopStand with web-2's address seen in DNS with ttl.
+func newStopStandTTL(t *testing.T, backend store.Backend, ttl uint32) *stopStand {
+	t.Helper()
 	ctx := t.Context()
 	db, _ := storetest.Open(t, backend)
 	logger := slog.New(slog.DiscardHandler)
 	if _, err := revision.Setup(ctx, db, logger); err != nil {
 		t.Fatal(err)
 	}
-	s := &stopStand{t: t, db: db, now: time.Now().Truncate(time.Second), seen: map[string]uint32{"192.0.2.1": 60, "192.0.2.2": 60}, healthy: map[string]bool{}}
+	s := &stopStand{t: t, db: db, now: time.Now().Truncate(time.Second), seen: map[string]uint32{"192.0.2.1": 60, "192.0.2.2": ttl}, healthy: map[string]bool{}}
 	if err := db.Update(ctx, func(tx *store.Tx) error {
 		for id, name := range map[string]string{stopA: "web-1", stopB: "web-2"} {
 			if err := tx.CreateServer(ctx, store.Server{ID: id, Name: name, CreatedAt: s.now, CertSerial: id, CertNotAfter: s.now}); err != nil {
@@ -128,6 +135,7 @@ func newStopStand(t *testing.T, backend store.Backend) *stopStand {
 			}}, s.clock(), nil
 		},
 	})
+	s.owner = o
 	s.ret = &Returns{DB: db, Decoder: keeper, Engine: s.eng, Logger: logger, Owner: o, Ready: func(string) bool { return true }}
 	// DNS sends visitors to both, then drops web-2's address, and its TTL runs out.
 	s.once()
@@ -248,6 +256,115 @@ func TestTheAutomaticStopWaitsWhenTheAddressComesBack(t *testing.T) {
 		s.once()
 		if got := s.placed(); !slices.Equal(got, []string{stopA, stopB}) {
 			t.Errorf("web-2 stopped though DNS sends visitors to it again: %v", got)
+		}
+	})
+}
+
+// The address comes back at the very reading the commit takes, after the
+// guard's check before it passed: the commit refuses, and the stop leaves
+// nothing but its refusal, no change planned or discarded (the re-check's low).
+func TestALateRefusalOfTheAutomaticStopLeavesNoChange(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		s := newStopStand(t, backend)
+		ctx := t.Context()
+		s.mu.Lock()
+		s.healthy[stopA] = true
+		reads := 0
+		s.onRead = func() {
+			// The tick's reading, then the guard's before anything is saved, find
+			// it gone; the commit's finds it back.
+			reads++
+			if reads == 3 {
+				s.seen["192.0.2.2"] = 60
+			}
+		}
+		s.mu.Unlock()
+		s.look()
+		before, err := s.eng.Changes(ctx, store.ChangePage{}, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.once()
+		if reads != 3 {
+			t.Fatalf("the stand read DNS %d times, not at the tick, the check and the commit", reads)
+		}
+		if got := s.placed(); !slices.Equal(got, []string{stopA, stopB}) {
+			t.Fatalf("web-2 stopped though DNS sends visitors to it again: %v", got)
+		}
+		after, err := s.eng.Changes(ctx, store.ChangePage{}, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(after) != len(before) {
+			t.Errorf("a stop refused at commit left a %s change", after[0].State)
+		}
+		if _, ok, err := s.eng.FleetRefusalOf(ctx, stopDomain); err != nil || !ok {
+			t.Errorf("the refusal isn't kept: %v %v", ok, err)
+		}
+	})
+}
+
+// With no TTL seen for web-2's address, the automatic stop and the guard both
+// wait 48 hours after it left DNS, by the one rule they share (the re-check's
+// medium 3).
+func TestTheStopAndTheGuardWait48HoursWithNoTTL(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		s := newStopStandTTL(t, backend, 0)
+		s.mu.Lock()
+		s.healthy[stopA] = true
+		s.mu.Unlock()
+		s.look()
+		s.once()
+		if got := s.placed(); !slices.Equal(got, []string{stopA, stopB}) {
+			t.Fatalf("web-2 stopped before 48 hours: %v", got)
+		}
+		s.advance(48 * time.Hour)
+		s.look()
+		s.once()
+		if got := s.placed(); !slices.Equal(got, []string{stopA}) {
+			t.Fatalf("web-2 kept serving 48 hours after it left DNS: %v", got)
+		}
+	})
+}
+
+// Traffic path shows a server in DNS only by the zone's own nameservers'
+// answer: web-1's address, seen only in a resolver's cache, reads as not
+// proven, and web-2's, which the nameservers answered, doesn't (the re-check's
+// medium 6).
+func TestTrafficPathShowsDNSProofByTheAuthoritativeAnswerAlone(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		s := newStopStand(t, backend)
+		ctx := t.Context()
+		s.owner.Observe = func(context.Context, string, bool) (fleetingress.Reading, bool) {
+			return fleetingress.Reading{
+				Addresses: map[string]uint32{"192.0.2.1": 60, "192.0.2.2": 60}, Authoritative: map[string]bool{"192.0.2.2": true},
+				Conclusive: true, At: s.clock(),
+			}, true
+		}
+		s.look()
+		h := &Handler{Fleet: &fleetingress.View{Owner: s.owner, Records: s.rec}}
+		path := &v1.TrafficPath{Entry: &v1.TrafficEntry{}, Ingress: []*v1.TrafficIngress{{ServerId: stopA}, {ServerId: stopB}}}
+		plan := &trafficDomainPlan{domain: stopDomain, entries: []string{stopA, stopB}, routes: []boundRoute{{spec: &resourcev1.Route{Domain: stopDomain, Fleet: &resourcev1.RouteFleet{OwnerDns: true}}}}}
+		if err := h.ownerTraffic(ctx, path, plan, true); err != nil {
+			t.Fatal(err)
+		}
+		if got := path.Ingress[0].GetUnprovenReason(); got != UnprovenNotSeen {
+			t.Errorf("web-1, in a resolver's cache alone, reads %q", got)
+		}
+		if got := path.Ingress[1].GetUnprovenReason(); got != "" {
+			t.Errorf("web-2, which the nameservers answered, reads %q", got)
+		}
+		// After a restart, until a reading is taken, the answer isn't known.
+		restarted := &fleetingress.OwnerDNS{Records: s.rec, Servers: s.owner.Servers, KeysConfirmed: revision.KeysConfirmed, Read: s.owner.Read}
+		h.Fleet.Owner = restarted
+		path.Ingress = []*v1.TrafficIngress{{ServerId: stopA}, {ServerId: stopB}}
+		if err := h.ownerTraffic(ctx, path, plan, false); err != nil {
+			t.Fatal(err)
+		}
+		for _, ti := range path.Ingress {
+			if ti.GetUnprovenReason() != UnprovenUnclear {
+				t.Errorf("%s reads %q with no answer known", ti.GetServerId(), ti.GetUnprovenReason())
+			}
 		}
 	})
 }
