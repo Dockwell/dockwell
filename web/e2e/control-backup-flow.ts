@@ -11,6 +11,7 @@ import { atWidth } from "./sheets.ts";
 
 export const flow: Flow = {
   order: 1210,
+  shard: 3,
   async run(page, { data, bin, origin, shoot, step }) {
     step("control backup: Settings warns when no off-site destination is selected");
     await atWidth(page, { width: 1440, height: 900 });

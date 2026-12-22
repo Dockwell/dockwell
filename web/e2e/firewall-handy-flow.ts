@@ -30,6 +30,7 @@ async function applyAndKeep(
 
 export const flow: Flow = {
   order: 1115,
+  shard: 2,
   async run(page, { origin, step, shoot }) {
     const path = await ownServerPath(page, origin);
     await page.goto(`${origin}${path}/firewall`);

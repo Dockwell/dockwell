@@ -56,6 +56,7 @@ export function toolboxTools(dir: string) {
 
 export const flow: Flow = {
   order: 97,
+  shard: 3,
   async run(page, { origin, step, shoot }) {
     step("host toolbox reads the server and reviews a swappiness change before applying it");
     const server = await ownServerPath(page, origin);

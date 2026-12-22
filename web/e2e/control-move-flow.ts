@@ -12,6 +12,7 @@ import { atWidth } from "./sheets.ts";
 // which scripts/control-move.sh runs.
 export const flow: Flow = {
   order: 1215,
+  shard: 2,
   async run(page, { origin, bin, data, env, shoot, step }) {
     step("control move: the owner plans a move to a new machine as they type its address");
     await atWidth(page, { width: 1440, height: 900 });

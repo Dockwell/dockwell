@@ -389,6 +389,6 @@ export async function loadingFlow(page: Page, { origin, step }: FlowRun) {
   await page.goto(`${origin}/apps`);
 }
 
-export const flow: Flow = { order: 97, run: (page, run) => loadingFlow(page, run) };
+export const flow: Flow = { order: 97, shard: 2, run: (page, run) => loadingFlow(page, run) };
 
 export { check as checkLoadingScreen, hold as holdRead, shoot as shootLoadingScreen };

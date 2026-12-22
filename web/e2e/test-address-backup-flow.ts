@@ -30,6 +30,7 @@ async function request<T>(page: Page, method: string, path: string, data?: Recor
 
 export const flow: Flow = {
   order: 9.9,
+  shard: 2,
   run: async (page, { origin, step, data, bin }) => {
     const shots = process.env["DOCKWELL_TEST_ADDRESS_SHOTS"];
     const shoot = (name: string) => page.screenshot({ path: join(shots ?? "", `${name}.png`), animations: "disabled" });

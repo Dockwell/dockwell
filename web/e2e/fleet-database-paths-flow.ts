@@ -24,6 +24,7 @@ interface Listed {
 
 export const flow: Flow = {
   order: 30.6,
+  shard: 2,
   async run(page, run) {
     const { origin, step, shoot, bin, data, env } = run;
     const shell = {

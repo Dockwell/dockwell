@@ -93,6 +93,7 @@ async function connectAndDisconnect(page: Page, origin: string, step: (what: str
 
 export const flow: Flow = {
   order: 82.7,
+  shard: 1,
   async run(signedIn, { context, origin, step, shoot }) {
     await connectAndDisconnect(signedIn, origin, step);
     for (const [width, height] of [

@@ -81,4 +81,4 @@ export async function tokensFlow(page: Page, { origin, step, shoot }: TokensFlow
   }
 }
 
-export const flow: Flow = { order: 91, run: (page, run) => tokensFlow(page, run) };
+export const flow: Flow = { order: 91, shard: 2, run: (page, run) => tokensFlow(page, run) };

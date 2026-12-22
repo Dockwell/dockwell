@@ -9,6 +9,7 @@ import { bytes, number } from "./wire.ts";
 
 export const flow: Flow = {
   order: 30.5,
+  shard: 2,
   async run(page, { origin, step, bin, data, env }) {
     const shell = {
       ...process.env,

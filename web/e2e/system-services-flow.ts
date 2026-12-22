@@ -114,4 +114,4 @@ export async function systemServicesFlow(page: Page, { origin, step, shoot }: Sy
 }
 
 /** Where sign-in.ts runs this among the flows, beside processes (flows.ts). */
-export const flow: Flow = { order: 96, run: (page, run) => systemServicesFlow(page, run) };
+export const flow: Flow = { order: 96, shard: 3, run: (page, run) => systemServicesFlow(page, run) };

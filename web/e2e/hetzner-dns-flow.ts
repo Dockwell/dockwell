@@ -23,6 +23,7 @@ const CF_TOKEN = "e2e-cloudflare-token";
 export const flow: Flow = {
   // Runs after Cloudflare DNS providers and publish-domain-flow.
   order: 99.8,
+  shard: 1,
   run: async (page, { bin, data, origin, step, shoot }) => {
     const hzBase = process.env["DOCKWELL_TEST_HETZNER"];
     if (!hzBase) {

@@ -164,6 +164,7 @@ async function githubAppFlow(page: Page, { origin, step, shoot }: FlowRun, stand
  */
 export const flow: Flow = {
   order: 99.7,
+  shard: 2,
   run: async (page, run) => {
     const stand = process.env["DOCKWELL_TEST_GITHUB"];
     if (!stand) {

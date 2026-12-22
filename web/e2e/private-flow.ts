@@ -173,4 +173,4 @@ async function privateFlow(page: Page, { origin, step, shoot }: FlowRun) {
 }
 
 /** Where sign-in.ts runs this among the flows, right after Domains', on the fake engine (flows.ts). */
-export const flow: Flow = { order: 61, run: (page, run) => privateFlow(page, run) };
+export const flow: Flow = { order: 61, shard: 1, run: (page, run) => privateFlow(page, run) };

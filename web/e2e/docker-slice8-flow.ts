@@ -61,6 +61,7 @@ async function deployAsDeveloper(page: Page, data: string, projectId: string, de
 
 export const flow: Flow = {
   order: 69,
+  shard: 2,
   async run(page, { origin, shoot, step, bin, data, env }) {
     step("Compose templates: prepare, save, and use a pinned definition with a generated secret");
     const cli = (...args: string[]) =>

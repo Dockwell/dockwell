@@ -114,6 +114,7 @@ async function connectRest(
 
 export const flow: Flow = {
   order: 99,
+  shard: 2,
   run: async (page, { origin, step, shoot, bin, data }) => {
     if (!process.env["DOCKWELL_TEST_CLOUDFLARE"]) {
       step("DNS providers: there's no stand-in for Cloudflare here, so nothing writes DNS");

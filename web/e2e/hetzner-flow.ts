@@ -5,6 +5,7 @@ import { bytes, number } from "./wire.ts";
 
 export const flow: Flow = {
   order: 82.5,
+  shard: 1,
   async run(_, { context, origin, step }) {
     const phone = await context.newPage();
     try {

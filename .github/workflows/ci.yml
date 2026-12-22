@@ -1280,13 +1280,21 @@ jobs:
           path: bin/small-host.json
           retention-days: 7
 
+  # The panel's flows, dealt to three runners (web/e2e/flows.ts): each signs in afresh and runs
+  # the flows whose `shard` it is, and the runner named in the Makefile's e2e target also runs the
+  # log, file, update, terminal and invite scripts. One runner took 14 minutes on 2026-11-07, 44 to
+  # 48 by 2026-12-08, and 60 to 62 by 2026-12-22, when one run reached its 65 minutes and was
+  # cancelled. Each shard is meant to stay under 30 minutes, with 45 as the limit for a slow runner.
+  # The shard count is in each check's name. Main doesn't require these checks, but a change to the
+  # count renames them: change web/e2e/flows.ts's SHARDS and the Makefile in the same step.
   e2e:
-    name: Panel end to end
+    name: Panel end to end (${{ matrix.shard }} of 3)
     runs-on: ubuntu-24.04
-    # About 14 minutes on 2026-11-07, 28 to 30 on 2026-11-23 and 34 on 2026-11-28 before the phone-zh flow, as it
-    # grows with each flow, so this leaves room for a slow runner rather than cutting off a run that's still going.
-    # By 2026-12-08 passing runs took 44 to 48 minutes, and one on main ran past 50 and was cut off while passing.
-    timeout-minutes: 65
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The steps after this one run only when this change needs this job,
@@ -1312,11 +1320,11 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - name: The panel's flows end to end
+      - name: The panel's flows end to end, shard ${{ matrix.shard }} of 3
         if: steps.pick.outputs.run == 'true'
         env:
           CHROMIUM_PATH: /usr/bin/google-chrome
-        run: make e2e
+        run: make e2e E2E_SHARD=${{ matrix.shard }}
 
   schema:
     name: API schema

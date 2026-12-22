@@ -151,6 +151,7 @@ async function assertRowRetained(page: Page) {
 
 export const flow: Flow = {
   order: 71,
+  shard: 3,
   run: async (page, { origin, step, shoot, socket }) => {
     step("docker inventory: a server tab counts and opens all containers");
     const server = await ownServerPath(page, origin);

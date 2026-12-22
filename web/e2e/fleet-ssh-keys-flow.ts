@@ -93,6 +93,7 @@ function prove(dir: string, port: number, challenge: string, key: string) {
 }
 export const flow: Flow = {
   order: 9899,
+  shard: 2,
   async run(page, { origin, bin, data, env, step }) {
     const root = dirname(resolve(bin));
     const common = {

@@ -15,6 +15,7 @@ import { bytes, number } from "./wire.ts";
  */
 export const flow: Flow = {
   order: 99,
+  shard: 2,
   run: async (page, run) => {
     const { origin, step } = run;
     const serverPath = await ownServerPath(page, origin);

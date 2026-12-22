@@ -30,6 +30,7 @@ async function fixture(child: ChildProcess) {
 
 export const flow: Flow = {
   order: 98.3,
+  shard: 2,
   run: async (page, { origin, step, shoot, data, bin }) => {
     // The test endpoint follows the same address rules as production. Bind only
     // to a local non-loopback interface, with only the generated key authorized.

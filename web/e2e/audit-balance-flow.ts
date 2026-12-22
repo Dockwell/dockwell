@@ -90,6 +90,7 @@ async function assertPhoneTapTargets(
 
 export const flow: Flow = {
   order: 68,
+  shard: 3,
   async run(page, { browser, origin, step }) {
     const serverPath = await ownServerPath(page, origin);
     const serverId = serverPath.split("/").at(-1) ?? "";

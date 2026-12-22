@@ -83,4 +83,4 @@ export async function panelDomainFlow(page: Page, { origin, step, shoot }: Panel
 }
 
 /** Where sign-in.ts runs this among the flows: last, as it restarts the control plane (flows.ts). */
-export const flow: Flow = { order: 99, run: (page, run) => panelDomainFlow(page, run) };
+export const flow: Flow = { order: 99, shard: 3, run: (page, run) => panelDomainFlow(page, run) };

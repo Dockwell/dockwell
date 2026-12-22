@@ -239,4 +239,4 @@ export async function backupsFlow(page: Page, { origin, step, shoot }: BackupsFl
 }
 
 /** Where sign-in.ts runs this among the flows, on the fake engine (flows.ts). */
-export const flow: Flow = { order: 50, run: (page, run) => backupsFlow(page, run) };
+export const flow: Flow = { order: 50, shard: 1, run: (page, run) => backupsFlow(page, run) };

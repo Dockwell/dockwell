@@ -461,4 +461,4 @@ export async function alertsFlow(page: Page, { origin, step, shoot, docker, sock
 }
 
 /** Where sign-in.ts runs this among the flows, on the fake engine (flows.ts): after Settings. */
-export const flow: Flow = { order: 92, run: (page, run) => alertsFlow(page, run) };
+export const flow: Flow = { order: 92, shard: 3, run: (page, run) => alertsFlow(page, run) };

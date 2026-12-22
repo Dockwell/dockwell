@@ -284,4 +284,4 @@ export async function databasesFlow(page: Page, { origin, step, shoot, catalogDi
 }
 
 /** Where sign-in.ts runs this among the flows, on the fake engine (flows.ts). */
-export const flow: Flow = { order: 55, run: (page, run) => databasesFlow(page, run) };
+export const flow: Flow = { order: 55, shard: 1, run: (page, run) => databasesFlow(page, run) };

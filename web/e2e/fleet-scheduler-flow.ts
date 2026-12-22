@@ -259,4 +259,4 @@ export async function fleetSchedulerFlow(
 }
 
 /** Where sign-in.ts runs this among the flows (flows.ts): after loading's, before the second server leaves. */
-export const flow: Flow = { order: 98, run: (page, run) => fleetSchedulerFlow(page, run) };
+export const flow: Flow = { order: 98, shard: 2, run: (page, run) => fleetSchedulerFlow(page, run) };

@@ -396,4 +396,4 @@ export async function domainsFlow(page: Page, { origin, step, shoot }: DomainsFl
 }
 
 /** Where sign-in.ts runs this among the flows, on the fake engine (flows.ts). */
-export const flow: Flow = { order: 60, run: (page, run) => domainsFlow(page, run) };
+export const flow: Flow = { order: 60, shard: 1, run: (page, run) => domainsFlow(page, run) };

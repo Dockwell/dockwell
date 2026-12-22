@@ -46,6 +46,7 @@ async function fits(page: Page, selector: string) {
 
 export const flow: Flow = {
   order: 1,
+  shard: 2,
   async run(page, { data, origin, step, shoot }) {
     const server = await ownServerPath(page, origin);
     step("Docker cleanup: disk table, local image history and reviewed removals");

@@ -1129,4 +1129,4 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
 }
 
 /** Runs after all other flows so it can leave the suite clean and test every screen in zh-CN on a phone. */
-export const flow: Flow = { order: 1250, run: (page, run) => phoneZhFlow(page, run) };
+export const flow: Flow = { order: 1250, shard: 1, run: (page, run) => phoneZhFlow(page, run) };

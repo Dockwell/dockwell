@@ -171,4 +171,4 @@ async function manyServersFlow(page: Page, { origin, step }: Pick<FlowRun, "orig
 }
 
 /** Where sign-in.ts runs this among the flows, on the fake engine (flows.ts): after network, before settings. */
-export const flow: Flow = { order: 82, run: (page, run) => serversFlow(page, run) };
+export const flow: Flow = { order: 82, shard: 3, run: (page, run) => serversFlow(page, run) };

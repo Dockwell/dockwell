@@ -103,6 +103,7 @@ async function storageLoading(
 
 export const flow: Flow = {
   order: 1200,
+  shard: 2,
   async run(page, { origin, step, shoot, socket }) {
     const server = await ownServerPath(page, origin);
     await atWidth(page, { width: 1440, height: 900 });

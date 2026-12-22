@@ -54,6 +54,7 @@ export function runCloudflared(proc: string): void {
 export const flow: Flow = {
   // After DNS providers connects Cloudflare.
   order: 99.5,
+  shard: 1,
   run: async (page, run) => {
     const { origin, step, shoot, bin, data } = run;
     const api = process.env["DOCKWELL_TEST_CLOUDFLARE"];

@@ -84,6 +84,7 @@ async function applyCleanup(page: Page, plan: Awaited<ReturnType<typeof review>>
 
 export const flow: Flow = {
   order: 110,
+  shard: 3,
   async run(page, run) {
     const { origin, step, socket, docker } = run;
     const serverPath = await ownServerPath(page, origin);

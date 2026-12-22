@@ -85,6 +85,7 @@ async function checkNoOverflow(page: Page, width: number, label: string) {
 
 export const flow: Flow = {
   order: 66,
+  shard: 2,
   async run(page, { origin, step, shoot }) {
     const read = async <T>(path: string): Promise<T> =>
       (await (await page.request.get(`${origin}${path}`)).json()) as T;

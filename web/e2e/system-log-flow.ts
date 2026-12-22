@@ -89,4 +89,4 @@ export async function systemLogFlow(
 }
 
 /** Where sign-in.ts runs this among the flows, beside the system services. */
-export const flow: Flow = { order: 96, run: (page, run) => systemLogFlow(page, run) };
+export const flow: Flow = { order: 96, shard: 1, run: (page, run) => systemLogFlow(page, run) };

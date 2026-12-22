@@ -1229,4 +1229,4 @@ volumes:
 }
 
 /** Where sign-in.ts runs this among the flows, on the fake engine (flows.ts). */
-export const flow: Flow = { order: 20, run: (page, run) => planFlow(page, run) };
+export const flow: Flow = { order: 20, shard: 3, run: (page, run) => planFlow(page, run) };

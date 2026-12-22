@@ -667,6 +667,7 @@ async function healthShots(page: Page, shoot: (page: Page, name: string) => Prom
 // stand above provisions an isolated TLS receiver and exercises delivery.
 export const flow: Flow = {
   order: 90.5,
+  shard: 2,
   run: async (page, { origin, step, shoot }) => {
     step("open the log destination sheet from Integrations");
     await page.goto(`${origin}/settings/integrations`);

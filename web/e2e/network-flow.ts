@@ -102,4 +102,4 @@ export async function networkFlow(page: Page, { origin, step, shoot }: NetworkFl
 }
 
 /** Where sign-in.ts runs this among the flows, on the fake engine (flows.ts). */
-export const flow: Flow = { order: 80, run: (page, run) => networkFlow(page, run) };
+export const flow: Flow = { order: 80, shard: 1, run: (page, run) => networkFlow(page, run) };

@@ -30,6 +30,7 @@ function found(): Buffer {
 
 export const flow: Flow = {
   order: 99,
+  shard: 1,
   run: async (page, { origin, step, shoot }) => {
     step("sign-in providers: Integrations offers one, and won't read an issuer on the control server's own address");
     await atWidth(page, { width: 1440, height: 900 });

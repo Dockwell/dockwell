@@ -54,6 +54,7 @@ async function checkIngressLayout(page: Page) {
 
 export const flow: Flow = {
   order: 67,
+  shard: 1,
   async run(page, { origin, step }) {
     const shots = process.env["DOCKWELL_AUDIT_D_SHOTS"];
     const before = Boolean(shots && process.env["DOCKWELL_AUDIT_D_BEFORE"]);

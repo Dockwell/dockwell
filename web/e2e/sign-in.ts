@@ -22,6 +22,7 @@
 // screenshots of every screen at 1440, 800, 390 and 360 px, light and dark.
 //
 //   make e2e
+//   make e2e E2E_SHARD=2    # only the flows CI's second runner runs
 //   node web/e2e/sign-in.ts bin/dockwell --fake-docker bin/fakedocker --shots /tmp/shots
 //
 // Chromium is the system's: CHROMIUM_PATH, or /usr/bin/chromium.
@@ -38,7 +39,7 @@ import { type Browser, type BrowserContext, chromium, type Locator, type Page } 
 
 import { dockerMade, dockerProbe, dockerStop, removeMade } from "./docker-probe.ts";
 import { hostTools } from "./firewall-flow.ts";
-import { runFlows } from "./flows.ts";
+import { runFlows, SHARDS } from "./flows.ts";
 import { describePages, watchBrowser } from "./report.ts";
 import { atWidth, LONG_HOSTNAME, onTop } from "./sheets.ts";
 
@@ -54,10 +55,20 @@ process.env["DOCKWELL_TEST_BUILD_SECRETS"] ??= mkdtempSync(join(tmpdir(), "dockw
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { shots: { type: "string" }, "fake-docker": { type: "string" }, flow: { type: "string" } },
+  options: {
+    shots: { type: "string" },
+    "fake-docker": { type: "string" },
+    flow: { type: "string" },
+    shard: { type: "string" },
+  },
 });
 const bin = resolve(positionals[0] ?? "bin/dockwell");
 const shots = values.shots ? resolve(values.shots) : undefined;
+// --shard n runs only the flows in shard n, as each of CI's runners does (flows.ts).
+const shard = values.shard === undefined ? undefined : Number(values.shard);
+if (shard !== undefined && !(Number.isInteger(shard) && shard >= 1 && shard <= SHARDS)) {
+  throw new Error(`--shard is a number from 1 to ${SHARDS}, such as --shard 2. Got ${values.shard}`);
+}
 const shotPrefix = process.env["DOCKWELL_E2E_SHOT_PREFIX"] ?? (values.flow ? `${values.flow}-` : "");
 const port = 7650 + Math.floor(Math.random() * 300);
 const origin = `http://localhost:${port}`;
@@ -1092,11 +1103,12 @@ async function main() {
         },
       },
       values.flow,
+      shard,
     );
     // What make docker-panel-e2e does at its end, where only CI could see it.
     step("Docker: what the run made comes off, networks and volumes too");
     const made = await dockerMade(fakeSocket);
-    if (!values.flow && made.networks.length === 0)
+    if (!values.flow && shard === undefined && made.networks.length === 0)
       fail("the flow left no network, so this shows nothing about removing one");
     const left = await removeMade(fakeSocket, before);
     if (left.length > 0) fail(`removing what the run made left ${left.join(", ")}`);

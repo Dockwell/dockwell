@@ -131,5 +131,6 @@ export async function containersFlow(
 /** Where sign-in.ts runs this among the flows, on the fake engine (flows.ts). */
 export const flow: Flow = {
   order: 70,
+  shard: 1,
   run: (page, run) => containersFlow(page, { ...run, image: "acme/legacy:prints" }),
 };

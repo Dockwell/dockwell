@@ -65,6 +65,7 @@ async function fits(page: Page, selector: string) {
 
 export const flow: Flow = {
   order: 2,
+  shard: 3,
   async run(page, { origin, socket, step, shoot }) {
     const server = await ownServerPath(page, origin);
     const anonName = "e".repeat(64);

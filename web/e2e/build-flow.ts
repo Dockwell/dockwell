@@ -368,6 +368,7 @@ export async function startGitServer(path: string, dir: string): Promise<{ url: 
  */
 export const flow: Flow = {
   order: 15,
+  shard: 1,
   run: async (page, run) => {
     const path = process.env["DOCKWELL_E2E_GITSERVE"];
     if (!path)

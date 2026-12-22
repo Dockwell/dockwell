@@ -106,6 +106,7 @@ async function pollUntil<T>(label: string, fn: () => Promise<T | undefined>, tim
 
 export const flow: Flow = {
   order: 99.9,
+  shard: 3,
   run: async (page, run) => {
     const { origin, step, shoot, bin, data, env } = run;
     const gh = process.env["DOCKWELL_TEST_GITHUB"];

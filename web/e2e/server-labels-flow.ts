@@ -112,4 +112,4 @@ export async function serverLabelsFlow(
 }
 
 /** Where sign-in.ts runs this among the flows (flows.ts): just after Servers' own. */
-export const flow: Flow = { order: 82.5, run: (page, run) => serverLabelsFlow(page, run) };
+export const flow: Flow = { order: 82.5, shard: 1, run: (page, run) => serverLabelsFlow(page, run) };

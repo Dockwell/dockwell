@@ -18,6 +18,7 @@ const APPS = ["several-a", "several-b"];
 
 export const flow: Flow = {
   order: 98,
+  shard: 2,
   run: async (page, { origin, step, shoot, bin, data, env }) => {
     if (!process.env["DOCKWELL_TEST_REGISTRY"]) {
       step("update several: there's no registry stand-in on this engine, so nothing is checked");

@@ -96,6 +96,7 @@ async function applyFixture(page: Page, fixture: { id: string; fingerprint: stri
 
 export const flow: Flow = {
   order: 73,
+  shard: 1,
   run: async (page, { origin, step, shoot, socket }) => {
     const server = await ownServerPath(page, origin);
     const list = `${origin}${server}/docker/composes`;

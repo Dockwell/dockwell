@@ -239,6 +239,7 @@ async function closePlan(page: Page): Promise<void> {
 
 export const flow: Flow = {
   order: 529,
+  shard: 2,
   async run(page, { origin, step, shoot }) {
     const watch = /ServerService\/WatchServers(\?|$)/;
     const listIngress = /DomainService\/ListIngress(\?|$)/;

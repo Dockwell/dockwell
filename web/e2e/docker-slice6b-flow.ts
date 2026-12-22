@@ -16,6 +16,7 @@ const reviewed = "fixture/archive-image-with-a-long-repository-name:original-imp
 
 export const flow: Flow = {
   order: 1.6,
+  shard: 3,
   async run(page, { origin, shoot, step, socket }) {
     const scratch = mkdtempSync(join(tmpdir(), "dockwell-archive-e2e-"));
     try {

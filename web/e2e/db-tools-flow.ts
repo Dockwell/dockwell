@@ -176,4 +176,4 @@ export async function dbToolsFlow(page: Page, { origin, step, shoot }: FlowRun) 
   await atWidth(page, { width: 1440, height: 900 });
 }
 
-export const flow: Flow = { order: 56, run: (page, run) => dbToolsFlow(page, run) };
+export const flow: Flow = { order: 56, shard: 1, run: (page, run) => dbToolsFlow(page, run) };

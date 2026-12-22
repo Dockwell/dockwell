@@ -77,4 +77,4 @@ export async function newAppCatalogFlow(page: Page, { origin, step, shoot }: Flo
   if (!new URL(page.url()).pathname.startsWith("/apps/")) fail(`Memos lands on ${page.url()}`);
 }
 
-export const flow: Flow = { order: 45, run: (page, run) => newAppCatalogFlow(page, run) };
+export const flow: Flow = { order: 45, shard: 1, run: (page, run) => newAppCatalogFlow(page, run) };

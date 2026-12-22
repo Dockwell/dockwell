@@ -72,6 +72,7 @@ async function checkLayout(page: Page, selector: string) {
 
 export const flow: Flow = {
   order: 1.5,
+  shard: 1,
   async run(page, { origin, socket, step, shoot }) {
     const server = await ownServerPath(page, origin);
     const images = `${origin}${server}/docker/images`;

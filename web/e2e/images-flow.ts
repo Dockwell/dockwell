@@ -12,6 +12,7 @@ function fail(message: string): never {
 
 export const flow: Flow = {
   order: 11,
+  shard: 3,
   run: async (page, { origin, step, shoot }) => {
     if (!process.env["DOCKWELL_TEST_REGISTRY"]) {
       step("images: there's no registry stand-in on this engine, so New app reads no image");

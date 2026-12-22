@@ -83,4 +83,4 @@ export async function metricsHistoryFlow(page: Page, { origin, step, shoot }: Me
 }
 
 /** Runs right after processes-flow.ts (order 95). */
-export const flow: Flow = { order: 96, run: (page, run) => metricsHistoryFlow(page, run) };
+export const flow: Flow = { order: 96, shard: 1, run: (page, run) => metricsHistoryFlow(page, run) };

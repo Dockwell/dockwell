@@ -581,6 +581,7 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
 
 export const flow: Flow = {
   order: 55.6,
+  shard: 2,
   async run(_, run) {
     for (const engine of engines) await runFailoverCase(run, engine);
   },

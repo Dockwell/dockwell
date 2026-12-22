@@ -54,6 +54,7 @@ fi`,
 
 export const flow: Flow = {
   order: 9900,
+  shard: 2,
   async run(page, { origin, bin, data, env, step }) {
     const root = dirname(resolve(bin));
     const common = {

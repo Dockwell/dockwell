@@ -19,6 +19,7 @@ interface BuildRead {
 
 export const flow: Flow = {
   order: 1300,
+  shard: 2,
   async run(page, { origin, bin, data, env, step, shoot }) {
     const root = dirname(resolve(bin));
     const common = {

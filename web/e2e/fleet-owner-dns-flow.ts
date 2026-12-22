@@ -24,6 +24,7 @@ const answer = (route: Route, body: Buffer) => route.fulfill({ contentType: "app
 
 export const flow: Flow = {
   order: 526,
+  shard: 1,
   async run(page, { origin, step, shoot, context }) {
     const base = process.env["DOCKWELL_TEST_DELEGATION"];
     if (!base) throw new Error("Missing delegation stand-in");

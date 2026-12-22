@@ -30,6 +30,7 @@ async function chooseFolder(sheet: ReturnType<typeof buildSheet>, dir: string) {
 
 export const flow: Flow = {
   order: 1.65,
+  shard: 1,
   async run(page, { origin, shoot, step, socket }) {
     const dir = mkdtempSync(join(tmpdir(), "dockwell-build-e2e-"));
     const published: string[] = [];
