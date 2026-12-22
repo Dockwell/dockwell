@@ -366,7 +366,7 @@ func (t *Tx) TimelineEntries(ctx context.Context, places []TimelinePlace) ([]Tim
 	}
 	changes := map[string]*Change{}
 	if len(changeIDs) > 0 {
-		rows, err := t.query(ctx, `SELECT `+changeColumns+` FROM changes WHERE id IN (`+marks(len(changeIDs))+`)`, changeIDs...)
+		rows, err := t.query(ctx, `SELECT `+t.changeColumns()+` FROM changes WHERE id IN (`+marks(len(changeIDs))+`)`, changeIDs...)
 		if err != nil {
 			return nil, fmt.Errorf("can't read the timeline's changes: %w", err)
 		}

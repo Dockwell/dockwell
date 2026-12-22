@@ -347,10 +347,10 @@ func (e *Engine) publishLocalCacheNetworks(ctx context.Context, change string, m
 	return nil
 }
 
-func (e *Engine) stageFleetCache(ctx context.Context, change string, it *item, server string, p *Progress, image resource.Image) error {
+func (e *Engine) stageFleetCache(ctx context.Context, change string, it *item, server string, u *Update, image resource.Image) error {
 	now := e.now()
 	return e.db.Revise(ctx, func(tx *store.RevisionTx) error {
-		if err := writeProgress(ctx, tx, change, p, now); err != nil {
+		if err := writeUpdate(ctx, tx, change, u, now); err != nil {
 			return err
 		}
 		// Keep the placement pending so discovery cannot publish it. Keep the

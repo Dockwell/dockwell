@@ -201,16 +201,18 @@ func (t *RevisionTx) CreateChange(ctx context.Context, c Change) error {
 	return t.exportMutation(ctx, c.ID, true, false)
 }
 
-const changeColumns = `id, summary, actor, state, reverts, fingerprint, fingerprint_scheme, plan, error, created_at, applied_at,
-	proposed_via, applied_by, applied_via, progress, acts_for, fleet`
+func (t *Tx) changeColumns() string {
+	return `id, summary, actor, state, reverts, fingerprint, fingerprint_scheme, plan, error, created_at, applied_at,
+	proposed_via, applied_by, applied_via, acts_for, fleet, ` + t.progressColumns()
+}
 
 func scanChange(row interface{ Scan(...any) error }) (Change, error) {
 	var c Change
 	var reverts, errText, appliedBy, appliedVia sql.NullString
 	var created int64
 	var applied sql.NullInt64
-	err := row.Scan(&c.ID, &c.Summary, &c.Actor, &c.State, &reverts, &c.Fingerprint, &c.FingerprintScheme, &c.Plan, &errText, &created, &applied,
-		&c.ProposedVia, &appliedBy, &appliedVia, &c.Progress, &c.ActsFor, &c.Fleet)
+	err := scanProgress(row, &c.Progress, &c.ID, &c.Summary, &c.Actor, &c.State, &reverts, &c.Fingerprint, &c.FingerprintScheme, &c.Plan, &errText, &created, &applied,
+		&c.ProposedVia, &appliedBy, &appliedVia, &c.ActsFor, &c.Fleet)
 	c.Reverts, c.Error, c.CreatedAt = reverts.String, errText.String, fromMillis(created)
 	c.AppliedBy, c.AppliedVia = appliedBy.String, appliedVia.String
 	if applied.Valid {
@@ -221,7 +223,7 @@ func scanChange(row interface{ Scan(...any) error }) (Change, error) {
 
 // GetChange returns a change with its items, or ErrNotFound.
 func (t *Tx) GetChange(ctx context.Context, changeID string) (Change, error) {
-	c, err := scanChange(t.queryRow(ctx, `SELECT `+changeColumns+` FROM changes WHERE id = ?`, changeID))
+	c, err := scanChange(t.queryRow(ctx, `SELECT `+t.changeColumns()+` FROM changes WHERE id = ?`, changeID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Change{}, ErrNotFound
 	}
@@ -264,7 +266,7 @@ func (t *Tx) GetChanges(ctx context.Context, changeIDs []string) (map[string]Cha
 	for i, id := range changeIDs {
 		args[i] = id
 	}
-	rows, err := t.query(ctx, `SELECT `+changeColumns+` FROM changes WHERE id IN (`+marks(len(args))+`)`, args...)
+	rows, err := t.query(ctx, `SELECT `+t.changeColumns()+` FROM changes WHERE id IN (`+marks(len(args))+`)`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("can't read changes: %w", err)
 	}
@@ -295,7 +297,7 @@ func (t *Tx) GetChangeProgress(ctx context.Context, changeIDs []string) (map[str
 	for i, id := range changeIDs {
 		args[i] = id
 	}
-	rows, err := t.query(ctx, `SELECT id, state, progress FROM changes WHERE id IN (`+marks(len(args))+`)`, args...)
+	rows, err := t.query(ctx, `SELECT id, state, `+t.progressColumns()+` FROM changes WHERE id IN (`+marks(len(args))+`)`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("can't read change progress: %w", err)
 	}
@@ -303,7 +305,7 @@ func (t *Tx) GetChangeProgress(ctx context.Context, changeIDs []string) (map[str
 	for rows.Next() {
 		var id string
 		var c ChangeProgress
-		if err := rows.Scan(&id, &c.State, &c.Progress); err != nil {
+		if err := scanProgress(rows, &c.Progress, &id, &c.State); err != nil {
 			return nil, fmt.Errorf("can't read change progress: %w", err)
 		}
 		out[id] = c
@@ -355,7 +357,7 @@ func (t *Tx) AnyApplying(ctx context.Context) (bool, error) {
 // ListChanges returns at most limit changes, newest first, without their
 // items, from where page says.
 func (t *Tx) ListChanges(ctx context.Context, page ChangePage, limit int) ([]Change, error) {
-	query := `SELECT ` + changeColumns + ` FROM changes`
+	query := `SELECT ` + t.changeColumns() + ` FROM changes`
 	var where []string
 	args := []any{}
 	if page.ID != "" {
@@ -399,7 +401,7 @@ func (t *Tx) ListChanges(ctx context.Context, page ChangePage, limit int) ([]Cha
 // one of serverIDs. Used by automatic failover maintenance suppression so busy
 // fleets never push an applying reboot past a fixed page limit (ADR 0137).
 func (t *Tx) ListApplyingAndRecentFleetChanges(ctx context.Context, serverIDs, fleetKinds []string, since time.Time) ([]Change, error) {
-	query := `SELECT ` + changeColumns + ` FROM changes WHERE state = ?`
+	query := `SELECT ` + t.changeColumns() + ` FROM changes WHERE state = ?`
 	args := []any{ChangeApplying}
 	if len(serverIDs) > 0 && len(fleetKinds) > 0 {
 		query += ` OR (fleet IN (` + marks(len(fleetKinds)) + `) AND state IN (?, ?) AND COALESCE(applied_at, created_at) >= ? AND id IN (SELECT change_id FROM change_servers WHERE server_id IN (` + marks(len(serverIDs)) + `)))`
@@ -440,7 +442,7 @@ func (t *Tx) Reverting(ctx context.Context, changeIDs []string) ([]Change, error
 		args[i] = id
 	}
 	marks := strings.Repeat("?, ", len(changeIDs)-1) + "?"
-	rows, err := t.query(ctx, `SELECT id, actor, state, reverts, error, plan, progress FROM changes WHERE reverts IN (`+marks+`) ORDER BY created_at, id`, args...)
+	rows, err := t.query(ctx, `SELECT id, actor, state, reverts, error, plan, `+t.progressColumns()+` FROM changes WHERE reverts IN (`+marks+`) ORDER BY created_at, id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("can't read the changes that revert others: %w", err)
 	}
@@ -449,7 +451,7 @@ func (t *Tx) Reverting(ctx context.Context, changeIDs []string) ([]Change, error
 	for rows.Next() {
 		var c Change
 		var errText sql.NullString
-		if err := rows.Scan(&c.ID, &c.Actor, &c.State, &c.Reverts, &errText, &c.Plan, &c.Progress); err != nil {
+		if err := scanProgress(rows, &c.Progress, &c.ID, &c.Actor, &c.State, &c.Reverts, &errText, &c.Plan); err != nil {
 			return nil, fmt.Errorf("can't read the changes that revert others: %w", err)
 		}
 		c.Error = errText.String
@@ -473,10 +475,14 @@ func (t *RevisionTx) StartApplying(ctx context.Context, changeID, by, via string
 	return t.exportMutation(ctx, changeID, true, true)
 }
 
-// SetChangeProgress records how an applying change's steps are going.
+// SetChangeProgress replaces the entire checkpoint. Readers see the old
+// checkpoint with its step rows or the new checkpoint without them.
 func (t *RevisionTx) SetChangeProgress(ctx context.Context, changeID string, progress []byte) error {
 	if _, err := t.exec(ctx, `UPDATE changes SET progress = ? WHERE id = ?`, progress, changeID); err != nil {
 		return fmt.Errorf("can't record the progress of change %s: %w", changeID, err)
+	}
+	if _, err := t.exec(ctx, `DELETE FROM change_step_progress WHERE change_id = ?`, changeID); err != nil {
+		return fmt.Errorf("can't clear the checkpointed steps of change %s: %w", changeID, err)
 	}
 	return t.markDrainProgress(ctx, changeID)
 }

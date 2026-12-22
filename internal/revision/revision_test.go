@@ -49,14 +49,14 @@ func (f fleet) Agent(id string) (resource.Agent, bool) {
 	return s.agent, s.online.Load()
 }
 
-func setup(t *testing.T, b store.Backend, ids ...string) (*Engine, fleet, *store.DB) {
+func setup(t testing.TB, b store.Backend, ids ...string) (*Engine, fleet, *store.DB) {
 	t.Helper()
 	e, f, db, _ := setupAt(t, b, ids...)
 	return e, f, db
 }
 
 // setupAt is setup that also says where the store is, for storetest.
-func setupAt(t *testing.T, b store.Backend, ids ...string) (*Engine, fleet, *store.DB, string) {
+func setupAt(t testing.TB, b store.Backend, ids ...string) (*Engine, fleet, *store.DB, string) {
 	t.Helper()
 	db, location := storetest.Open(t, b)
 	if _, err := Setup(t.Context(), db, slog.New(slog.DiscardHandler)); err != nil {
@@ -129,7 +129,7 @@ func rule(server, name string, port uint32, sources ...string) Edit {
 	}
 }
 
-func propose(t *testing.T, e *Engine, summary string, edits ...Edit) *Plan {
+func propose(t testing.TB, e *Engine, summary string, edits ...Edit) *Plan {
 	t.Helper()
 	p, err := e.Propose(t.Context(), Proposal{Summary: summary, Actor: "usr_test", Edits: edits})
 	if err != nil {
@@ -138,7 +138,7 @@ func propose(t *testing.T, e *Engine, summary string, edits ...Edit) *Plan {
 	return p
 }
 
-func apply(t *testing.T, e *Engine, p *Plan) {
+func apply(t testing.TB, e *Engine, p *Plan) {
 	t.Helper()
 	if err := e.Apply(t.Context(), p.Change); err != nil {
 		t.Fatal(err)

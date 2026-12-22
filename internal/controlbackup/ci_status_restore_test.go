@@ -35,6 +35,14 @@ func TestExtractSupersedesPendingCIStatuses(t *testing.T) {
 			}); err != nil {
 				return err
 			}
+			// The backup catches this deployment between steps. Extraction may
+			// retire pending CI statuses but must keep its recorded progress.
+			if err := tx.SetChangeProgress(ctx, changeID, []byte(`{"steps":[{"state":1},{"state":1}]}`)); err != nil {
+				return err
+			}
+			if err := tx.SetStepProgress(ctx, changeID, 0, []byte(`{"state":3}`)); err != nil {
+				return err
+			}
 			if err := tx.RecordCIDeploy(ctx, store.CIDeployOrigin{
 				CIDeployKey: store.CIDeployKey{
 					Service: serviceID,
@@ -121,7 +129,13 @@ func TestExtractSupersedesPendingCIStatuses(t *testing.T) {
 
 		var restored []store.CIStatusEntry
 		if err := restoredDB.View(ctx, func(tx *store.Tx) error {
-			var err error
+			c, err := tx.GetChange(ctx, changeID)
+			if err != nil {
+				return err
+			}
+			if c.State != store.ChangeApplying || string(c.Progress) != `{"steps":[{"state":3},{"state":1}]}` {
+				t.Errorf("restored change is %s with progress %s", c.State, c.Progress)
+			}
 			restored, err = tx.CIStatusAllForChange(ctx, changeID)
 			return err
 		}); err != nil {

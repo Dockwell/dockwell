@@ -1372,18 +1372,21 @@ func TestAStepIsAnnouncedOnlyOnceRecorded(t *testing.T) {
 }
 
 func testAStepIsAnnouncedOnlyOnceRecorded(t *testing.T, backend store.Backend) {
-	e, f, _, location := setupAt(t, backend, "srv_A")
+	e, f, db, location := setupAt(t, backend, "srv_A")
+	p := propose(t, e, "Open http and https", rule("srv_A", "http", 80), rule("srv_A", "https", 443))
 	restore := func() {}
 	f["srv_A"].agent = hooked{Agent: f["srv_A"].agent, apply: func(_ context.Context, step resource.Step, _ proto.Message) error {
 		switch step.Ref.Name {
 		case "http":
-			restore = storetest.FailUpdates(t, location, "changes", "progress") // as a full disk would
+			restore = storetest.FailUpdates(t, location, "deployments", "state") // as a full disk would
 		case "https":
 			restore()
+			if got := steps(t, stored(t, db, p.Change)); !slices.Equal(got, []StepState{StepQueued, StepQueued}) {
+				t.Errorf("the failed deployment left progress behind: %v", got)
+			}
 		}
 		return nil
 	}}
-	p := propose(t, e, "Open http and https", rule("srv_A", "http", 80), rule("srv_A", "https", 443))
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	updates := e.Watch(ctx, p.Change)

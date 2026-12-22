@@ -6627,10 +6627,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		server string
 		ref    resource.Ref
 	}
-	byRef := map[resource.Ref]*item{}
-	for i := range items {
-		byRef[items[i].ref] = &items[i]
-	}
+	byRef := itemsByRef(items)
 	progress := e.progress(c.ID)
 	if progress == nil {
 		progress = &Progress{}
@@ -6657,6 +6654,13 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		// drain takes off a server, once its new copy is up (ADR 0118).
 		early bool
 	}
+	// Index once, keeping the first match just as Progress.indexOf does.
+	type stepKey struct{ server, resourceID, provider string }
+	positions := make(map[stepKey]int, len(progress.Steps))
+	for i := len(progress.Steps) - 1; i >= 0; i-- {
+		s := &progress.Steps[i]
+		positions[stepKey{s.Server, s.ResourceID, s.Provider}] = i
+	}
 	var builds, deletes, last, drained []queued
 	// A service's replicas that stop first to be replaced go those that aren't
 	// healthy first, so each healthy one's turn finds another healthy beside it, and
@@ -6671,7 +6675,10 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		for i := range s.Steps {
 			q := queued{server: s.Server, name: s.Name, step: &s.Steps[i]}
 			if it, ok := byRef[q.step.Ref]; ok {
-				q.index = progress.indexOf(s.Server, it.id, q.step.Provider.Key())
+				q.index, ok = positions[stepKey{s.Server, it.id, q.step.Provider.Key()}]
+				if !ok {
+					q.index = -1
+				}
 			}
 			if q.step.Action == resource.ActionDelete && q.step.BackupFirst != nil {
 				// Its backup first, with the builds; the deletion itself, without it, last.
@@ -6853,8 +6860,8 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			if it := byRef[q.step.Ref]; it == nil || !it.waitsForServer() {
 				continue
 			}
-			_, u := e.failed(c.ID, q.index, fault.New(ErrLeftAway, "%s was asked to go, and the change failed beside it before it came back. Check it's back, and plan again what it still needs", q.name))
-			if e.recordProgress(ctx, c.ID) {
+			u := e.failed(c.ID, q.index, fault.New(ErrLeftAway, "%s was asked to go, and the change failed beside it before it came back. Check it's back, and plan again what it still needs", q.name))
+			if e.recordUpdate(ctx, c.ID, u) {
 				e.announce(c.ID, u)
 			}
 		}
@@ -6895,13 +6902,13 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		it := byRef[q.step.Ref]
 		err = stepFailure(q.name, err)
 		plain, detail = resource.Explain(err)
-		p, u := e.failed(c.ID, q.index, err)
+		u := e.failed(c.ID, q.index, err)
 		var recorded bool
 		// A step at Cloudflare deploys nothing on its server (ADR 0104).
 		if untouched && it.rev == it.base || q.step.Provider != nil {
-			recorded = e.recordProgress(ctx, c.ID)
+			recorded = e.recordUpdate(ctx, c.ID, u)
 		} else {
-			recorded = e.deployed(ctx, c.ID, it, q.server, err, p)
+			recorded = e.deployed(ctx, c.ID, it, q.server, err, u)
 		}
 		if recorded {
 			e.announce(c.ID, u)
@@ -6927,7 +6934,8 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	// server when the control plane starts again, and finds it done or not.
 	interrupt := func(qi int) error {
 		q := queue[qi]
-		_, u := e.step(c.ID, q.index, StepQueued, stepMessage(StepQueued, q.step, q.name))
+		u := e.step(c.ID, q.index, StepQueued, stepMessage(StepQueued, q.step, q.name))
+		// Include any other servers waiting for the end of the wave.
 		if e.recordProgress(ctx, c.ID) {
 			e.announce(c.ID, u)
 		}
@@ -6960,7 +6968,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		if cutover {
 			cleanupFailures[q.server] = cmp.Or(couldntPlan, msg)
 		}
-		_, u := e.step(c.ID, q.index, StepWaiting, msg)
+		u := e.step(c.ID, q.index, StepWaiting, msg)
 		waits = append(waits, u)
 	}
 	// Each server's last step of a kind under the firewall's timer waits for the
@@ -7005,7 +7013,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	// the route's server, with mu held but for the call (ADR 0104).
 	runProvider := func(qi int, q queued) result {
 		it := byRef[q.step.Ref]
-		_, u := e.step(c.ID, q.index, StepRunning, stepMessage(StepRunning, q.step, q.name))
+		u := e.step(c.ID, q.index, StepRunning, stepMessage(StepRunning, q.step, q.name))
 		e.announce(c.ID, u)
 		route, step := publishRouteOf(it, q.server), *q.step.Provider
 		callCtx, called := e.calling(ctx)
@@ -7035,8 +7043,8 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		default:
 			return stopped(err, true)
 		}
-		_, done := e.finished(c.ID, q.index, cmp.Or(said, stepMessage(StepDone, q.step, q.name)), q.step.Action)
-		if e.recordProgress(ctx, c.ID) {
+		done := e.finished(c.ID, q.index, cmp.Or(said, stepMessage(StepDone, q.step, q.name)), q.step.Action)
+		if e.recordUpdate(ctx, c.ID, done) {
 			e.announce(c.ID, done)
 		}
 		return result{}
@@ -7058,8 +7066,8 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	// runOne carries out one step, with mu held.
 	runOne := func(qi int, q queued) result {
 		if plan.SendCertificate != "" {
-			_, u := e.finished(c.ID, q.index, "Certificate delivery approved", q.step.Action)
-			if e.recordProgress(ctx, c.ID) {
+			u := e.finished(c.ID, q.index, "Certificate delivery approved", q.step.Action)
+			if e.recordUpdate(ctx, c.ID, u) {
 				e.announce(c.ID, u)
 			}
 			return result{}
@@ -7071,7 +7079,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		loss := plan.LossMove
 		staleCopy := loss != nil && q.server == loss.Source && q.step.Ref == loss.Service && q.step.Action == resource.ActionDelete
 		if it.ref.Kind == pgreplica.Kind {
-			_, u := e.step(c.ID, q.index, StepRunning, stepMessage(StepRunning, q.step, q.name))
+			u := e.step(c.ID, q.index, StepRunning, stepMessage(StepRunning, q.step, q.name))
 			e.announce(c.ID, u)
 			callCtx, called := e.calling(ctx)
 			mu.Unlock()
@@ -7083,8 +7091,8 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 					return result{outcome: interrupted, err: interrupt(qi)}
 				}
 				if errors.Is(err, resource.ErrReplicaRelayDrainPending) {
-					_, waiting := e.step(c.ID, q.index, StepWaiting, relayDrainStepMessage)
-					if e.recordProgress(ctx, c.ID) {
+					waiting := e.step(c.ID, q.index, StepWaiting, relayDrainStepMessage)
+					if e.recordUpdate(ctx, c.ID, waiting) {
 						e.announce(c.ID, waiting)
 					}
 					e.scheduleApplyingRetry(c.ID, e.retryReplicaDrain)
@@ -7104,12 +7112,12 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 				}
 				return stopped(err, false)
 			}
-			p, u := e.finished(c.ID, q.index, said, q.step.Action)
+			u = e.finished(c.ID, q.index, said, q.step.Action)
 			placement := q.server
 			if was := it.replicaRemoval(); was != nil {
 				placement = was.GetServer()
 			}
-			if e.deployed(ctx, c.ID, it, placement, nil, p) {
+			if e.deployed(ctx, c.ID, it, placement, nil, u) {
 				e.announce(c.ID, u)
 			}
 			done[at{q.server, it.ref}] = true
@@ -7208,8 +7216,8 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		// Stage the live copy before withdrawing the replica from DNS and ingress.
 		if m := plan.FleetMove; m != nil && !IsRollback(c) && q.step.Ref == m.Service &&
 			q.server == m.Source && q.step.Action == resource.ActionDelete && !q.step.Finishing {
-			_, u := e.step(c.ID, q.index, StepRunning, "Copying the volumes while the source service runs")
-			if e.recordProgress(ctx, c.ID) {
+			u := e.step(c.ID, q.index, StepRunning, "Copying the volumes while the source service runs")
+			if e.recordUpdate(ctx, c.ID, u) {
 				e.announce(c.ID, u)
 			}
 			mu.Unlock()
@@ -7260,7 +7268,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		waitedReboot := asked
 		if !finishingReboot && !waitedReboot {
 			running := stepMessage(StepRunning, q.step, q.name)
-			_, u := e.step(c.ID, q.index, StepRunning, running)
+			u := e.step(c.ID, q.index, StepRunning, running)
 			e.announce(c.ID, u)
 		}
 		callCtx, called := e.calling(ctx)
@@ -7276,8 +7284,8 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		}
 		if m := plan.FleetMove; m != nil && !IsRollback(c) && q.step.Ref == m.Service &&
 			q.server == m.Target && q.step.Action == resource.ActionCreate && !q.step.Finishing {
-			_, u := e.step(c.ID, q.index, StepRunning, "The source stopped. Copying and verifying the final data before starting the target")
-			if e.recordProgress(ctx, c.ID) {
+			u := e.step(c.ID, q.index, StepRunning, "The source stopped. Copying and verifying the final data before starting the target")
+			if e.recordUpdate(ctx, c.ID, u) {
 				e.announce(c.ID, u)
 			}
 			mu.Unlock()
@@ -7316,8 +7324,12 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			if o.Waits != nil {
 				e.awaits(c.ID, index, *o.Waits)
 			}
-			if o.FirstStartRetry != nil && e.firstStartRetry(c.ID, index, *o.FirstStartRetry) {
-				e.recordProgress(ctx, c.ID)
+			if o.FirstStartRetry != nil {
+				mu.Lock()
+				if u := e.firstStartRetry(c.ID, index, *o.FirstStartRetry); u != nil {
+					e.recordUpdate(ctx, c.ID, u)
+				}
+				mu.Unlock()
 			}
 			if o.Replacing {
 				// It comes during the call, with the run's lock let go, while another
@@ -7405,7 +7417,11 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			}
 			svc := desired.(*resourcev1.Service)
 			err = e.prepareFleetBuild(callCtx, b, svc, expected, func(server, state, digest string) {
+				// This checkpoints the whole change. A step committed between
+				// taking its snapshot and clearing step rows would be lost.
+				mu.Lock()
 				e.recordFleetTransfer(ctx, c.ID, it.id, server, state, digest)
+				mu.Unlock()
 				for _, d := range b.Targets {
 					if d.Server == server {
 						resource.Progress(callCtx, fmt.Sprintf("Image transfer to %s: %s", d.Name, state))
@@ -7488,7 +7504,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			// waits for it to connect from its new boot, which Resume finds. An
 			// agent's upgrade waits for it to connect at its new version.
 			pending[q.server] = q.name
-			_, u := e.step(c.ID, q.index, StepWaiting, stepMessage(StepWaiting, q.step, q.name))
+			u := e.step(c.ID, q.index, StepWaiting, stepMessage(StepWaiting, q.step, q.name))
 			waits = append(waits, u)
 			return result{}
 		}
@@ -7555,7 +7571,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		if err := e.keepSSHRulePorts(ctx, c, q.server, move); err != nil {
 			e.logger.ErrorContext(ctx, "can't record the kept SSH port in the firewall rules", "change", c.ID, "error", err)
 			pending[q.server] = q.name
-			_, u := e.step(c.ID, q.index, StepWaiting, "SSH was kept. Waiting to record the firewall rule ports in the control plane.")
+			u := e.step(c.ID, q.index, StepWaiting, "SSH was kept. Waiting to record the firewall rule ports in the control plane.")
 			waits = append(waits, u)
 			return result{}
 		}
@@ -7567,13 +7583,13 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		if q.step.NeverBegan {
 			did, said = resource.ActionNone, alreadyHasIt
 		}
-		p, u := e.finished(c.ID, q.index, said, did)
+		u := e.finished(c.ID, q.index, said, did)
 		completedCutover := !IsRollback(c) && plan.FleetMove != nil && q.server == plan.FleetMove.Target &&
 			q.step.Ref == plan.FleetMove.Service && q.step.Action == resource.ActionCreate
 		image := resource.Image{Digest: told.Digest, ID: told.LocalImageID}
 		images[at{q.server, it.ref}] = image
 		if m := plan.FleetMove; completedCutover && len(m.CacheUsers) != 0 {
-			if err := e.stageFleetCache(ctx, c.ID, it, q.server, p, image); err != nil {
+			if err := e.stageFleetCache(ctx, c.ID, it, q.server, u, image); err != nil {
 				e.logger.WarnContext(ctx, "can't record the staged cache", "change", c.ID, "error", err)
 				return result{outcome: interrupted, err: ErrInterrupted}
 			}
@@ -7581,7 +7597,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			done[at{q.server, it.ref}] = true
 			return result{}
 		}
-		if e.deployedImage(ctx, c.ID, it, q.server, nil, p, image) {
+		if e.deployedImage(ctx, c.ID, it, q.server, nil, u, image) {
 			e.announce(c.ID, u)
 		} else if completedCutover {
 			// The service is healthy. Stop here until the cutover can be saved.
@@ -7722,7 +7738,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			}
 			p := e.progress(c.ID)
 			p.FleetCacheCutover = true
-			if !e.deployed(ctx, c.ID, byRef[m.Service], m.Target, nil, p) {
+			if !e.deployed(ctx, c.ID, byRef[m.Service], m.Target, nil, &Update{Progress: p}) {
 				return ErrInterrupted
 			}
 			e.track(c.ID, *p)
@@ -7821,8 +7837,8 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 					// A length of time from when the wave before ended, which reads the same in every
 					// time zone and stays true however late it's read: a clock time would be the
 					// control plane's zone, not the reader's (#1206 audit's review, H1).
-					_, u := e.step(c.ID, q.index, StepWaiting, fmt.Sprintf("Wave %d starts %s after wave %d ends", w, human.Duration(waves.Pause), w-1))
-					if e.recordProgress(ctx, c.ID) {
+					u := e.step(c.ID, q.index, StepWaiting, fmt.Sprintf("Wave %d starts %s after wave %d ends", w, human.Duration(waves.Pause), w-1))
+					if e.recordUpdate(ctx, c.ID, u) {
 						e.announce(c.ID, u)
 					}
 					if !e.pauseUntil(ctx, until) {
@@ -7857,7 +7873,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 				}
 			}
 			if cacheLinkWait != "" && queue[qi].server == plan.FleetMove.Target {
-				_, u := e.step(c.ID, queue[qi].index, StepWaiting, cacheLinkWait)
+				u := e.step(c.ID, queue[qi].index, StepWaiting, cacheLinkWait)
 				waits = append(waits, u)
 				continue
 			}
@@ -7874,7 +7890,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 				if _, online := e.agents.Agent(q.server); !online {
 					message = "Cleanup waits for " + q.name + " to reconnect."
 				}
-				_, u := e.step(c.ID, q.index, StepWaiting, message)
+				u := e.step(c.ID, q.index, StepWaiting, message)
 				waits = append(waits, u)
 			case interrupted:
 				return r.err
@@ -8197,15 +8213,15 @@ func stepFailure(server string, err error) error {
 // record that can't be written is logged, not fatal: the step itself
 // happened, and Drift reads the servers, not this. It reports whether the
 // record was written.
-func (e *Engine) deployed(ctx context.Context, changeID string, it *item, server string, failed error, progress *Progress) bool {
+func (e *Engine) deployed(ctx context.Context, changeID string, it *item, server string, failed error, progress *Update) bool {
 	return e.deployedImage(ctx, changeID, it, server, failed, progress, resource.Image{})
 }
 
 // deployedImage is deployed, with what image it ran, as its registry knows it.
-func (e *Engine) deployedImage(ctx context.Context, changeID string, it *item, server string, failed error, progress *Progress, image resource.Image) bool {
+func (e *Engine) deployedImage(ctx context.Context, changeID string, it *item, server string, failed error, progress *Update, image resource.Image) bool {
 	now := e.now()
 	err := e.db.Revise(ctx, func(tx *store.RevisionTx) error {
-		if err := writeProgress(ctx, tx, changeID, progress, now); err != nil {
+		if err := writeUpdate(ctx, tx, changeID, progress, now); err != nil {
 			return err
 		}
 		if it.signInRepairServer != "" {
@@ -8240,16 +8256,38 @@ func (e *Engine) deployedImage(ctx context.Context, changeID string, it *item, s
 // logging a failure: the steps happened either way. It reports whether the
 // progress was written.
 func (e *Engine) recordProgress(ctx context.Context, changeID string) bool {
-	p := e.progress(changeID)
-	if p == nil {
+	return e.recordUpdate(ctx, changeID, &Update{Progress: e.progress(changeID)})
+}
+
+func (e *Engine) recordUpdate(ctx context.Context, changeID string, u *Update) bool {
+	if u == nil || u.Step == nil && u.Progress == nil {
 		return false
 	}
 	now := e.now()
-	err := e.db.Revise(ctx, func(tx *store.RevisionTx) error { return writeProgress(ctx, tx, changeID, p, now) })
+	err := e.db.Revise(ctx, func(tx *store.RevisionTx) error { return writeUpdate(ctx, tx, changeID, u, now) })
 	if err != nil {
 		e.logger.WarnContext(ctx, "can't record a change's progress", slog.String("change", changeID), slog.String("error", err.Error()))
 	}
 	return err == nil
+}
+
+// writeUpdate persists the same step snapshot announced to watchers.
+// Change-wide transitions (such as a fleet cutover) carry a full checkpoint.
+func writeUpdate(ctx context.Context, tx *store.RevisionTx, changeID string, u *Update, now time.Time) error {
+	if u == nil {
+		return nil
+	}
+	if u.Step == nil {
+		return writeProgress(ctx, tx, changeID, u.Progress, now)
+	}
+	b, err := json.Marshal(u.Step)
+	if err != nil {
+		return err
+	}
+	if err := tx.SetStepProgress(ctx, changeID, u.Index, b); err != nil {
+		return err
+	}
+	return writeRetries(ctx, tx, changeID, u.Index, u.Step, now)
 }
 
 // writeProgress records a change's progress in tx and commits any step-level
@@ -8267,36 +8305,42 @@ func writeProgress(ctx context.Context, tx *store.RevisionTx, changeID string, p
 		return err
 	}
 	for i := range p.Steps {
-		s := &p.Steps[i]
-		if s.ResourceID == "" || len(s.FirstStartRetries) == 0 {
+		if err := writeRetries(ctx, tx, changeID, i, &p.Steps[i], now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeRetries(ctx context.Context, tx *store.RevisionTx, changeID string, i int, s *StepProgress, now time.Time) error {
+	if s.ResourceID == "" {
+		return nil
+	}
+	for _, r := range s.FirstStartRetries {
+		if r.Attempt <= 0 {
 			continue
 		}
-		for _, r := range s.FirstStartRetries {
-			if r.Attempt <= 0 {
-				continue
-			}
-			detail, err := json.Marshal(FirstStartRetryEvent{
-				ChangeID: changeID,
-				Step:     i,
-				ExitCode: r.ExitCode,
-				Attempt:  r.Attempt,
-			})
-			if err != nil {
-				return err
-			}
-			eventID := id.At(id.Event, time.Time{}, fmt.Sprintf("first_start_retry\x00%s\x00%d\x00%s\x00%d", changeID, i, s.Server, r.Attempt))
-			if _, err := tx.RecordEventOnce(ctx, store.Event{
-				ID:      eventID,
-				At:      now,
-				Actor:   SystemActor,
-				Action:  ActionFirstStartRetried,
-				Subject: s.ResourceID,
-				Target:  s.Server,
-				Surface: ViaAutomatic,
-				Detail:  string(detail),
-			}); err != nil {
-				return err
-			}
+		detail, err := json.Marshal(FirstStartRetryEvent{
+			ChangeID: changeID,
+			Step:     i,
+			ExitCode: r.ExitCode,
+			Attempt:  r.Attempt,
+		})
+		if err != nil {
+			return err
+		}
+		eventID := id.At(id.Event, time.Time{}, fmt.Sprintf("first_start_retry\x00%s\x00%d\x00%s\x00%d", changeID, i, s.Server, r.Attempt))
+		if _, err := tx.RecordEventOnce(ctx, store.Event{
+			ID:      eventID,
+			At:      now,
+			Actor:   SystemActor,
+			Action:  ActionFirstStartRetried,
+			Subject: s.ResourceID,
+			Target:  s.Server,
+			Surface: ViaAutomatic,
+			Detail:  string(detail),
+		}); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -8847,7 +8891,11 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 	}
 	e.track(changeID, resumed(before, plan, items, e.now()))
 	// A wait on record is what says a step never began, and from here it may.
-	e.recordProgress(ctx, changeID)
+	// Resume can add steps. Save the new positions before writing any of them.
+	if !e.recordProgress(ctx, changeID) {
+		e.letGo(ctx, changeID)
+		return nil, fmt.Errorf("can't record the resumed steps of change %s", changeID)
+	}
 	e.published(changeID, store.ChangeApplying)
 	return &committed{c: c, asked: planned, items: items, plan: plan, resumed: true}, nil
 }
@@ -9116,10 +9164,11 @@ func (e *Engine) finishWith(ctx context.Context, c store.Change, state, errText,
 	}
 	enqueuedCI := false
 	err := e.db.Revise(ctx, func(tx *store.RevisionTx) error {
-		if err := tx.SetChangeState(ctx, c.ID, state, errText, time.Time{}); err != nil {
+		// The state transition exports the final progress, including skips.
+		if err := writeProgress(ctx, tx, c.ID, progress, now); err != nil {
 			return err
 		}
-		if err := writeProgress(ctx, tx, c.ID, progress, now); err != nil {
+		if err := tx.SetChangeState(ctx, c.ID, state, errText, time.Time{}); err != nil {
 			return err
 		}
 		switch {

@@ -239,14 +239,18 @@ func storeUses(uses []resource.Use) []store.Use {
 	return out
 }
 
-// revisions says, for each resource a spec uses, the revision it resolves
-// to once the change applies: what the change makes of it, or its latest
-// revision. It refuses one that won't be there.
-func (e *Engine) revisions(ctx context.Context, tx *store.Tx, items []item, it *item, spec proto.Message) (map[string]int, error) {
-	byRef := map[resource.Ref]*item{}
+func itemsByRef(items []item) map[resource.Ref]*item {
+	byRef := make(map[resource.Ref]*item, len(items))
 	for i := range items {
 		byRef[items[i].ref] = &items[i]
 	}
+	return byRef
+}
+
+// revisions says, for each resource a spec uses, the revision it resolves
+// to once the change applies: what the change makes of it, or its latest
+// revision. It refuses one that won't be there.
+func (e *Engine) revisions(ctx context.Context, tx *store.Tx, items []item, byRef map[resource.Ref]*item, it *item, spec proto.Message) (map[string]int, error) {
 	revs := map[string]int{}
 	for _, u := range e.usesOf(it, spec) {
 		// A use names its own scope where it isn't the user's, as a link's value from
@@ -294,13 +298,14 @@ func (e *Engine) revisions(ctx context.Context, tx *store.Tx, items []item, it *
 
 // pinAll pins what each item uses to the revision it resolves to.
 func (e *Engine) pinAll(ctx context.Context, tx *store.Tx, items []item) error {
+	byRef := itemsByRef(items)
 	for i := range items {
 		it := &items[i]
 		b, ok := e.binder(it.ref.Kind)
 		if !ok || it.spec == nil {
 			continue
 		}
-		revs, err := e.revisions(ctx, tx, items, it, it.spec)
+		revs, err := e.revisions(ctx, tx, items, byRef, it, it.spec)
 		if err != nil {
 			return err
 		}
@@ -317,12 +322,13 @@ func (e *Engine) pinAll(ctx context.Context, tx *store.Tx, items []item) error {
 // it changes: one that started using it since would otherwise keep the
 // old value.
 func (e *Engine) stillPinned(ctx context.Context, tx *store.Tx, c store.Change, items []item) error {
+	byRef := itemsByRef(items)
 	for i := range items {
 		it := &items[i]
 		if it.spec == nil {
 			continue
 		}
-		want, err := e.revisions(ctx, tx, items, it, it.spec)
+		want, err := e.revisions(ctx, tx, items, byRef, it, it.spec)
 		if err != nil {
 			return fmt.Errorf("%w. %s can't apply as it was planned, so propose the change again", err, c.ID)
 		}

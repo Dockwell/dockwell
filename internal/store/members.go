@@ -139,7 +139,7 @@ func (t *Tx) AcceptedInvite(ctx context.Context, userID string) (Invite, error) 
 // for one from before changes said so, by the hook's maker now. Newest first,
 // without their items.
 func (t *Tx) PlannedChangesOf(ctx context.Context, userID string) ([]Change, error) {
-	rows, err := t.query(ctx, `SELECT `+changeColumns+` FROM changes WHERE state = ? AND (actor = ? OR actor IN (SELECT 'token:' || id FROM api_tokens WHERE user_id = ?)
+	rows, err := t.query(ctx, `SELECT `+t.changeColumns()+` FROM changes WHERE state = ? AND (actor = ? OR actor IN (SELECT 'token:' || id FROM api_tokens WHERE user_id = ?)
 		OR acts_for = ? OR acts_for = '' AND actor IN (SELECT 'hook:' || id FROM git_hooks WHERE user_id = ?)) ORDER BY created_at DESC, id DESC`,
 		ChangePlanned, "user:"+userID, userID, userID, userID)
 	if err != nil {
