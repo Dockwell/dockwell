@@ -393,13 +393,24 @@ In **Integrations**, find **Hetzner Cloud** and choose **Connect**. Enter a **Pr
 
 ## Create servers at DigitalOcean
 
-In **Integrations**, find **DigitalOcean Droplets** and choose **Connect DigitalOcean** ([ADR 0146](adr/0146-servers-at-digitalocean-and-vultr.md)). Make a personal access token with **Custom scopes** and only the ones the card lists (**Copy scopes** copies them): `droplet:create`, `droplet:read`, `droplet:delete`, `regions:read`, `sizes:read`, `image:read`, `ssh_key:read`, `tag:create`, `tag:read`, `actions:read` and `account:read`. A full-access token also reaches DigitalOcean DNS, volumes and every other product. The check only reads, so connecting creates nothing billable, and the token stays bound to the team, or user, it was made for.
+In **Integrations**, find **DigitalOcean Droplets** and choose **Connect DigitalOcean** ([ADR 0146](adr/0146-servers-at-digitalocean-and-vultr.md)). Make a personal access token with **Custom scopes** and only the ones the card lists (**Copy scopes** copies them): `droplet:create`, `droplet:read`, `droplet:delete`, `regions:read`, `sizes:read`, `image:read`, `ssh_key:read`, `tag:create`, `tag:read`, `actions:read` and `account:read`, plus `reserved_ip:create`, `reserved_ip:read`, `reserved_ip:update`, `reserved_ip:delete` and `byoip_prefix:read` for a reserved IP. A full-access token also reaches DigitalOcean DNS, volumes and every other product. The check only reads, so connecting creates nothing billable, and the token stays bound to the team, or user, it was made for.
 
 - On **Servers**, choose **Create on DigitalOcean**. Pick a region, a size of at least 2 vCPU, 2 GB and 20 GB, and Ubuntu or Debian, then review the plan. It lists the hourly and monthly price; DigitalOcean bills from creation while the Droplet exists, stopped or not. An admin approves it with a passkey, and the Droplet installs the agent and joins with a one-time ticket that only its own address can use.
 - Dockwell acts on a Droplet only by the ID DigitalOcean's create answer gave it. It never deletes by tag. If that answer is lost, **Servers** says DigitalOcean didn't say whether it created the server, and the **Cloud server needs review** alert opens. Dockwell searches for 24 hours for Droplets carrying the create's tag and refuses their join. Choose **Review** to see them, pick the ones to delete, and choose **Review deletion**, or **Review closing it** to keep them. If a search finds another Droplet after you made the plan, the plan is refused, so review a new one.
 - A Droplet waiting on a deletion DigitalOcean hasn't confirmed stays on **Servers**, with its alert, until DigitalOcean confirms it gone. Dockwell retries every hour. A token for the same team or user can replace a revoked one to finish it. You can't disconnect DigitalOcean while one is open.
 - When removing a server, select **Delete at DigitalOcean too** to delete it after evacuation. This also deletes its local disks and backups stored only there. Snapshots made from it stay at DigitalOcean and are still billed; the plan counts them. A server you remove but keep at DigitalOcean stays on **Servers**, under **Kept outside the fleet**, with what it's billed and **Delete at DigitalOcean**.
 - Viewers see that a create needs review, not its candidates, addresses, tags or prices.
+
+### A reserved IP as the fleet entry
+
+A DigitalOcean reserved IPv4 address can be the entry for a domain that uses **Serve from every server**, the way a Hetzner floating IP is ([ADR 0148](adr/0148-fleet-entries-at-digitalocean-and-vultr.md)). **Traffic path** offers **Add a reserved IP** when at least two Droplets Dockwell made share a region and a `pool` label, and the account has no reserved IP entry in that region yet. Pick the region and pool, then review the plan: it lists the address's price, and an admin approves it with a passkey.
+
+- **IPv4 visitors reach one server through the address.** IPv6 visitors keep the servers' direct records. The address's record is published through Cloudflare or Hetzner DNS, not DigitalOcean DNS.
+- **It moves only when its server has failed:** three failed health checks in a row, a server offline past the fleet's limit, a compromised server, or one a change takes out of the pool. It moves to a server in the pool that's shown serving and has no other reserved address. Moving it can interrupt IPv4 connections.
+- **Dockwell moves it, and nobody else.** If the address shows up on another server without Dockwell moving it, or disappears, the entry shows **Needs review** with an alert at once. **Check again** reads it afresh, and **Keep it on \<server\>** accepts a server Dockwell made.
+- **Each account has one reserved IP entry per region.** A second one in that region is refused, with the reason.
+- **Removing it.** **Use servers' own records** puts the servers' direct records back first, through the fleet guard. Then choose **Delete the reserved IP**, or **Keep it at DigitalOcean**, which unassigns the address and stops managing it. DigitalOcean then bills it while it's unassigned, and the plan says how much.
+- **Nothing billed is lost from view.** If DigitalOcean's answer to a create is lost, **Servers** lists the region's unassigned addresses as candidates, with **Review**. Dockwell never takes one on by itself, and deletes only the ones you name. An address you keep, retire or release stays on record until DigitalOcean shows it gone, and you can't disconnect DigitalOcean while one is open.
 
 ## Create servers at Vultr
 
@@ -418,6 +429,7 @@ If the key a provider's servers were made with is revoked or can no longer read 
 - Returning a pair on its own when an endpoint is behind NAT, shared with another peer, or open to any source. For now, choose **Switch to** on the pair.
 - Cross-server links to MongoDB replica sets, or to Redis Cluster and Sentinel.
 - Switching a domain that a DNS provider published, or was released from one, to **You keep the records**.
+- Reserved IP entries at Vultr, more than one DigitalOcean entry per account and region, and DigitalOcean or Vultr load balancers as entries.
 - Moving zone-wide batches, wildcard certificates or Hetzner Cloud entries between DNS providers (later slices of [ADR 0138](adr/0138-moving-a-live-fleet-domain-between-dns-providers.md)).
 
 The [milestones](https://github.com/Dockwell/dockwell/milestones) show what's next.
