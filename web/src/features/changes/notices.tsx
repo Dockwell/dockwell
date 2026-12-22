@@ -1335,6 +1335,13 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           title: t`The reserved IP moves from ${from} to ${to} as this applies. IPv4 visitors may get no answer until DigitalOcean finishes the move.`,
         };
       }
+      case "reserved_ip_release": {
+        const [ip] = note.names;
+        return {
+          key,
+          title: t`Stop managing ${ip} without changing it at DigitalOcean. DigitalOcean lists $5.00 a month while unassigned.`,
+        };
+      }
       case "reserved_ip_keep":
       case "reserved_ip_delete": {
         const [ip] = note.names;
@@ -1342,7 +1349,7 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           key,
           title:
             note.reason === "reserved_ip_keep"
-              ? t`Restore healthy direct records and wait 60 s. ${ip} stays at DigitalOcean. It's billed $5.00 a month while it isn't assigned to a Droplet.`
+              ? t`Restore healthy direct records and wait 60 s. Unassign ${ip} and keep it at DigitalOcean. DigitalOcean lists $5.00 a month while unassigned.`
               : t`Restore healthy direct records, wait 60 s for cached lookups, then unassign and delete ${ip} at DigitalOcean.`,
         };
       }

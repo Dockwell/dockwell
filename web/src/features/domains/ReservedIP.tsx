@@ -6,6 +6,7 @@ import { ChangeService, CloudCheck_State, type TrafficPath } from "@dockwell/api
 import { Button, Callout, SelectField, Sheet } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
+import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { isGuardedKind } from "../dns/dns";
@@ -39,9 +40,10 @@ export function ReservedIP({ path, refresh }: { path: TrafficPath; refresh: () =
   const ip = entry.addresses[0] ?? "";
   const holder = path.ingress.find((i) => i.serverId === entry.holder)?.serverName ?? entry.holder;
   const review = entry.needsReview;
-  const unreadable = entry.stateReason.startsWith("Dockwell can't read");
-  const moving = entry.stateReason.startsWith("Moving");
-  const canDelete = !unreadable && (!review || !!holder);
+  const unreadable = entry.stateReason === "unreadable";
+  const moving = entry.stateReason === "moving";
+  const cutover = entry.stateReason === "cutover";
+  const canDelete = !unreadable && (cutover || !review || !!holder);
   const plan = (remove: boolean) => {
     setRemoving(false);
     sheet.open({
@@ -57,11 +59,11 @@ export function ReservedIP({ path, refresh }: { path: TrafficPath; refresh: () =
       onClose: refresh,
     });
   };
-  if (!ip && !entry.cleanupNeeded)
+  if ((!ip && !entry.cleanupNeeded) || entry.stateReason === "deleting")
     return (
-      <p className="traffic-meta">
-        <Trans>Check the reserved IP setup on the Servers page.</Trans>
-      </p>
+      <RouterButtonLink to="/servers">
+        <Trans>Review reserved IP setup on Servers</Trans>
+      </RouterButtonLink>
     );
   const actions =
     may && !path.dnsMove ? (
@@ -72,9 +74,11 @@ export function ReservedIP({ path, refresh }: { path: TrafficPath; refresh: () =
           </Button>
         )}
         {review && holder && <Button size="sm" onClick={() => plan(false)}>{t`Keep it on ${holder}`}</Button>}
-        <Button size="sm" onClick={() => setRemoving(true)}>
-          {entry.cleanupNeeded ? t`Review deletion` : t`Use servers' own records`}
-        </Button>
+        {!unreadable && (
+          <Button size="sm" onClick={() => setRemoving(true)}>
+            {entry.cleanupNeeded ? t`Review deletion` : t`Use servers' own records`}
+          </Button>
+        )}
       </div>
     ) : null;
   return (
@@ -93,9 +97,11 @@ export function ReservedIP({ path, refresh }: { path: TrafficPath; refresh: () =
         >
           {unreadable
             ? t`Dockwell can't read where ${ip} is.`
-            : review
-              ? t`${ip} moved at DigitalOcean without Dockwell.`
-              : t`No server here can take ${ip}.`}
+            : cutover
+              ? t`Dockwell stopped while switching DNS to ${ip}. Restore direct records to finish safely.`
+              : review
+                ? t`${ip} disappeared or moved at DigitalOcean without Dockwell.`
+                : t`No server here can take ${ip}.`}
         </Callout>
       ) : (
         <>

@@ -18285,8 +18285,8 @@ msgstr "Replaces {name} on {server} with the dump from {taken}"
 msgid "Restarts only container {id} on this server"
 msgstr "Restarts only container {id} on this server"
 
-msgid "Restore healthy direct records and wait 60 s. {ip} stays at DigitalOcean. It's billed $5.00 a month while it isn't assigned to a Droplet."
-msgstr "Restore healthy direct records and wait 60 s. {ip} stays at DigitalOcean. It's billed $5.00 a month while it isn't assigned to a Droplet."
+msgid "Restore healthy direct records and wait 60 s. Unassign {ip} and keep it at DigitalOcean. DigitalOcean lists $5.00 a month while unassigned."
+msgstr "Restore healthy direct records and wait 60 s. Unassign {ip} and keep it at DigitalOcean. DigitalOcean lists $5.00 a month while unassigned."
 
 msgid "Restore healthy direct records, wait 60 s for cached lookups, then unassign and delete {ip} at DigitalOcean."
 msgstr "Restore healthy direct records, wait 60 s for cached lookups, then unassign and delete {ip} at DigitalOcean."
@@ -18382,6 +18382,9 @@ msgstr "Something may still manage {container}"
 
 msgid "Starts on every placed server"
 msgstr "Starts on every placed server"
+
+msgid "Stop managing {ip} without changing it at DigitalOcean. DigitalOcean lists $5.00 a month while unassigned."
+msgstr "Stop managing {ip} without changing it at DigitalOcean. DigitalOcean lists $5.00 a month while unassigned."
 
 msgid "Stop sending Dockwell's own logs from {on}"
 msgstr "Stop sending Dockwell's own logs from {on}"
@@ -26314,9 +26317,6 @@ msgstr "Add a reserved IP"
 msgid "Can't tell at DigitalOcean"
 msgstr "Can't tell at DigitalOcean"
 
-msgid "Check the reserved IP setup on the Servers page."
-msgstr "Check the reserved IP setup on the Servers page."
-
 msgid "Delete the reserved IP"
 msgstr "Delete the reserved IP"
 
@@ -26325,6 +26325,9 @@ msgstr "DigitalOcean lists reserved IPv4 as free while assigned and $5.00 a mont
 
 msgid "Dockwell can't read where {ip} is."
 msgstr "Dockwell can't read where {ip} is."
+
+msgid "Dockwell stopped while switching DNS to {ip}. Restore direct records to finish safely."
+msgstr "Dockwell stopped while switching DNS to {ip}. Restore direct records to finish safely."
 
 msgid "Keep it at DigitalOcean"
 msgstr "Keep it at DigitalOcean"
@@ -26347,14 +26350,17 @@ msgstr "Reaches no server"
 msgid "Review entry"
 msgstr "Review entry"
 
+msgid "Review reserved IP setup on Servers"
+msgstr "Review reserved IP setup on Servers"
+
 msgid "{ip} costs $5.00 a month while unassigned."
 msgstr "{ip} costs $5.00 a month while unassigned."
 
+msgid "{ip} disappeared or moved at DigitalOcean without Dockwell."
+msgstr "{ip} disappeared or moved at DigitalOcean without Dockwell."
+
 msgid "{ip} may still be billed at DigitalOcean."
 msgstr "{ip} may still be billed at DigitalOcean."
-
-msgid "{ip} moved at DigitalOcean without Dockwell."
-msgstr "{ip} moved at DigitalOcean without Dockwell."
 
 msgid "{ip} on {holder}"
 msgstr "{ip} on {holder}"

@@ -4513,12 +4513,25 @@ describe("DigitalOcean reserved IPv4", () => {
   });
   it.each([
     [{}, `${ip} on web-1`],
-    [{ stateReason: "Moving to srv_1" }, "Moving to web-1"],
+    [{ stateReason: "moving" }, "Moving to web-1"],
     [{ holder: "" }, "Reaches no server"],
-    [{ holder: "", stateReason: `Dockwell can't read where ${ip} is.` }, "Can't tell at DigitalOcean"],
+    [{ holder: "", stateReason: "unreadable" }, "Can't tell at DigitalOcean"],
   ] as const)("shows the current observation %j", async (value, words) => {
     open(value);
     expect(await screen.findByText(words)).toBeVisible();
+  });
+  it("opens Servers for a pending reserved IP and never guesses a state from English", async () => {
+    open({ addresses: [], holder: "" });
+    expect(await screen.findByRole("link", { name: "Review reserved IP setup on Servers" })).toHaveAttribute(
+      "href",
+      "/servers",
+    );
+  });
+  it("offers a safe way out of an interrupted DNS cutover", async () => {
+    open({ needsReview: true, stateReason: "cutover", holder: "" });
+    expect(await screen.findByText(/stopped while switching DNS/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Use servers' own records" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Keep it on/ })).toBeNull();
   });
   it("names the new holder and release in zh-CN", async () => {
     await activateLocale("zh-CN");
