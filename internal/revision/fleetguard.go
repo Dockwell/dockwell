@@ -513,9 +513,17 @@ type FleetRefusal struct {
 	// recovery, "drain" for a drain's, "rollback" for a rollback that kept a
 	// domain's servers, or "change". With the domain, the family and the servers
 	// it takes off, it's who the refusal is: the summary is only its words.
-	Kind        string `json:",omitempty"`
-	Family      int
-	Message     string
+	Kind    string `json:",omitempty"`
+	Family  int
+	Message string
+	// Reason, Address and Until are the gap's own, for a surface with words of
+	// its own, as a plan's: the reason code, the leaving server's address
+	// DNS still sends visitors to, and when caches stop holding it, in Unix
+	// milliseconds. A refusal stored before they were kept has none, and reads
+	// back with Message alone.
+	Reason      string `json:",omitempty"`
+	Address     string `json:",omitempty"`
+	Until       int64  `json:",omitempty"`
 	Since, Last time.Time
 	// Kept says a rollback left the domain's servers as the failed change had
 	// them, ServerIDs among them, as taking them off would leave the domain with
@@ -641,6 +649,7 @@ func (e *Engine) fleetRefused(ctx context.Context, c store.Change, outage *Fleet
 				r = FleetRefusal{Kind: kind, Domain: g.Domain, Family: g.Family, Since: now, ServerIDs: sortedCopy(servers)}
 			}
 			r.Summary, r.Change, r.Message, r.Last = c.Summary, c.ID, g.Message, now
+			r.Reason, r.Address, r.Until = g.Reason, g.Address, g.Until
 			m[k] = r
 		}
 	})
@@ -691,7 +700,7 @@ func (e *Engine) keptRefusals(ctx context.Context, failed store.Change, outage *
 				}
 				m[refusalKey("rollback", g.Domain, g.Family, kept[i].ServerIDs)] = FleetRefusal{
 					Summary: "Roll back " + failed.Summary, Kind: "rollback", Change: failed.ID, Domain: g.Domain, Family: g.Family, Message: g.Message,
-					Since: now, Last: now, Kept: true, ServerIDs: sortedCopy(kept[i].ServerIDs),
+					Reason: g.Reason, Address: g.Address, Until: g.Until, Since: now, Last: now, Kept: true, ServerIDs: sortedCopy(kept[i].ServerIDs),
 				}
 			}
 		}

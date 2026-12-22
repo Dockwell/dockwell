@@ -366,6 +366,65 @@ describe("a fleet domain's traffic path", () => {
     });
   });
 
+  it("words a refusal from its code and its change title, and keeps the control plane's text for an older one", async () => {
+    const show = async (refusal: object, step = "Ingress") => {
+      renderWithApi(
+        <ChangeSheetProvider>
+          <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+        </ChangeSheetProvider>,
+        { domains: { getTrafficPath: () => ({ path: { ...kept, environmentId: "env_prod", ...refusal } }) } },
+      );
+      return within(await screen.findByRole("listitem", { name: step }));
+    };
+    await activateLocale("zh-CN");
+    try {
+      const withCode = await show(
+        {
+          refusedChange: "Roll back Serve app.example.com from every server",
+          refusedReason: "No other server is shown to serve app.example.com over IPv4.",
+          refusedGap: { reason: "not_shown", family: 4 },
+          refusedServerIds: ["srv_3"],
+        },
+        "入口",
+      );
+      expect(withCode.getByText("过去 15 秒内没有其他服务器连续两次通过检查。")).toBeInTheDocument();
+      expect(withCode.queryByText(/No other server/)).not.toBeInTheDocument();
+      expect(withCode.queryByText(/Roll back|Serve app/)).not.toBeInTheDocument();
+    } finally {
+      await activateLocale("en");
+    }
+  });
+
+  it("says the control plane's own text for a refusal without a code or with an unknown one", async () => {
+    for (const refusedGap of [undefined, { reason: "from_the_future", family: 4 }]) {
+      const { unmount } = renderWithApi(
+        <ChangeSheetProvider>
+          <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+        </ChangeSheetProvider>,
+        {
+          domains: {
+            getTrafficPath: () => ({
+              path: {
+                ...kept,
+                environmentId: "env_prod",
+                refusedChange: "Something typed by hand",
+                refusedReason: "No other server is shown to serve app.example.com over IPv4.",
+                refusedGap,
+                refusedServerIds: ["srv_3"],
+              },
+            }),
+          },
+        },
+      );
+      const ingress = await screen.findByRole("listitem", { name: "Ingress" });
+      expect(within(ingress).getByText("Refused: Something typed by hand")).toBeInTheDocument();
+      expect(
+        within(ingress).getByText("No other server is shown to serve app.example.com over IPv4."),
+      ).toBeInTheDocument();
+      unmount();
+    }
+  });
+
   describe("in a fleet with servers in every state", () => {
     const two = {
       ...kept,

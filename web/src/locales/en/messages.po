@@ -17407,6 +17407,60 @@ msgstr "{what} from {where}"
 msgid "{what} from {where} with URL part encoding"
 msgstr "{what} from {where} with URL part encoding"
 
+msgid "A write to its records hasn't been answered yet."
+msgstr "A write to its records hasn't been answered yet."
+
+msgid "Dockwell can't check IPv6 from the control server, and no other server could look."
+msgstr "Dockwell can't check IPv6 from the control server, and no other server could look."
+
+msgid "Dockwell can't read its records at the DNS provider."
+msgstr "Dockwell can't read its records at the DNS provider."
+
+msgid "Dockwell can't tell whether its records are live, and no other server is shown to serve it."
+msgstr "Dockwell can't tell whether its records are live, and no other server is shown to serve it."
+
+msgid "Dockwell can't verify the reserved IP holder at DigitalOcean."
+msgstr "Dockwell can't verify the reserved IP holder at DigitalOcean."
+
+msgid "Dockwell doesn't read its DNS, so no server can be shown to serve it."
+msgstr "Dockwell doesn't read its DNS, so no server can be shown to serve it."
+
+msgid "Dockwell has no clear reading of its DNS, so no server can be shown in it."
+msgstr "Dockwell has no clear reading of its DNS, so no server can be shown in it."
+
+msgid "Dockwell stops keeping its records, so no server can be shown to serve it."
+msgstr "Dockwell stops keeping its records, so no server can be shown to serve it."
+
+msgid "It left DNS only just now, and caches may still hold it."
+msgstr "It left DNS only just now, and caches may still hold it."
+
+msgid "No other proven server has room for the DigitalOcean reserved IP."
+msgstr "No other proven server has room for the DigitalOcean reserved IP."
+
+msgid "No other server has an address of that family."
+msgstr "No other server has an address of that family."
+
+msgid "No other server has passed two looks in a row in the last 15 s."
+msgstr "No other server has passed two looks in a row in the last 15 s."
+
+msgid "No other server reaches a replica this change keeps."
+msgstr "No other server reaches a replica this change keeps."
+
+msgid "No other server's address is in its DNS as Dockwell read it just now."
+msgstr "No other server's address is in its DNS as Dockwell read it just now."
+
+msgid "No other server's record is live at its DNS provider."
+msgstr "No other server's record is live at its DNS provider."
+
+msgid "No server left eligible for its Hetzner entry is shown to serve it."
+msgstr "No server left eligible for its Hetzner entry is shown to serve it."
+
+msgid "No server would be left serving it."
+msgstr "No server would be left serving it."
+
+msgid "Remove it from the domain's DNS first, or they get no answer there."
+msgstr "Remove it from the domain's DNS first, or they get no answer there."
+
 msgid "1Panel still manages {container}"
 msgstr "1Panel still manages {container}"
 
@@ -17442,9 +17496,6 @@ msgstr "A service of the same name in the file replaces it, and one the file doe
 
 msgid "A service of the same name in the file replaces it."
 msgstr "A service of the same name in the file replaces it."
-
-msgid "A write to its records hasn't been answered yet."
-msgstr "A write to its records hasn't been answered yet."
 
 msgid "Activity and the audit log"
 msgstr "Activity and the audit log"
@@ -17738,18 +17789,6 @@ msgstr "DigitalOcean lists a reserved IP as free while it's assigned to a Drople
 msgid "Docker cleanup permanently removes the selected Docker artifacts"
 msgstr "Docker cleanup permanently removes the selected Docker artifacts"
 
-msgid "Dockwell can't check IPv6 from the control server, and no other server could look."
-msgstr "Dockwell can't check IPv6 from the control server, and no other server could look."
-
-msgid "Dockwell can't read its records at the DNS provider."
-msgstr "Dockwell can't read its records at the DNS provider."
-
-msgid "Dockwell can't tell whether its records are live, and no other server is shown to serve it."
-msgstr "Dockwell can't tell whether its records are live, and no other server is shown to serve it."
-
-msgid "Dockwell can't verify the reserved IP holder at DigitalOcean."
-msgstr "Dockwell can't verify the reserved IP holder at DigitalOcean."
-
 msgid "Dockwell checks public DNS and proves the certificate by HTTP on every ingress."
 msgstr "Dockwell checks public DNS and proves the certificate by HTTP on every ingress."
 
@@ -17774,12 +17813,6 @@ msgstr "Dockwell doesn't keep {domain}'s DNS"
 msgid "Dockwell doesn't know these containers' secrets"
 msgstr "Dockwell doesn't know these containers' secrets"
 
-msgid "Dockwell doesn't read its DNS, so no server can be shown to serve it."
-msgstr "Dockwell doesn't read its DNS, so no server can be shown to serve it."
-
-msgid "Dockwell has no clear reading of its DNS, so no server can be shown in it."
-msgstr "Dockwell has no clear reading of its DNS, so no server can be shown in it."
-
 msgid "Dockwell keeps it under Integrations, where Put it back writes it again."
 msgstr "Dockwell keeps it under Integrations, where Put it back writes it again."
 
@@ -17791,9 +17824,6 @@ msgstr "Dockwell moves it as {branch} moved."
 
 msgid "Dockwell removes the webhook from GitLab."
 msgstr "Dockwell removes the webhook from GitLab."
-
-msgid "Dockwell stops keeping its records, so no server can be shown to serve it."
-msgstr "Dockwell stops keeping its records, so no server can be shown to serve it."
 
 msgid "Dockwell stops managing {detail} for {path} at {provider}"
 msgstr "Dockwell stops managing {detail} for {path} at {provider}"
@@ -17985,9 +18015,6 @@ msgstr "It joins the group <0>{path}</0>, which is the same as root."
 msgid "It leads to <0>{leadsTo}</0> through a symlink, and the server's security rests on what is there, so reaching it is as good as root."
 msgstr "It leads to <0>{leadsTo}</0> through a symlink, and the server's security rests on what is there, so reaching it is as good as root."
 
-msgid "It left DNS only just now, and caches may still hold it."
-msgstr "It left DNS only just now, and caches may still hold it."
-
 msgid "It may be an older commit, or a fork's."
 msgstr "It may be an older commit, or a fork's."
 
@@ -18175,36 +18202,12 @@ msgstr "No committed writes are lost once the standby confirms synchronous repli
 msgid "No login or address limit found on the old proxy"
 msgstr "No login or address limit found on the old proxy"
 
-msgid "No other proven server has room for the DigitalOcean reserved IP."
-msgstr "No other proven server has room for the DigitalOcean reserved IP."
-
-msgid "No other server has an address of that family."
-msgstr "No other server has an address of that family."
-
-msgid "No other server has passed two looks in a row in the last 15 s."
-msgstr "No other server has passed two looks in a row in the last 15 s."
-
-msgid "No other server reaches a replica this change keeps."
-msgstr "No other server reaches a replica this change keeps."
-
-msgid "No other server's address is in its DNS as Dockwell read it just now."
-msgstr "No other server's address is in its DNS as Dockwell read it just now."
-
-msgid "No other server's record is live at its DNS provider."
-msgstr "No other server's record is live at its DNS provider."
-
 msgid "No pair has passed both relay tests yet."
 msgstr "No pair has passed both relay tests yet."
 
 #. placeholder {0}: server.serverName
 msgid "No rule allows the WireGuard tunnel {tunnels} on {0}"
 msgstr "No rule allows the WireGuard tunnel {tunnels} on {0}"
-
-msgid "No server left eligible for its Hetzner entry is shown to serve it."
-msgstr "No server left eligible for its Hetzner entry is shown to serve it."
-
-msgid "No server would be left serving it."
-msgstr "No server would be left serving it."
 
 msgid "No tested path connects {firstServer} and {secondServer}"
 msgstr "No tested path connects {firstServer} and {secondServer}"
@@ -18275,9 +18278,6 @@ msgstr "Reconnect the app with its own prefixed cache user or run it beside the 
 
 msgid "Recovery waits for the control plane to reach the same bound"
 msgstr "Recovery waits for the control plane to reach the same bound"
-
-msgid "Remove it from the domain's DNS first, or they get no answer there."
-msgstr "Remove it from the domain's DNS first, or they get no answer there."
 
 msgid "Remove the DS record at your registrar before turning off DNSSEC and changing nameservers."
 msgstr "Remove the DS record at your registrar before turning off DNSSEC and changing nameservers."
