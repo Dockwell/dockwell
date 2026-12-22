@@ -719,14 +719,13 @@ func (h *Handler) buildTrafficPath(
 		if ok {
 			path.RefusedChange, path.RefusedReason, path.RefusedServerIds = r.Summary, r.Message, r.ServerIDs
 			if r.Reason != "" {
-				gap := &dockwellv1.TrafficRefusalGap{Reason: r.Reason, Family: 4, Address: r.Address}
+				path.RefusedGapReason, path.RefusedGapFamily, path.RefusedGapAddress = r.Reason, 4, r.Address
 				if r.Family == 6 {
-					gap.Family = 6
+					path.RefusedGapFamily = 6
 				}
 				if r.Until > 0 {
-					gap.Until = timestamppb.New(time.UnixMilli(r.Until))
+					path.RefusedGapUntil = timestamppb.New(time.UnixMilli(r.Until))
 				}
-				path.RefusedGap = gap
 			}
 		}
 	}

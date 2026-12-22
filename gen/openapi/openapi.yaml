@@ -50755,13 +50755,21 @@ components:
                     type: array
                     items:
                         type: string
-                refusedGap:
-                    allOf:
-                        - $ref: '#/components/schemas/TrafficRefusalGap'
+                refusedGapReason:
+                    type: string
                     description: |-
                         Why, in the guard's own reason code, for the panel to word in the reader's
-                         language; unset for a refusal kept before it was, which shows
-                         refused_reason alone.
+                         language; empty for a refusal kept before it was, which shows
+                         refused_reason alone. The family is 4 or 6; the address and the time are
+                         set only for a leaving server's address DNS still sends visitors to.
+                refusedGapFamily:
+                    type: integer
+                    format: int32
+                refusedGapAddress:
+                    type: string
+                refusedGapUntil:
+                    type: string
+                    format: date-time
             description: |-
                 TrafficPath is how a request for a fleet domain travels, in four steps: DNS,
                  ingress, route and replica (ADR 0120).
@@ -50790,28 +50798,6 @@ components:
                         The provider record changed outside Dockwell. The address is the last
                          one Dockwell managed, and automatic withdrawals leave the record alone.
             description: TrafficRecord is one A or AAAA record Dockwell keeps.
-        TrafficRefusalGap:
-            type: object
-            properties:
-                reason:
-                    type: string
-                    description: Reason is the guard's code, such as "no_upstream"
-                        or "still_in_dns".
-                family:
-                    type: integer
-                    description: Family is 4 or 6.
-                    format: uint32
-                address:
-                    type: string
-                    description: Address is the leaving server's address DNS still
-                        sends visitors to, if it is one.
-                until:
-                    type: string
-                    description: Until is when caches stop holding that address.
-                    format: date-time
-            description: |-
-                TrafficRefusalGap is the gap of a refused change, as a plan words it from its
-                 reason code (ADR 0147).
         TrafficReplica:
             type: object
             properties:

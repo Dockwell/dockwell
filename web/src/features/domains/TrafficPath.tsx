@@ -2202,7 +2202,7 @@ function RefusedChange({ path }: { path: Path }) {
     has: (name) => known.has(name) || name === path.domain || path.ingress.some((i) => i.serverName === name),
   };
   const change = summaryInWords(path.refusedChange, i18n, here) ?? path.refusedChange;
-  const why = (path.refusedGap && fleetGapWords(path.refusedGap.reason, i18n)) || path.refusedReason;
+  const why = (path.refusedGapReason && fleetGapWords(path.refusedGapReason, i18n)) || path.refusedReason;
   return (
     <Callout
       tone="warning"

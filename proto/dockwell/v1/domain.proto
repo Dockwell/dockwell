@@ -1435,22 +1435,13 @@ message TrafficPath {
   string refused_reason = 826;
   repeated string refused_server_ids = 827;
   // Why, in the guard's own reason code, for the panel to word in the reader's
-  // language; unset for a refusal kept before it was, which shows
-  // refused_reason alone.
-  TrafficRefusalGap refused_gap = 828;
-}
-
-// TrafficRefusalGap is the gap of a refused change, as a plan words it from its
-// reason code (ADR 0147).
-message TrafficRefusalGap {
-  // Reason is the guard's code, such as "no_upstream" or "still_in_dns".
-  string reason = 1;
-  // Family is 4 or 6.
-  uint32 family = 2;
-  // Address is the leaving server's address DNS still sends visitors to, if it is one.
-  string address = 3;
-  // Until is when caches stop holding that address.
-  google.protobuf.Timestamp until = 4;
+  // language; empty for a refusal kept before it was, which shows
+  // refused_reason alone. The family is 4 or 6; the address and the time are
+  // set only for a leaving server's address DNS still sends visitors to.
+  string refused_gap_reason = 828;
+  int32 refused_gap_family = 829;
+  string refused_gap_address = 833;
+  google.protobuf.Timestamp refused_gap_until = 834;
 }
 
 // CertificateWait identifies the public address holding up a fleet renewal.

@@ -382,7 +382,8 @@ describe("a fleet domain's traffic path", () => {
         {
           refusedChange: "Roll back Serve app.example.com from every server",
           refusedReason: "No other server is shown to serve app.example.com over IPv4.",
-          refusedGap: { reason: "not_shown", family: 4 },
+          refusedGapReason: "not_shown",
+          refusedGapFamily: 4,
           refusedServerIds: ["srv_3"],
         },
         "入口",
@@ -396,7 +397,7 @@ describe("a fleet domain's traffic path", () => {
   });
 
   it("says the control plane's own text for a refusal without a code or with an unknown one", async () => {
-    for (const refusedGap of [undefined, { reason: "from_the_future", family: 4 }]) {
+    for (const refusedGapReason of ["", "from_the_future"]) {
       const { unmount } = renderWithApi(
         <ChangeSheetProvider>
           <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
@@ -409,7 +410,7 @@ describe("a fleet domain's traffic path", () => {
                 environmentId: "env_prod",
                 refusedChange: "Something typed by hand",
                 refusedReason: "No other server is shown to serve app.example.com over IPv4.",
-                refusedGap,
+                refusedGapReason,
                 refusedServerIds: ["srv_3"],
               },
             }),
