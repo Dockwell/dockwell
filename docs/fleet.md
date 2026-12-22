@@ -210,6 +210,18 @@ Once a second server is on the private network, a domain's row offers **Serve fr
 - **A server that joins later** isn't added to your fleet domains on its own ([ADR 0145](adr/0145-servers-that-join-fleet-ingress.md)). The Ingress tab offers it as "Not ingress" with **Add to N domains**, and the add-server sheet ends with the same offer; from the CLI, `dockwell domains add-ingress <server>`. The plan adds it to each domain in one reviewed change and changes nothing but the new server's own records. A domain it can't join yet is left out with the reason: one behind a Hetzner load balancer or floating IP, one moving between DNS providers, one it can't reach over the private network, or one whose DNS changes are paused after a restore. Where the new server needs a domain's certificate key for the first time, an install admin applies the plan; a developer can add it to the other domains alone. On a domain whose records you keep, the server waits for **Send the certificate** before it serves.
 - If the control server goes away, every server keeps serving with what it had.
 
+### When a server stops serving a domain
+
+Dockwell refuses any change that would leave a fleet domain with no server shown to serve it, in each address family it serves now ([ADR 0147](adr/0147-a-serving-replacement-before-a-server-leaves.md)). That covers drains, removals, scheduler edits, a join's rollback, undo, provider moves, **Serve from one server**, a release and stopping an app. It checks when the plan is made and again as the change commits.
+
+- **Shown to serve** means another server that stays passed two health checks of that family within 15 seconds, at its current address and for the domain's paths. It reaches a ready replica the change keeps, and, where Dockwell keeps the records, its record reads back live at every DNS provider and zone that publishes the domain. An IPv4 check never counts for IPv6.
+- **Anything Dockwell can't show refuses.** A provider it can't read, a record write still unanswered, or a check that's too old counts against the change.
+- **Moving an app is a restart, not a departure.** A drain, a reboot or a recovery that takes an app's copy off one server and puts it on another keeps the same number of copies. The plan says "web restarts on web-2", and adds "web is unavailable until it starts there" when no other copy is shown serving.
+- **Stop serving anyway.** A refused plan states the outage for each family, including how long visitors' DNS caches may still send them to the server. Applying it anyway asks you to type the first 8 characters of its fingerprint, and it's refused again if the outage has grown since you read it. From the CLI: `dockwell changes apply <change> --accept-fleet-outage <code>`.
+- **Changes Dockwell makes on its own never accept an outage.** One that stays refused for 30 minutes raises the **Change waits for a serving server** alert, which opens Traffic path. Traffic path shows each server's proof per family, how long ago it was shown serving, and why it isn't.
+- A compromised server still comes out at once.
+- On a domain whose records you keep, a leaving server keeps serving while DNS points at it, as described above.
+
 ### Moving a live domain between DNS providers
 
 You can move a live domain's DNS records between connected DNS providers (such as Cloudflare and Hetzner DNS, or separate Cloudflare accounts with different nameservers) without taking the domain offline, whether it's served from every server or from one ([ADR 0138](adr/0138-moving-a-live-fleet-domain-between-dns-providers.md)):
