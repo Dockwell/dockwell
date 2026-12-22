@@ -3,11 +3,12 @@
 import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import { ChangeService, type CloudServer, ServerService, type UnresolvedCloudCreate } from "@dockwell/api";
-import { Button, Callout, Icon, Sheet } from "@dockwell/ui";
+import { Button, Callout, cx, Icon, Sheet } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { RouterButtonLink } from "../../lib/links";
+import "../apps/Apps.css";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useDnsProviders } from "../dns/dns";
@@ -97,7 +98,7 @@ export function CloudReviewRows({ provider, inFleet }: { provider: string; inFle
                 actions={
                   entry &&
                   !u.deleting.length && (
-                    <RouterButtonLink to="/domains" search={{ traffic: domain }}>
+                    <RouterButtonLink to="/domains" search={{ traffic: domain }} size="sm" variant="ghost">
                       {entry.cleanupNeeded ? t`Review deletion` : t`Review`}
                     </RouterButtonLink>
                   )
@@ -113,11 +114,11 @@ export function CloudReviewRows({ provider, inFleet }: { provider: string; inFle
               title={t`Review the reserved IP create for ${domain}`}
               actions={
                 u.failure ? (
-                  <Button size="sm" onClick={refresh}>
+                  <Button size="sm" variant="ghost" onClick={refresh}>
                     <Trans>Check again</Trans>
                   </Button>
                 ) : (
-                  <Button size="sm" onClick={() => setResolving(u)}>
+                  <Button size="sm" variant="ghost" onClick={() => setResolving(u)}>
                     <Trans>Review</Trans>
                   </Button>
                 )
@@ -286,9 +287,14 @@ function ResolveSheet({
       onClose={close}
       className="app-sheet"
       footer={
-        <Button variant="primary" onClick={plan}>
-          {chosen.length ? <Trans>Review deletion</Trans> : <Trans>Review closing it</Trans>}
-        </Button>
+        <>
+          <Button variant="ghost" onClick={close}>
+            <Trans>Cancel</Trans>
+          </Button>
+          <Button variant="primary" onClick={plan}>
+            {chosen.length ? <Trans>Review deletion</Trans> : <Trans>Review closing it</Trans>}
+          </Button>
+        </>
       }
     >
       <fieldset className="cloud-fields">
@@ -301,16 +307,17 @@ function ResolveSheet({
           const made = c.createdAt
             ? i18n.date(new Date(Number(c.createdAt.seconds) * 1000), { dateStyle: "medium", timeStyle: "short" })
             : "";
+          const checked = chosen.includes(c.id);
           return (
-            <label key={c.id} className="app-front-choice">
+            <label key={c.id} className={cx("app-front-choice", checked && "is-on")}>
               <input
                 type="checkbox"
-                checked={chosen.includes(c.id)}
+                checked={checked}
                 onChange={(e) =>
                   setChosen((ids) => (e.target.checked ? [...ids, c.id] : ids.filter((other) => other !== c.id)))
                 }
               />
-              <span>
+              <span className="app-front-name">
                 {create.domain ? (c.holder ? t`${id} on ${c.holder}` : t`${id} · Unassigned`) : t`ID ${id}`}
                 {made ? ` · ${made}` : ""}
                 {!create.domain && c.ipv4 ? ` · ${c.ipv4}` : ""}

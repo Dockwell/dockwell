@@ -633,7 +633,7 @@ export function TrafficPathView({
             </span>
             <Trans>DNS</Trans>
           </h3>
-          {refresh && <ReservedIP path={path} refresh={refresh} />}
+          {refresh && <ReservedIP path={path} refresh={refresh} placement="top" />}
           {path.pendingCloudEntry && path.pendingCloudEntry.provider !== "digitalocean" && (
             <Callout
               tone={path.pendingCloudEntry.cleanupNeeded ? "warning" : "info"}
@@ -665,6 +665,7 @@ export function TrafficPathView({
           ) : (
             <Entry path={path} dnsMoveActions={dnsMoveActions} />
           )}
+          {refresh && <ReservedIP path={path} refresh={refresh} placement="bottom" />}
         </li>
         <li className="traffic-step" aria-labelledby="traffic-ingress">
           <h3 id="traffic-ingress" className="traffic-step-title">
@@ -2192,25 +2193,32 @@ function RefusedChange({ path }: { path: Path }) {
   );
   const change = path.refusedChange;
   return (
-    <Callout tone="warning" title={t`Refused: ${change}`}>
-      <p>{path.refusedReason}</p>
-      {may && names && keep.length > 0 ? (
-        <Button
-          onClick={() =>
-            sheet.open({
-              kind: "plan",
-              make: () =>
-                createClient(DomainService, transport).planFleetDomain({
-                  domain: path.domain,
-                  fleet: true,
-                  serverIds: keep,
-                }),
-            })
-          }
-        >
-          {t`Take ${names} off again`}
-        </Button>
-      ) : null}
+    <Callout
+      tone="warning"
+      stacked
+      title={t`Refused: ${change}`}
+      actions={
+        may && names && keep.length > 0 ? (
+          <Button
+            size="sm"
+            onClick={() =>
+              sheet.open({
+                kind: "plan",
+                make: () =>
+                  createClient(DomainService, transport).planFleetDomain({
+                    domain: path.domain,
+                    fleet: true,
+                    serverIds: keep,
+                  }),
+              })
+            }
+          >
+            {t`Take ${names} off again`}
+          </Button>
+        ) : undefined
+      }
+    >
+      {path.refusedReason}
     </Callout>
   );
 }

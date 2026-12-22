@@ -2526,12 +2526,20 @@ function Impact({ plan }: { plan: Plan | undefined }) {
   const startsWorkload = plan?.notes.some((note) => note.reason === "workload_starts");
   const pausesWorkload = plan?.notes.some((note) => note.reason === "workload_pauses");
   const unpausesWorkload = plan?.notes.some((note) => note.reason === "workload_unpauses");
+  const fleetRestart = plan?.notes.some((note) => note.reason === "fleet_restart");
+  const fleetRestartUnavailable = plan?.notes.some((note) => note.reason === "fleet_restart" && Boolean(note.names[2]));
   // A network that moves out of the fleet range drops what's open over it, and its running
   // containers restart with new addresses (#1060's review, H2).
   const networkMove = dockerNetworkMove(plan);
   const restarting = networkMove?.containers.filter((c) => c.restarts).length ?? 0;
   const restartSummary = plural(restarting, { one: "# container restarts", other: "# containers restart" });
-  const running = networkMove?.remove ? (
+  const running = plan?.fleetOutage ? (
+    <Trans>visitors may lose access to unproven domains</Trans>
+  ) : fleetRestartUnavailable ? (
+    <Trans>unavailable while it restarts</Trans>
+  ) : fleetRestart ? (
+    <Trans>restarts on its new server</Trans>
+  ) : networkMove?.remove ? (
     <Trans>nothing uses it, so nothing stops</Trans>
   ) : networkMove && restarting > 0 ? (
     <Trans>connections over it drop, and {restartSummary}</Trans>
