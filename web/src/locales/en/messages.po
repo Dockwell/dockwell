@@ -2435,6 +2435,9 @@ msgstr "Add Dockwell's own catalog, following {branch}"
 msgid "Add a free test address to {name}"
 msgstr "Add a free test address to {name}"
 
+msgid "Add a reserved IP at DigitalOcean for {domain}"
+msgstr "Add a reserved IP at DigitalOcean for {domain}"
+
 msgid "Add a {engine} replica on {server}"
 msgstr "Add a {engine} replica on {server}"
 
@@ -2770,6 +2773,9 @@ msgstr "Keep replicas where they are for {name}"
 msgid "Keep the changes made to {name} outside Dockwell"
 msgstr "Keep the changes made to {name} outside Dockwell"
 
+msgid "Keep {ip} on {holder}"
+msgstr "Keep {ip} on {holder}"
+
 msgid "Keep {project}'s new owner password"
 msgstr "Keep {project}'s new owner password"
 
@@ -2955,6 +2961,9 @@ msgstr "Replace the DigitalOcean token"
 
 msgid "Replace the Vultr API key"
 msgstr "Replace the Vultr API key"
+
+msgid "Resolve the reserved IP create for {domain}"
+msgstr "Resolve the reserved IP create for {domain}"
 
 msgid "Resolve {name}'s create at DigitalOcean"
 msgstr "Resolve {name}'s create at DigitalOcean"
@@ -3268,6 +3277,9 @@ msgstr "Use Compose template {name}"
 
 msgid "Use automatic certificate for {domain}"
 msgstr "Use automatic certificate for {domain}"
+
+msgid "Use servers' own records for {domain}"
+msgstr "Use servers' own records for {domain}"
 
 msgid "Use the pool's policy for {name}"
 msgstr "Use the pool's policy for {name}"
@@ -3590,6 +3602,9 @@ msgstr "Review entry removal"
 
 msgid "Turn off DNSSEC"
 msgstr "Turn off DNSSEC"
+
+msgid "Use servers' own records"
+msgstr "Use servers' own records"
 
 #. placeholder {0}: batch.joinableUnjoined
 msgid "{0, plural, one {Add # domain to move} other {Add # domains to move}}"
@@ -16356,11 +16371,17 @@ msgstr "At Vultr"
 msgid "Cloudflare"
 msgstr "Cloudflare"
 
+msgid "Create a reserved IP for {name}"
+msgstr "Create a reserved IP for {name}"
+
 msgid "Create the Hetzner entry for {name}"
 msgstr "Create the Hetzner entry for {name}"
 
 msgid "Create {name} at {providerName}"
 msgstr "Create {name} at {providerName}"
+
+msgid "Created a reserved IP for {name}"
+msgstr "Created a reserved IP for {name}"
 
 msgid "Created the Hetzner entry for {name}"
 msgstr "Created the Hetzner entry for {name}"
@@ -16491,6 +16512,12 @@ msgstr "Resolve {name}'s lost create at {providerName}"
 msgid "Resolved {name}'s lost create at {providerName}"
 msgstr "Resolved {name}'s lost create at {providerName}"
 
+msgid "Restore direct DNS for {name}"
+msgstr "Restore direct DNS for {name}"
+
+msgid "Restored direct DNS for {name}"
+msgstr "Restored direct DNS for {name}"
+
 msgid "Set {name} to {to} at Cloudflare"
 msgstr "Set {name} to {to} at Cloudflare"
 
@@ -16511,6 +16538,12 @@ msgstr "Turn off DNSSEC for {target} at {providerName}"
 
 msgid "Turned off DNSSEC for {target} at {providerName}"
 msgstr "Turned off DNSSEC for {target} at {providerName}"
+
+msgid "Update the reserved IP for {name}"
+msgstr "Update the reserved IP for {name}"
+
+msgid "Updated the reserved IP for {name}"
+msgstr "Updated the reserved IP for {name}"
 
 msgid "Vultr"
 msgstr "Vultr"
@@ -17687,6 +17720,12 @@ msgstr "Deploy {writtenBy} first, or restore a dump instead."
 msgid "Developers can publish names in {zones} and prove the names they publish there by DNS."
 msgstr "Developers can publish names in {zones} and prove the names they publish there by DNS."
 
+msgid "DigitalOcean gives a reserved IP no name or tag. If it's deleted outside Dockwell and the same address is reserved again in this account, Dockwell can't tell them apart."
+msgstr "DigitalOcean gives a reserved IP no name or tag. If it's deleted outside Dockwell and the same address is reserved again in this account, Dockwell can't tell them apart."
+
+msgid "DigitalOcean lists a reserved IP as free while it's assigned to a Droplet, and $5.00 a month while it isn't. It's billed until Dockwell deletes it."
+msgstr "DigitalOcean lists a reserved IP as free while it's assigned to a Droplet, and $5.00 a month while it isn't. It's billed until Dockwell deletes it."
+
 msgid "Docker cleanup permanently removes the selected Docker artifacts"
 msgstr "Docker cleanup permanently removes the selected Docker artifacts"
 
@@ -17698,6 +17737,9 @@ msgstr "Dockwell can't read its records at the DNS provider."
 
 msgid "Dockwell can't tell whether its records are live, and no other server is shown to serve it."
 msgstr "Dockwell can't tell whether its records are live, and no other server is shown to serve it."
+
+msgid "Dockwell cannot verify the reserved IP holder at DigitalOcean."
+msgstr "Dockwell cannot verify the reserved IP holder at DigitalOcean."
 
 msgid "Dockwell checks public DNS and proves the certificate by HTTP on every ingress."
 msgstr "Dockwell checks public DNS and proves the certificate by HTTP on every ingress."
@@ -17827,6 +17869,9 @@ msgstr "Health checks resume and routes can serve the workload again."
 
 msgid "Health checks resume and routes can serve the workload again. Dependent apps keep running."
 msgstr "Health checks resume and routes can serve the workload again. Dependent apps keep running."
+
+msgid "IPv4 visitors reach one server through the reserved IP. IPv6 visitors keep their direct records. Moving it to another server can interrupt IPv4 connections."
+msgstr "IPv4 visitors reach one server through the reserved IP. IPv6 visitors keep their direct records. Moving it to another server can interrupt IPv4 connections."
 
 msgid "If a backup fails, the upgrade stops there, with nothing else done. Undoing this puts the old version back, but not what the new one changed in its data: restore the backup for that."
 msgstr "If a backup fails, the upgrade stops there, with nothing else done. Undoing this puts the old version back, but not what the new one changed in its data: restore the backup for that."
@@ -18112,6 +18157,9 @@ msgstr "No committed writes are lost once the standby confirms synchronous repli
 msgid "No login or address limit found on the old proxy"
 msgstr "No login or address limit found on the old proxy"
 
+msgid "No other proven server has room for the DigitalOcean reserved IP."
+msgstr "No other proven server has room for the DigitalOcean reserved IP."
+
 msgid "No other server has an address of that family."
 msgstr "No other server has an address of that family."
 
@@ -18237,6 +18285,12 @@ msgstr "Replaces {name} on {server} with the dump from {taken}"
 msgid "Restarts only container {id} on this server"
 msgstr "Restarts only container {id} on this server"
 
+msgid "Restore healthy direct records and wait 60 s. Unassign {ip} and keep it at DigitalOcean. DigitalOcean lists $5.00 a month while unassigned."
+msgstr "Restore healthy direct records and wait 60 s. Unassign {ip} and keep it at DigitalOcean. DigitalOcean lists $5.00 a month while unassigned."
+
+msgid "Restore healthy direct records, wait 60 s for cached lookups, then unassign and delete {ip} at DigitalOcean."
+msgstr "Restore healthy direct records, wait 60 s for cached lookups, then unassign and delete {ip} at DigitalOcean."
+
 msgid "Restore {which}, from {when}, from Backups after this."
 msgstr "Restore {which}, from {when}, from Backups after this."
 
@@ -18328,6 +18382,9 @@ msgstr "Something may still manage {container}"
 
 msgid "Starts on every placed server"
 msgstr "Starts on every placed server"
+
+msgid "Stop managing {ip} without changing it at DigitalOcean. DigitalOcean lists $5.00 a month while unassigned."
+msgstr "Stop managing {ip} without changing it at DigitalOcean. DigitalOcean lists $5.00 a month while unassigned."
 
 msgid "Stop sending Dockwell's own logs from {on}"
 msgstr "Stop sending Dockwell's own logs from {on}"
@@ -18493,6 +18550,9 @@ msgstr "The promotion can go ahead. Give the app its own cache user or move it b
 
 msgid "The registry can accept another write between the final check and publication."
 msgstr "The registry can accept another write between the final check and publication."
+
+msgid "The reserved IP moves from {from} to {to} as this applies. IPv4 visitors may get no answer until DigitalOcean finishes the move."
+msgstr "The reserved IP moves from {from} to {to} as this applies. IPv4 visitors may get no answer until DigitalOcean finishes the move."
 
 msgid "The resulting reboot setting stays in effect without Dockwell management"
 msgstr "The resulting reboot setting stays in effect without Dockwell management"
@@ -23039,6 +23099,9 @@ msgstr "Provider work resumed"
 msgid "Replace 192.0.2.1 with the control server's address in pdns.conf."
 msgstr "Replace 192.0.2.1 with the control server's address in pdns.conf."
 
+msgid "Reserved IP for {name} at DigitalOcean"
+msgstr "Reserved IP for {name} at DigitalOcean"
+
 msgid "Resume provider work"
 msgstr "Resume provider work"
 
@@ -26248,6 +26311,60 @@ msgstr "through Dockwell's tunnel"
 msgid "through {tunnel}"
 msgstr "through {tunnel}"
 
+msgid "Add a reserved IP"
+msgstr "Add a reserved IP"
+
+msgid "Can't tell at DigitalOcean"
+msgstr "Can't tell at DigitalOcean"
+
+msgid "Delete the reserved IP"
+msgstr "Delete the reserved IP"
+
+msgid "DigitalOcean lists reserved IPv4 as free while assigned and $5.00 a month while unassigned."
+msgstr "DigitalOcean lists reserved IPv4 as free while assigned and $5.00 a month while unassigned."
+
+msgid "Dockwell can't read where {ip} is."
+msgstr "Dockwell can't read where {ip} is."
+
+msgid "Dockwell stopped while switching DNS to {ip}. Restore direct records to finish safely."
+msgstr "Dockwell stopped while switching DNS to {ip}. Restore direct records to finish safely."
+
+msgid "Keep it at DigitalOcean"
+msgstr "Keep it at DigitalOcean"
+
+msgid "Keep it on {holder}"
+msgstr "Keep it on {holder}"
+
+msgid "Moving to {holder}"
+msgstr "Moving to {holder}"
+
+msgid "Needs review"
+msgstr "Needs review"
+
+msgid "No server here can take {ip}."
+msgstr "No server here can take {ip}."
+
+msgid "Reaches no server"
+msgstr "Reaches no server"
+
+msgid "Review entry"
+msgstr "Review entry"
+
+msgid "Review reserved IP setup on Servers"
+msgstr "Review reserved IP setup on Servers"
+
+msgid "{ip} costs $5.00 a month while unassigned."
+msgstr "{ip} costs $5.00 a month while unassigned."
+
+msgid "{ip} disappeared or moved at DigitalOcean without Dockwell."
+msgstr "{ip} disappeared or moved at DigitalOcean without Dockwell."
+
+msgid "{ip} may still be billed at DigitalOcean."
+msgstr "{ip} may still be billed at DigitalOcean."
+
+msgid "{ip} on {holder}"
+msgstr "{ip} on {holder}"
+
 msgid "A shared certificate"
 msgstr "A shared certificate"
 
@@ -26676,6 +26793,9 @@ msgstr "DNSSEC can be turned off in {span} · {at}"
 
 msgid "Destination nameservers"
 msgstr "Destination nameservers"
+
+msgid "DigitalOcean reserved IP"
+msgstr "DigitalOcean reserved IP"
 
 msgid "Direct DNS carries traffic until the Hetzner Cloud entry is ready."
 msgstr "Direct DNS carries traffic until the Hetzner Cloud entry is ready."
@@ -30674,6 +30794,9 @@ msgstr "Upgrade agent"
 msgid "A server it made is billed until it's deleted."
 msgstr "A server it made is billed until it's deleted."
 
+msgid "An unassigned address can still be billed."
+msgstr "An unassigned address can still be billed."
+
 msgid "Billed by {title} while it exists."
 msgstr "Billed by {title} while it exists."
 
@@ -30695,6 +30818,12 @@ msgstr "Deleting {list} at {title}."
 msgid "Deleting {name}'s servers at {title} is paused after the restore"
 msgstr "Deleting {name}'s servers at {title} is paused after the restore"
 
+msgid "DigitalOcean couldn't be read. Check the account before reviewing."
+msgstr "DigitalOcean couldn't be read. Check the account before reviewing."
+
+msgid "DigitalOcean hasn't confirmed deletion."
+msgstr "DigitalOcean hasn't confirmed deletion."
+
 msgid "ID {id}"
 msgstr "ID {id}"
 
@@ -30710,6 +30839,12 @@ msgstr "Needs an admin's review"
 msgid "None found yet."
 msgstr "None found yet."
 
+msgid "Reserved IP for {domain}"
+msgstr "Reserved IP for {domain}"
+
+msgid "Reserved IPs at DigitalOcean"
+msgstr "Reserved IPs at DigitalOcean"
+
 msgid "Resolve {name}'s create"
 msgstr "Resolve {name}'s create"
 
@@ -30719,6 +30854,9 @@ msgstr "Retired, may still be billed"
 msgid "Review closing it"
 msgstr "Review closing it"
 
+msgid "Review the reserved IP create for {domain}"
+msgstr "Review the reserved IP create for {domain}"
+
 msgid "Servers with its tag at {title}"
 msgstr "Servers with its tag at {title}"
 
@@ -30727,6 +30865,16 @@ msgstr "Tried to join from {attempts}"
 
 msgid "{count} at {title}"
 msgstr "{count} at {title}"
+
+msgid "{domain} was retired at {title}"
+msgstr "{domain} was retired at {title}"
+
+#. placeholder {0}: c.holder
+msgid "{id} on {0}"
+msgstr "{id} on {0}"
+
+msgid "{id} · Unassigned"
+msgstr "{id} · Unassigned"
 
 msgid "{kept} at {title}, billed there"
 msgstr "{kept} at {title}, billed there"
@@ -32597,9 +32745,6 @@ msgstr "Reading the Hetzner catalog"
 
 msgid "Reading the {title} catalog"
 msgstr "Reading the {title} catalog"
-
-msgid "Review entry"
-msgstr "Review entry"
 
 msgid "Review pool"
 msgstr "Review pool"
@@ -36522,11 +36667,11 @@ msgstr "Couldn't confirm with a passkey"
 msgid "Couldn't sign in"
 msgstr "Couldn't sign in"
 
-msgid "Created a Hetzner fleet entry"
-msgstr "Created a Hetzner fleet entry"
-
 msgid "Created a deploy key"
 msgstr "Created a deploy key"
+
+msgid "Created a fleet entry"
+msgstr "Created a fleet entry"
 
 msgid "Created deploy key {name}"
 msgstr "Created deploy key {name}"
@@ -36621,8 +36766,8 @@ msgstr "Refused to renew the certificate of {name}"
 msgid "Released a Docker upgrade hold"
 msgstr "Released a Docker upgrade hold"
 
-msgid "Removed a Hetzner fleet entry"
-msgstr "Removed a Hetzner fleet entry"
+msgid "Removed a fleet entry"
+msgstr "Removed a fleet entry"
 
 msgid "Removed shared values from a preview"
 msgstr "Removed shared values from a preview"
@@ -36707,6 +36852,9 @@ msgstr "Started rotating deploy key {name}"
 
 msgid "Stopped a Docker upgrade"
 msgstr "Stopped a Docker upgrade"
+
+msgid "Stopped managing a DigitalOcean reserved IP"
+msgstr "Stopped managing a DigitalOcean reserved IP"
 
 msgid "Stopped sharing a value with previews"
 msgstr "Stopped sharing a value with previews"

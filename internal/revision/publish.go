@@ -224,6 +224,14 @@ func (e *Engine) publishing(ctx context.Context, changeID string, items []item, 
 			if e.cloud == nil {
 				return nil, fault.New(ErrInvalid, "cloud provisioning is unavailable on this control plane")
 			}
+			// A reviewed retirement clears the unpublished entry spec and
+			// archives its receipt at commit. It sends no provider operation.
+			if it.ref.Kind == cloud.EntryKind && it.spec == nil && slices.ContainsFunc(items, func(other item) bool {
+				project, ok := other.spec.(*resourcev1.CloudProject)
+				return ok && project.GetProvider() == cloud.DigitalOcean && slices.ContainsFunc(project.GetRetire(), func(r *resourcev1.CloudRetire) bool { return r.GetReceipt() == it.id })
+			}) {
+				continue
+			}
 			steps, err := e.cloud.PlanCloud(ctx, changeID, cloudEditOf(it, removal, resolve))
 			if err != nil {
 				return nil, err

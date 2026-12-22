@@ -25,6 +25,11 @@ export const DIGITALOCEAN_SCOPES = [
   "tag:read",
   "actions:read",
   "account:read",
+  "reserved_ip:create",
+  "reserved_ip:read",
+  "reserved_ip:update",
+  "reserved_ip:delete",
+  "byoip_prefix:read",
 ] as const;
 
 const NEW_TOKEN = "https://cloud.digitalocean.com/account/api/tokens/new";

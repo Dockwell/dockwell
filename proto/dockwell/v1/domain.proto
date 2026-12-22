@@ -2392,6 +2392,10 @@ message CloudTrafficEntry {
   repeated string addresses = 6;
   bool removal_pending = 7;
   bool cleanup_needed = 8;
+  // Server ID of the holder, empty when unassigned.
+  string holder = 830;
+  string state_reason = 831;
+  bool needs_review = 832;
 }
 
 // ResumeDnsWorkRequest confirms that the previous control plane has stopped.

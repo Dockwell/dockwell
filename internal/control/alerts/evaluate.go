@@ -339,6 +339,8 @@ type finding struct {
 	// since is when it began to hold, where the signal says. Zero is when it was
 	// first seen to.
 	since time.Time
+	// immediate skips the rule's hold when the signal already waited for a deadline.
+	immediate bool
 	// prefix says thing is the start of every thing it's about, which are unknown
 	// alike, as a server's disks are while its stats can't be read.
 	prefix                                 bool
@@ -678,7 +680,7 @@ func (e *Evaluator) judge(r rule, found []finding, open []store.Alert, now time.
 			}
 			since = p
 		}
-		if now.Sub(since) < wait {
+		if !f.immediate && now.Sub(since) < wait {
 			if _, ok := e.pending[key]; !ok && f.since.IsZero() {
 				e.pending[key] = since
 			}

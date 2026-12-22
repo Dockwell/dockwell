@@ -64,9 +64,10 @@ type domain struct {
 	// cordoned are the servers the change cordons, and hosts the labels of each
 	// server whose host it edits, as they are after it. byHost says those edits
 	// are all that touch the domain: they shrink only what an entry sends to.
-	cordoned map[string]bool
-	hosts    map[string]map[string]string
-	byHost   bool
+	cordoned    map[string]bool
+	hosts       map[string]map[string]string
+	byHost      bool
+	removeEntry bool
 }
 
 // route is one route of a fleet domain, before and after the change.
@@ -307,6 +308,7 @@ type domainEvidence struct {
 	failed   []string
 	entry    Entry
 	hasEntry bool
+	entryAt  time.Time
 }
 
 type statusRead struct {
@@ -354,11 +356,17 @@ func (d *domain) eligible(e Entry, s string) bool {
 	if !e.Known || !slices.Contains(e.Eligible, s) || d.cordoned[s] {
 		return false
 	}
+	if e.Provider == "digitalocean" && (e.Location == "" || !slices.Contains(e.Free, s)) {
+		return false
+	}
 	labels, edited := d.hosts[s]
 	return !edited || labels["pool"] == e.Pool
 }
 
 func decideDomain(d *domain, ev evidence, de domainEvidence, now time.Time, name func(string) string, out *revision.FleetOutage) {
+	if de.entry.Provider == "digitalocean" && !de.entryAt.IsZero() && !fresh(de.entryAt, now) {
+		de.entry.Known = false
+	}
 	if d.byHost && !de.hasEntry {
 		return
 	}
@@ -415,16 +423,31 @@ func decideDomain(d *domain, ev evidence, de domainEvidence, now time.Time, name
 		}
 		family := revision.FamilyName(f)
 		gap := revision.FleetGap{Domain: d.name, Family: f}
-		entryOwns := de.hasEntry && (f == 4 && de.entry.IPv4 || f == 6 && de.entry.IPv6)
+		entryOwns := !d.removeEntry && de.hasEntry && (f == 4 && de.entry.IPv4 || f == 6 && de.entry.IPv6)
 		candidates := after
 		if entryOwns {
 			candidates = slices.DeleteFunc(slices.Clone(after), func(s string) bool { return !d.eligible(de.entry, s) })
+			// A surviving holder with stale proof stays put. A different
+			// target cannot prove traffic still going to that holder.
+			if de.entry.Provider == "digitalocean" && de.entry.Holder != "" && slices.Contains(candidates, de.entry.Holder) {
+				candidates = []string{de.entry.Holder}
+			}
 		}
 		var why []string
 		proven := false
 		switch {
 		case d.released():
 			why = []string{"released:Dockwell won't keep " + d.name + "'s records after this, so it can't show a server serves it"}
+		case entryOwns && de.entry.Provider == "digitalocean" && !de.entry.Known:
+			why = []string{"entry_unknown:Dockwell can't tell which server holds " + d.name + "'s reserved IP at DigitalOcean, so it can't show this change leaves it a server"}
+		case len(candidates) == 0 && entryOwns && de.entry.Provider == "digitalocean":
+			why = []string{"entry_busy:No other server can take " + d.name + "'s reserved IP at DigitalOcean. Free a server in " + de.entry.Location + ", or stop serving anyway"}
+			for _, s := range after {
+				if slices.Contains(de.entry.Eligible, s) && !slices.Contains(de.entry.Free, s) {
+					why = []string{fmt.Sprintf("entry_busy:No other server can take %s's reserved IP at DigitalOcean: %s already holds another address. Free %s, or stop serving anyway", d.name, name(s), name(s))}
+					break
+				}
+			}
 		case len(candidates) == 0 && entryOwns:
 			why = []string{"no_target:no server left eligible for its Hetzner entry is shown to serve it"}
 		case len(candidates) == 0:
@@ -434,6 +457,9 @@ func decideDomain(d *domain, ev evidence, de domainEvidence, now time.Time, name
 				reason := proveServer(d, s, f, entryOwns, ev, de, now, name)
 				if reason == "" {
 					proven = true
+					if entryOwns && de.entry.Provider == "digitalocean" && de.entry.Holder != "" && !slices.Contains(candidates, de.entry.Holder) {
+						out.EntryMoves = append(out.EntryMoves, revision.Note{Reason: "reserved_ip_move", Names: []string{name(de.entry.Holder), name(s)}, Message: fmt.Sprintf("The reserved IP moves from %s to %s as this applies. IPv4 visitors may get no answer until DigitalOcean finishes the move.", name(de.entry.Holder), name(s))})
+					}
 					break
 				}
 				why = append(why, reason)
@@ -445,6 +471,8 @@ func decideDomain(d *domain, ev evidence, de domainEvidence, now time.Time, name
 		code, words, _ := strings.Cut(why[0], ":")
 		gap.Reason = code
 		switch code {
+		case "entry_unknown", "entry_busy":
+			gap.Message = words + "."
 		case "released", "no_server", "no_target":
 			gap.Message = fmt.Sprintf("No server is shown to serve %s over %s: %s.", d.name, family, words)
 		case "ipv6_unchecked":

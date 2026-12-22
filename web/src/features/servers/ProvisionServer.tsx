@@ -310,6 +310,7 @@ export function FleetEntrySheet({
       ? fleet.servers.filter(
           (server) =>
             !!server.cloud &&
+            (!server.cloud.provider || server.cloud.provider === "hetzner") &&
             ingressIds.includes(server.id) &&
             !server.cordoned &&
             !server.drainChangeId &&

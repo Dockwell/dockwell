@@ -20,7 +20,7 @@ type CloudAsset struct {
 	// Provider is where it is, "hetzner" unless it says otherwise (ADR 0146).
 	Provider string
 	// ProviderKey is the provider's ID for it, as text, for display and
-	// operations. ProviderClaim is the same ID on the one server receipt that
+	// operations. ProviderClaim is the same ID on the one receipt of this kind that
 	// holds the claim to it, which no other receipt at the provider can hold.
 	ProviderKey, ProviderClaim string
 	// AttemptedAt is when a create was sent, zero before it was.
@@ -123,6 +123,9 @@ func (t *Tx) PutCloudAsset(ctx context.Context, a CloudAsset) error {
 		a.TokenID, a.ServerID, a.IPv4, a.IPv6, a.State, a.Configured, expires,
 		provider, a.ProviderKey, a.ProviderClaim, attempted, failed, a.Account, a.PendingDelete)
 	if t.unique(err) {
+		if a.Kind == "fleet.entry" {
+			return fmt.Errorf("another receipt already claims %s at %s. Review both entries: %w", a.ProviderClaim, provider, ErrConflict)
+		}
 		return fmt.Errorf("another receipt already claims %s server %s, so this one can't, and the step stops here. Review the servers in Dockwell: %w", provider, a.ProviderClaim, ErrConflict)
 	}
 	return err
@@ -169,3 +172,66 @@ func (t *Tx) ServerRemovalPending(ctx context.Context, server string) (bool, err
 	}
 	return change.State == ChangeApplying, err
 }
+
+// EntryPublishes reports whether the entry still owns DNS, including while
+// a holder change is in review and before removal restores direct records.
+func (a CloudAsset) EntryPublishes() bool {
+	return a.Kind == "fleet.entry" && !HistoricalEntry(a.State) && (a.State == "ready" || a.State == "switching" || a.State == "review" && a.ProviderClaim != "" && a.IPv4 != "")
+}
+
+// InterruptedCutover reports a reserved IP whose DNS switch timed out.
+// A successful switch clears its deadline. A completed drain clears IPv4.
+func (a CloudAsset) InterruptedCutover() bool {
+	return a.Kind == "fleet.entry" && a.Provider == "digitalocean" && a.State == "review" && !a.ExpiresAt.IsZero() && a.IPv4 != ""
+}
+
+// HistoricalEntry is the single boundary between managed fleet entries and
+// billing history, including Hetzner's deleted entries (ADR 0148).
+func HistoricalEntry(state string) bool {
+	return state == "closed" || state == "released" || state == "retired"
+}
+
+// ArchiveEntry frees the domain's resource ID in the same transaction as
+// the final receipt write. Later incarnations may have the same write count,
+// so keep advancing the version until the history key is unused.
+func (t *Tx) ArchiveEntry(ctx context.Context, a CloudAsset) error {
+	if a.Kind != "fleet.entry" || !HistoricalEntry(a.State) {
+		return ErrConflict
+	}
+	if a.State != "retired" {
+		a.ProviderClaim = ""
+	}
+	if ok, err := t.PutCloudAssetIf(ctx, a); err != nil {
+		return err
+	} else if !ok {
+		return ErrConflict
+	}
+	for {
+		a.Version++
+		key := fmt.Sprintf("%s/%d", a.ResourceID, a.Version)
+		if _, err := t.CloudAsset(ctx, key); errors.Is(err, ErrNotFound) {
+			_, err = t.exec(ctx, "UPDATE cloud_assets SET resource_id = ?, version = ? WHERE resource_id = ?", key, a.Version, a.ResourceID)
+			return err
+		} else if err != nil {
+			return err
+		}
+	}
+}
+
+// EntryRetired distinguishes receipts awaiting an account's confirmation
+// from receipts whose provider work is finished.
+func (a CloudAsset) EntryRetired() bool {
+	return a.Kind == "fleet.entry" && HistoricalEntry(a.State) && a.State == "retired"
+}
+
+// EntryClosed reports whether the provider confirmed the address gone.
+func (a CloudAsset) EntryClosed() bool {
+	return a.Kind == "fleet.entry" && HistoricalEntry(a.State) && a.State == "closed"
+}
+
+// ServerClosed reports a resolved server receipt, which can reopen if a
+// tagged server turns up after the resolution (ADR 0146).
+func (a CloudAsset) ServerClosed() bool { return a.Kind == "cloud.server" && a.State == "closed" }
+
+// ServerRetired reports a server receipt retired under a revoked token.
+func (a CloudAsset) ServerRetired() bool { return a.Kind == "cloud.server" && a.State == "retired" }

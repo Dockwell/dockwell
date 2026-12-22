@@ -125,7 +125,17 @@ async function refusedDrain(page: Page, run: FlowRun): Promise<void> {
       const real = await route.fetch();
       const body = await real.body();
       // GetChangeResponse.change (1) . Change.plan (7)
-      const marked = appendAt(body, [1, 7], refusal);
+      const reserved = bytes(
+        8,
+        Buffer.concat([
+          bytes(1, "fleet_outage"),
+          bytes(2, "No other server can take the reserved IP at DigitalOcean."),
+          bytes(4, DOMAIN),
+          bytes(4, "IPv4"),
+          bytes(4, "entry_busy"),
+        ]),
+      );
+      const marked = appendAt(body, [1, 7], Buffer.concat([refusal, reserved]));
       change = fields(marked).find((f) => f.field === 1)?.body ?? Buffer.alloc(0);
       await route.fulfill({ status: 200, contentType: "application/proto", body: marked });
     } catch {
@@ -171,6 +181,7 @@ async function refusedDrain(page: Page, run: FlowRun): Promise<void> {
         exact: false,
       })
       .waitFor();
+    await sheet.getByText("No other proven server has room for the DigitalOcean reserved IP.").waitFor();
     const stop = sheet.getByRole("button", { name: /Stop serving anyway/ });
     if (await stop.isEnabled()) throw new Error("fleet guard: Stop serving anyway is enabled before the code is typed");
     await sheet.getByRole("textbox", { name: /^Type / }).fill(code);
@@ -190,9 +201,10 @@ async function refusedDrain(page: Page, run: FlowRun): Promise<void> {
         .getByRole("alert")
         .filter({ hasText: `这会使 ${DOMAIN} 在 IPv6 上没有服务器` })
         .waitFor();
+      await sheet.getByText("其他已验证的服务器均无空位接收 DigitalOcean 预留 IP。").waitFor();
       await sheet.getByRole("button", { name: /仍然停止服务/ }).waitFor();
       const issues = await checkPhoneZh(page, "fleet-guard-refused-drain", {
-        names: [DOMAIN, "IPv6", "web-2"],
+        names: [DOMAIN, "IPv6", "IPv4", "DigitalOcean", "IP", "web-2"],
         // A field's name as the server's spec has it, which every plan of a host shows.
         allow: ["cordoned"],
       });

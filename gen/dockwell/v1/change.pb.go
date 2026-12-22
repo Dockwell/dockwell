@@ -17872,8 +17872,14 @@ type PlanFleetEntryRequest struct {
 	LoadBalancerType string                 `protobuf:"bytes,4,opt,name=load_balancer_type,json=loadBalancerType,proto3" json:"load_balancer_type,omitempty"`
 	FloatingIp       bool                   `protobuf:"varint,5,opt,name=floating_ip,json=floatingIp,proto3" json:"floating_ip,omitempty"`
 	Remove           bool                   `protobuf:"varint,6,opt,name=remove,proto3" json:"remove,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Empty keeps the original Hetzner entry.
+	Provider string `protobuf:"bytes,830,opt,name=provider,proto3" json:"provider,omitempty"`
+	// Stop managing the address without deleting it on removal.
+	KeepAddress bool `protobuf:"varint,831,opt,name=keep_address,json=keepAddress,proto3" json:"keep_address,omitempty"`
+	// The server whose assignment the admin reviewed.
+	AcceptHolder  string `protobuf:"bytes,832,opt,name=accept_holder,json=acceptHolder,proto3" json:"accept_holder,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PlanFleetEntryRequest) Reset() {
@@ -17946,6 +17952,27 @@ func (x *PlanFleetEntryRequest) GetRemove() bool {
 		return x.Remove
 	}
 	return false
+}
+
+func (x *PlanFleetEntryRequest) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *PlanFleetEntryRequest) GetKeepAddress() bool {
+	if x != nil {
+		return x.KeepAddress
+	}
+	return false
+}
+
+func (x *PlanFleetEntryRequest) GetAcceptHolder() string {
+	if x != nil {
+		return x.AcceptHolder
+	}
+	return ""
 }
 
 // PlanFleetEntryResponse carries the fleet entry plan for review.
@@ -21041,7 +21068,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1cPlanDeleteCloudServerRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"L\n" +
 	"\x1dPlanDeleteCloudServerResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xc6\x01\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xad\x02\n" +
 	"\x15PlanFleetEntryRequest\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12\x12\n" +
 	"\x04pool\x18\x02 \x01(\tR\x04pool\x12\x1a\n" +
@@ -21049,7 +21076,10 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x12load_balancer_type\x18\x04 \x01(\tR\x10loadBalancerType\x12\x1f\n" +
 	"\vfloating_ip\x18\x05 \x01(\bR\n" +
 	"floatingIp\x12\x16\n" +
-	"\x06remove\x18\x06 \x01(\bR\x06remove\"E\n" +
+	"\x06remove\x18\x06 \x01(\bR\x06remove\x12\x1b\n" +
+	"\bprovider\x18\xbe\x06 \x01(\tR\bprovider\x12\"\n" +
+	"\fkeep_address\x18\xbf\x06 \x01(\bR\vkeepAddress\x12$\n" +
+	"\raccept_holder\x18\xc0\x06 \x01(\tR\facceptHolder\"E\n" +
 	"\x16PlanFleetEntryResponse\x12+\n" +
 	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xd9\x01\n" +
 	"\x19PlanFleetPlacementRequest\x12\x1d\n" +

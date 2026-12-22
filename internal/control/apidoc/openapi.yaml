@@ -8656,7 +8656,7 @@ paths:
             tags:
                 - ChangeService
             description: PlanFleetEntry prepares a change for review before writing
-                to Hetzner.
+                to the provider.
             operationId: ChangeService_PlanFleetEntry
             requestBody:
                 content:
@@ -20195,6 +20195,9 @@ components:
                     type: array
                     items:
                         type: string
+                holder:
+                    type: string
+                    description: Server ID for an assigned address.
             description: CloudCandidate is a server at the provider that carries a
                 create's marker.
         CloudCheck:
@@ -20336,6 +20339,13 @@ components:
                 removalPending:
                     type: boolean
                 cleanupNeeded:
+                    type: boolean
+                holder:
+                    type: string
+                    description: Server ID of the holder, empty when unassigned.
+                stateReason:
+                    type: string
+                needsReview:
                     type: boolean
             description: CloudTrafficEntry is the provider entry into a fleet domain.
         CloudflareCheck:
@@ -34538,6 +34548,12 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/UnresolvedCloudCreate'
+                entries:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CloudTrafficEntry'
+                    description: Managed entries in this account. Each name is its
+                        fleet domain.
             description: ListCloudReviewResponse is what an admin reviews at one provider.
         ListComposeTemplatesResponse:
             type: object
@@ -38559,6 +38575,16 @@ components:
                     type: boolean
                 remove:
                     type: boolean
+                provider:
+                    type: string
+                    description: Empty keeps the original Hetzner entry.
+                keepAddress:
+                    type: boolean
+                    description: Stop managing the address without deleting it on
+                        removal.
+                acceptHolder:
+                    type: string
+                    description: The server whose assignment the admin reviewed.
             description: PlanFleetEntryRequest sets how visitors enter an existing
                 fleet domain.
         PlanFleetEntryResponse:
@@ -51085,6 +51111,9 @@ components:
                          confirms each gone; and why the last try didn't, in words.
                 failure:
                     type: string
+                domain:
+                    type: string
+                    description: Set for a fleet entry.
             description: |-
                 UnresolvedCloudCreate is a create whose answer never came back, so Dockwell
                  can't tell which server, if any, it made. An admin resolves it with

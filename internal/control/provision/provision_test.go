@@ -786,7 +786,11 @@ func TestHetznerFleetEntry(t *testing.T) {
 				if _, exists, _ := fake.entryState(); exists {
 					t.Fatal("an offline target kept the entry allocated")
 				}
-				retiredID := "retired/" + a.Marker
+				rows, err := m.entries(t.Context())
+				if err != nil || len(rows) != 1 || !strings.HasPrefix(rows[0].ResourceID, a.ResourceID+"/") {
+					t.Fatal(rows, err)
+				}
+				retiredID := rows[0].ResourceID
 				if retired, err := m.asset(t.Context(), retiredID); err != nil || retired.Configured != "srv_example" {
 					t.Fatalf("the pending trust cleanup was lost: %+v, %v", retired, err)
 				}
@@ -1410,4 +1414,55 @@ func TestManualDNSRemovalNoteAndCompromisedAlert(t *testing.T) {
 			t.Fatal("E7 Hetzner entry still exists after manual-DNS removal apply")
 		}
 	})
+}
+
+// Pin the pre-0148 entry writes independently of the new string-ID client.
+func TestHetznerEntryRequestsAreUnchanged(t *testing.T) {
+	ctx := t.Context()
+	want := map[string]string{
+		"POST /floating_ips":                    `{"home_location":"fsn1","labels":{"dockwell-owner":"owner"},"name":"edge","type":"ipv4"}`,
+		"POST /floating_ips/8/actions/assign":   `{"server":7}`,
+		"POST /floating_ips/8/actions/unassign": "",
+		"DELETE /floating_ips/8":                "",
+		"POST /load_balancers": `{"algorithm":{"type":"least_connections"},"labels":{"dockwell-owner":"owner"},"load_balancer_type":"lb11","location":"fsn1","name":"edge","services":[` +
+			`{"destination_port":80,"health_check":{"interval":5,"port":80,"protocol":"tcp","retries":2,"timeout":3},"listen_port":80,"protocol":"tcp","proxyprotocol":true},` +
+			`{"destination_port":443,"health_check":{"interval":5,"port":443,"protocol":"tcp","retries":2,"timeout":3},"listen_port":443,"protocol":"tcp","proxyprotocol":true}]}`,
+		"POST /load_balancers/8/actions/add_target":    `{"server":{"id":7},"type":"server"}`,
+		"POST /load_balancers/8/actions/remove_target": `{"server":{"id":7},"type":"server"}`,
+		"DELETE /load_balancers/8":                     "",
+	}
+	var mu sync.Mutex
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		key := r.Method + " " + r.URL.RequestURI()
+		mu.Lock()
+		defer mu.Unlock()
+		if expected, ok := want[key]; err != nil || !ok || string(body) != expected {
+			t.Errorf("unexpected Hetzner request %s %s: %v", key, body, err)
+		}
+		delete(want, key)
+		_, _ = io.WriteString(w, `{"floating_ip":{"id":8},"load_balancer":{"id":8},"action":{"id":9}}`)
+	}))
+	defer s.Close()
+	h := newHetzner("test", nil)
+	h.base = s.URL
+	for _, floating := range []bool{true, false} {
+		entry, _, err := h.CreateEntry(ctx, EntrySpec{Name: "edge", Owner: "owner", Location: "fsn1", Type: "lb11", Floating: floating})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, add := range []bool{true, false} {
+			if _, err := h.SetTarget(ctx, entry.ID, 7, add, floating); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := h.DeleteEntry(ctx, entry.ID, floating); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(want) != 0 {
+		t.Fatal("missing requests", want)
+	}
 }

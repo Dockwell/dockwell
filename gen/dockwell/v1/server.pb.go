@@ -7738,10 +7738,12 @@ func (x *ListCloudReviewRequest) GetProvider() string {
 
 // ListCloudReviewResponse is what an admin reviews at one provider.
 type ListCloudReviewResponse struct {
-	state         protoimpl.MessageState   `protogen:"open.v1"`
-	Account       *CloudAccount            `protobuf:"bytes,1,opt,name=account,proto3" json:"account,omitempty"`
-	Servers       []*CloudServer           `protobuf:"bytes,2,rep,name=servers,proto3" json:"servers,omitempty"`
-	Unresolved    []*UnresolvedCloudCreate `protobuf:"bytes,3,rep,name=unresolved,proto3" json:"unresolved,omitempty"`
+	state      protoimpl.MessageState   `protogen:"open.v1"`
+	Account    *CloudAccount            `protobuf:"bytes,1,opt,name=account,proto3" json:"account,omitempty"`
+	Servers    []*CloudServer           `protobuf:"bytes,2,rep,name=servers,proto3" json:"servers,omitempty"`
+	Unresolved []*UnresolvedCloudCreate `protobuf:"bytes,3,rep,name=unresolved,proto3" json:"unresolved,omitempty"`
+	// Managed entries in this account. Each name is its fleet domain.
+	Entries       []*CloudTrafficEntry `protobuf:"bytes,830,rep,name=entries,proto3" json:"entries,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7793,6 +7795,13 @@ func (x *ListCloudReviewResponse) GetServers() []*CloudServer {
 func (x *ListCloudReviewResponse) GetUnresolved() []*UnresolvedCloudCreate {
 	if x != nil {
 		return x.Unresolved
+	}
+	return nil
+}
+
+func (x *ListCloudReviewResponse) GetEntries() []*CloudTrafficEntry {
+	if x != nil {
+		return x.Entries
 	}
 	return nil
 }
@@ -7895,8 +7904,10 @@ type UnresolvedCloudCreate struct {
 	JoinAttempts []string `protobuf:"bytes,6,rep,name=join_attempts,json=joinAttempts,proto3" json:"join_attempts,omitempty"`
 	// Servers a reviewed resolution deletes, by their IDs, until the provider
 	// confirms each gone; and why the last try didn't, in words.
-	Deleting      []string `protobuf:"bytes,7,rep,name=deleting,proto3" json:"deleting,omitempty"`
-	Failure       string   `protobuf:"bytes,8,opt,name=failure,proto3" json:"failure,omitempty"`
+	Deleting []string `protobuf:"bytes,7,rep,name=deleting,proto3" json:"deleting,omitempty"`
+	Failure  string   `protobuf:"bytes,8,opt,name=failure,proto3" json:"failure,omitempty"`
+	// Set for a fleet entry.
+	Domain        string `protobuf:"bytes,830,opt,name=domain,proto3" json:"domain,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7987,14 +7998,23 @@ func (x *UnresolvedCloudCreate) GetFailure() string {
 	return ""
 }
 
+func (x *UnresolvedCloudCreate) GetDomain() string {
+	if x != nil {
+		return x.Domain
+	}
+	return ""
+}
+
 // CloudCandidate is a server at the provider that carries a create's marker.
 type CloudCandidate struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	Ipv4          string                 `protobuf:"bytes,3,opt,name=ipv4,proto3" json:"ipv4,omitempty"`
-	Ipv6          string                 `protobuf:"bytes,4,opt,name=ipv6,proto3" json:"ipv6,omitempty"`
-	Tags          []string               `protobuf:"bytes,5,rep,name=tags,proto3" json:"tags,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Id        string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	Ipv4      string                 `protobuf:"bytes,3,opt,name=ipv4,proto3" json:"ipv4,omitempty"`
+	Ipv6      string                 `protobuf:"bytes,4,opt,name=ipv6,proto3" json:"ipv6,omitempty"`
+	Tags      []string               `protobuf:"bytes,5,rep,name=tags,proto3" json:"tags,omitempty"`
+	// Server ID for an assigned address.
+	Holder        string `protobuf:"bytes,831,opt,name=holder,proto3" json:"holder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8062,6 +8082,13 @@ func (x *CloudCandidate) GetTags() []string {
 		return x.Tags
 	}
 	return nil
+}
+
+func (x *CloudCandidate) GetHolder() string {
+	if x != nil {
+		return x.Holder
+	}
+	return ""
 }
 
 // PreviewServerLossRequest identifies the source server to exclude in the preview.
@@ -8959,20 +8986,21 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\vSTATE_LACKS\x10\x02\x12\x11\n" +
 	"\rSTATE_UNKNOWN\x10\x03\"4\n" +
 	"\x16ListCloudReviewRequest\x12\x1a\n" +
-	"\bprovider\x18\x01 \x01(\tR\bprovider\"\xc6\x01\n" +
+	"\bprovider\x18\x01 \x01(\tR\bprovider\"\x81\x02\n" +
 	"\x17ListCloudReviewResponse\x123\n" +
 	"\aaccount\x18\x01 \x01(\v2\x19.dockwell.v1.CloudAccountR\aaccount\x122\n" +
 	"\aservers\x18\x02 \x03(\v2\x18.dockwell.v1.CloudServerR\aservers\x12B\n" +
 	"\n" +
 	"unresolved\x18\x03 \x03(\v2\".dockwell.v1.UnresolvedCloudCreateR\n" +
-	"unresolved\"\xb5\x01\n" +
+	"unresolved\x129\n" +
+	"\aentries\x18\xbe\x06 \x03(\v2\x1e.dockwell.v1.CloudTrafficEntryR\aentries\"\xb5\x01\n" +
 	"\fCloudAccount\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
 	"\abinding\x18\x03 \x01(\tR\abinding\x129\n" +
 	"\n" +
 	"checked_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcheckedAt\x12 \n" +
-	"\vfingerprint\x18\x05 \x01(\tR\vfingerprint\"\xb8\x02\n" +
+	"\vfingerprint\x18\x05 \x01(\tR\vfingerprint\"\xd1\x02\n" +
 	"\x15UnresolvedCloudCreate\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x18\n" +
 	"\areceipt\x18\x02 \x01(\tR\areceipt\x12\x12\n" +
@@ -8983,14 +9011,16 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"candidates\x12#\n" +
 	"\rjoin_attempts\x18\x06 \x03(\tR\fjoinAttempts\x12\x1a\n" +
 	"\bdeleting\x18\a \x03(\tR\bdeleting\x12\x18\n" +
-	"\afailure\x18\b \x01(\tR\afailure\"\x97\x01\n" +
+	"\afailure\x18\b \x01(\tR\afailure\x12\x17\n" +
+	"\x06domain\x18\xbe\x06 \x01(\tR\x06domain\"\xb0\x01\n" +
 	"\x0eCloudCandidate\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x129\n" +
 	"\n" +
 	"created_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x12\n" +
 	"\x04ipv4\x18\x03 \x01(\tR\x04ipv4\x12\x12\n" +
 	"\x04ipv6\x18\x04 \x01(\tR\x04ipv6\x12\x12\n" +
-	"\x04tags\x18\x05 \x03(\tR\x04tags\"7\n" +
+	"\x04tags\x18\x05 \x03(\tR\x04tags\x12\x17\n" +
+	"\x06holder\x18\xbf\x06 \x01(\tR\x06holder\"7\n" +
 	"\x18PreviewServerLossRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\"\xef\x01\n" +
 	"\x19PreviewServerLossResponse\x12@\n" +
@@ -9288,6 +9318,7 @@ var file_dockwell_v1_server_proto_goTypes = []any{
 	(LinkReachProblem)(0),                  // 115: dockwell.v1.LinkReachProblem
 	(DatabaseEngine)(0),                    // 116: dockwell.v1.DatabaseEngine
 	(*ServerMeshPathSwitch)(nil),           // 117: dockwell.v1.ServerMeshPathSwitch
+	(*CloudTrafficEntry)(nil),              // 118: dockwell.v1.CloudTrafficEntry
 }
 var file_dockwell_v1_server_proto_depIdxs = []int32{
 	23,  // 0: dockwell.v1.CreateJoinTicketResponse.ticket:type_name -> dockwell.v1.JoinTicket
@@ -9420,63 +9451,64 @@ var file_dockwell_v1_server_proto_depIdxs = []int32{
 	96,  // 127: dockwell.v1.ListCloudReviewResponse.account:type_name -> dockwell.v1.CloudAccount
 	87,  // 128: dockwell.v1.ListCloudReviewResponse.servers:type_name -> dockwell.v1.CloudServer
 	97,  // 129: dockwell.v1.ListCloudReviewResponse.unresolved:type_name -> dockwell.v1.UnresolvedCloudCreate
-	105, // 130: dockwell.v1.CloudAccount.checked_at:type_name -> google.protobuf.Timestamp
-	105, // 131: dockwell.v1.UnresolvedCloudCreate.attempted_at:type_name -> google.protobuf.Timestamp
-	98,  // 132: dockwell.v1.UnresolvedCloudCreate.candidates:type_name -> dockwell.v1.CloudCandidate
-	105, // 133: dockwell.v1.CloudCandidate.created_at:type_name -> google.protobuf.Timestamp
-	101, // 134: dockwell.v1.PreviewServerLossResponse.candidates:type_name -> dockwell.v1.ServerLossCandidate
-	102, // 135: dockwell.v1.ServerLossCandidate.targets:type_name -> dockwell.v1.ServerLossTarget
-	83,  // 136: dockwell.v1.ServerService.ListHetznerOptions:input_type -> dockwell.v1.ListHetznerOptionsRequest
-	88,  // 137: dockwell.v1.ServerService.ListCloudAccounts:input_type -> dockwell.v1.ListCloudAccountsRequest
-	91,  // 138: dockwell.v1.ServerService.ListCloudCatalog:input_type -> dockwell.v1.ListCloudCatalogRequest
-	94,  // 139: dockwell.v1.ServerService.ListCloudReview:input_type -> dockwell.v1.ListCloudReviewRequest
-	70,  // 140: dockwell.v1.ServerService.GetHostToolbox:input_type -> dockwell.v1.GetHostToolboxRequest
-	72,  // 141: dockwell.v1.ServerService.GetServerMesh:input_type -> dockwell.v1.GetServerMeshRequest
-	99,  // 142: dockwell.v1.ServerService.PreviewServerLoss:input_type -> dockwell.v1.PreviewServerLossRequest
-	25,  // 143: dockwell.v1.ServerService.ListServers:input_type -> dockwell.v1.ListServersRequest
-	27,  // 144: dockwell.v1.ServerService.GetServer:input_type -> dockwell.v1.GetServerRequest
-	41,  // 145: dockwell.v1.ServerService.WatchServers:input_type -> dockwell.v1.WatchServersRequest
-	33,  // 146: dockwell.v1.ServerService.GetServerDiskUse:input_type -> dockwell.v1.GetServerDiskUseRequest
-	29,  // 147: dockwell.v1.ServerService.CheckServerPorts:input_type -> dockwell.v1.CheckServerPortsRequest
-	37,  // 148: dockwell.v1.ServerService.SetServerPublicAddress:input_type -> dockwell.v1.SetServerPublicAddressRequest
-	39,  // 149: dockwell.v1.ServerService.RenameServer:input_type -> dockwell.v1.RenameServerRequest
-	15,  // 150: dockwell.v1.ServerService.CreateJoinTicket:input_type -> dockwell.v1.CreateJoinTicketRequest
-	17,  // 151: dockwell.v1.ServerService.GetJoinTicket:input_type -> dockwell.v1.GetJoinTicketRequest
-	19,  // 152: dockwell.v1.ServerService.ListJoinTickets:input_type -> dockwell.v1.ListJoinTicketsRequest
-	21,  // 153: dockwell.v1.ServerService.RevokeJoinTicket:input_type -> dockwell.v1.RevokeJoinTicketRequest
-	60,  // 154: dockwell.v1.ServerService.WatchSystemServices:input_type -> dockwell.v1.WatchSystemServicesRequest
-	64,  // 155: dockwell.v1.ServerService.ReadSystemLog:input_type -> dockwell.v1.ReadSystemLogRequest
-	66,  // 156: dockwell.v1.ServerService.WatchSystemLog:input_type -> dockwell.v1.WatchSystemLogRequest
-	52,  // 157: dockwell.v1.ServerService.GetServerHistory:input_type -> dockwell.v1.GetServerHistoryRequest
-	55,  // 158: dockwell.v1.ServerService.GetContainerHistory:input_type -> dockwell.v1.GetContainerHistoryRequest
-	84,  // 159: dockwell.v1.ServerService.ListHetznerOptions:output_type -> dockwell.v1.ListHetznerOptionsResponse
-	89,  // 160: dockwell.v1.ServerService.ListCloudAccounts:output_type -> dockwell.v1.ListCloudAccountsResponse
-	92,  // 161: dockwell.v1.ServerService.ListCloudCatalog:output_type -> dockwell.v1.ListCloudCatalogResponse
-	95,  // 162: dockwell.v1.ServerService.ListCloudReview:output_type -> dockwell.v1.ListCloudReviewResponse
-	71,  // 163: dockwell.v1.ServerService.GetHostToolbox:output_type -> dockwell.v1.GetHostToolboxResponse
-	73,  // 164: dockwell.v1.ServerService.GetServerMesh:output_type -> dockwell.v1.GetServerMeshResponse
-	100, // 165: dockwell.v1.ServerService.PreviewServerLoss:output_type -> dockwell.v1.PreviewServerLossResponse
-	26,  // 166: dockwell.v1.ServerService.ListServers:output_type -> dockwell.v1.ListServersResponse
-	28,  // 167: dockwell.v1.ServerService.GetServer:output_type -> dockwell.v1.GetServerResponse
-	42,  // 168: dockwell.v1.ServerService.WatchServers:output_type -> dockwell.v1.WatchServersResponse
-	34,  // 169: dockwell.v1.ServerService.GetServerDiskUse:output_type -> dockwell.v1.GetServerDiskUseResponse
-	31,  // 170: dockwell.v1.ServerService.CheckServerPorts:output_type -> dockwell.v1.CheckServerPortsResponse
-	38,  // 171: dockwell.v1.ServerService.SetServerPublicAddress:output_type -> dockwell.v1.SetServerPublicAddressResponse
-	40,  // 172: dockwell.v1.ServerService.RenameServer:output_type -> dockwell.v1.RenameServerResponse
-	16,  // 173: dockwell.v1.ServerService.CreateJoinTicket:output_type -> dockwell.v1.CreateJoinTicketResponse
-	18,  // 174: dockwell.v1.ServerService.GetJoinTicket:output_type -> dockwell.v1.GetJoinTicketResponse
-	20,  // 175: dockwell.v1.ServerService.ListJoinTickets:output_type -> dockwell.v1.ListJoinTicketsResponse
-	22,  // 176: dockwell.v1.ServerService.RevokeJoinTicket:output_type -> dockwell.v1.RevokeJoinTicketResponse
-	61,  // 177: dockwell.v1.ServerService.WatchSystemServices:output_type -> dockwell.v1.WatchSystemServicesResponse
-	65,  // 178: dockwell.v1.ServerService.ReadSystemLog:output_type -> dockwell.v1.ReadSystemLogResponse
-	67,  // 179: dockwell.v1.ServerService.WatchSystemLog:output_type -> dockwell.v1.WatchSystemLogResponse
-	53,  // 180: dockwell.v1.ServerService.GetServerHistory:output_type -> dockwell.v1.GetServerHistoryResponse
-	56,  // 181: dockwell.v1.ServerService.GetContainerHistory:output_type -> dockwell.v1.GetContainerHistoryResponse
-	159, // [159:182] is the sub-list for method output_type
-	136, // [136:159] is the sub-list for method input_type
-	136, // [136:136] is the sub-list for extension type_name
-	136, // [136:136] is the sub-list for extension extendee
-	0,   // [0:136] is the sub-list for field type_name
+	118, // 130: dockwell.v1.ListCloudReviewResponse.entries:type_name -> dockwell.v1.CloudTrafficEntry
+	105, // 131: dockwell.v1.CloudAccount.checked_at:type_name -> google.protobuf.Timestamp
+	105, // 132: dockwell.v1.UnresolvedCloudCreate.attempted_at:type_name -> google.protobuf.Timestamp
+	98,  // 133: dockwell.v1.UnresolvedCloudCreate.candidates:type_name -> dockwell.v1.CloudCandidate
+	105, // 134: dockwell.v1.CloudCandidate.created_at:type_name -> google.protobuf.Timestamp
+	101, // 135: dockwell.v1.PreviewServerLossResponse.candidates:type_name -> dockwell.v1.ServerLossCandidate
+	102, // 136: dockwell.v1.ServerLossCandidate.targets:type_name -> dockwell.v1.ServerLossTarget
+	83,  // 137: dockwell.v1.ServerService.ListHetznerOptions:input_type -> dockwell.v1.ListHetznerOptionsRequest
+	88,  // 138: dockwell.v1.ServerService.ListCloudAccounts:input_type -> dockwell.v1.ListCloudAccountsRequest
+	91,  // 139: dockwell.v1.ServerService.ListCloudCatalog:input_type -> dockwell.v1.ListCloudCatalogRequest
+	94,  // 140: dockwell.v1.ServerService.ListCloudReview:input_type -> dockwell.v1.ListCloudReviewRequest
+	70,  // 141: dockwell.v1.ServerService.GetHostToolbox:input_type -> dockwell.v1.GetHostToolboxRequest
+	72,  // 142: dockwell.v1.ServerService.GetServerMesh:input_type -> dockwell.v1.GetServerMeshRequest
+	99,  // 143: dockwell.v1.ServerService.PreviewServerLoss:input_type -> dockwell.v1.PreviewServerLossRequest
+	25,  // 144: dockwell.v1.ServerService.ListServers:input_type -> dockwell.v1.ListServersRequest
+	27,  // 145: dockwell.v1.ServerService.GetServer:input_type -> dockwell.v1.GetServerRequest
+	41,  // 146: dockwell.v1.ServerService.WatchServers:input_type -> dockwell.v1.WatchServersRequest
+	33,  // 147: dockwell.v1.ServerService.GetServerDiskUse:input_type -> dockwell.v1.GetServerDiskUseRequest
+	29,  // 148: dockwell.v1.ServerService.CheckServerPorts:input_type -> dockwell.v1.CheckServerPortsRequest
+	37,  // 149: dockwell.v1.ServerService.SetServerPublicAddress:input_type -> dockwell.v1.SetServerPublicAddressRequest
+	39,  // 150: dockwell.v1.ServerService.RenameServer:input_type -> dockwell.v1.RenameServerRequest
+	15,  // 151: dockwell.v1.ServerService.CreateJoinTicket:input_type -> dockwell.v1.CreateJoinTicketRequest
+	17,  // 152: dockwell.v1.ServerService.GetJoinTicket:input_type -> dockwell.v1.GetJoinTicketRequest
+	19,  // 153: dockwell.v1.ServerService.ListJoinTickets:input_type -> dockwell.v1.ListJoinTicketsRequest
+	21,  // 154: dockwell.v1.ServerService.RevokeJoinTicket:input_type -> dockwell.v1.RevokeJoinTicketRequest
+	60,  // 155: dockwell.v1.ServerService.WatchSystemServices:input_type -> dockwell.v1.WatchSystemServicesRequest
+	64,  // 156: dockwell.v1.ServerService.ReadSystemLog:input_type -> dockwell.v1.ReadSystemLogRequest
+	66,  // 157: dockwell.v1.ServerService.WatchSystemLog:input_type -> dockwell.v1.WatchSystemLogRequest
+	52,  // 158: dockwell.v1.ServerService.GetServerHistory:input_type -> dockwell.v1.GetServerHistoryRequest
+	55,  // 159: dockwell.v1.ServerService.GetContainerHistory:input_type -> dockwell.v1.GetContainerHistoryRequest
+	84,  // 160: dockwell.v1.ServerService.ListHetznerOptions:output_type -> dockwell.v1.ListHetznerOptionsResponse
+	89,  // 161: dockwell.v1.ServerService.ListCloudAccounts:output_type -> dockwell.v1.ListCloudAccountsResponse
+	92,  // 162: dockwell.v1.ServerService.ListCloudCatalog:output_type -> dockwell.v1.ListCloudCatalogResponse
+	95,  // 163: dockwell.v1.ServerService.ListCloudReview:output_type -> dockwell.v1.ListCloudReviewResponse
+	71,  // 164: dockwell.v1.ServerService.GetHostToolbox:output_type -> dockwell.v1.GetHostToolboxResponse
+	73,  // 165: dockwell.v1.ServerService.GetServerMesh:output_type -> dockwell.v1.GetServerMeshResponse
+	100, // 166: dockwell.v1.ServerService.PreviewServerLoss:output_type -> dockwell.v1.PreviewServerLossResponse
+	26,  // 167: dockwell.v1.ServerService.ListServers:output_type -> dockwell.v1.ListServersResponse
+	28,  // 168: dockwell.v1.ServerService.GetServer:output_type -> dockwell.v1.GetServerResponse
+	42,  // 169: dockwell.v1.ServerService.WatchServers:output_type -> dockwell.v1.WatchServersResponse
+	34,  // 170: dockwell.v1.ServerService.GetServerDiskUse:output_type -> dockwell.v1.GetServerDiskUseResponse
+	31,  // 171: dockwell.v1.ServerService.CheckServerPorts:output_type -> dockwell.v1.CheckServerPortsResponse
+	38,  // 172: dockwell.v1.ServerService.SetServerPublicAddress:output_type -> dockwell.v1.SetServerPublicAddressResponse
+	40,  // 173: dockwell.v1.ServerService.RenameServer:output_type -> dockwell.v1.RenameServerResponse
+	16,  // 174: dockwell.v1.ServerService.CreateJoinTicket:output_type -> dockwell.v1.CreateJoinTicketResponse
+	18,  // 175: dockwell.v1.ServerService.GetJoinTicket:output_type -> dockwell.v1.GetJoinTicketResponse
+	20,  // 176: dockwell.v1.ServerService.ListJoinTickets:output_type -> dockwell.v1.ListJoinTicketsResponse
+	22,  // 177: dockwell.v1.ServerService.RevokeJoinTicket:output_type -> dockwell.v1.RevokeJoinTicketResponse
+	61,  // 178: dockwell.v1.ServerService.WatchSystemServices:output_type -> dockwell.v1.WatchSystemServicesResponse
+	65,  // 179: dockwell.v1.ServerService.ReadSystemLog:output_type -> dockwell.v1.ReadSystemLogResponse
+	67,  // 180: dockwell.v1.ServerService.WatchSystemLog:output_type -> dockwell.v1.WatchSystemLogResponse
+	53,  // 181: dockwell.v1.ServerService.GetServerHistory:output_type -> dockwell.v1.GetServerHistoryResponse
+	56,  // 182: dockwell.v1.ServerService.GetContainerHistory:output_type -> dockwell.v1.GetContainerHistoryResponse
+	160, // [160:183] is the sub-list for method output_type
+	137, // [137:160] is the sub-list for method input_type
+	137, // [137:137] is the sub-list for extension type_name
+	137, // [137:137] is the sub-list for extension extendee
+	0,   // [0:137] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_server_proto_init() }

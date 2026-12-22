@@ -32,9 +32,11 @@ export function useAuditWords(): (event: AuditEvent) => Said {
       const summary = (event?.change && shownSummary(event.change, i18n)) || e.detail;
       switch (e.action) {
         case "cloud_entry.create":
-          return { title: t`Created a Hetzner fleet entry` };
+          return { title: t`Created a fleet entry` };
         case "cloud_entry.delete":
-          return { title: t`Removed a Hetzner fleet entry` };
+          return { title: t`Removed a fleet entry` };
+        case "cloud_entry.release":
+          return { title: t`Stopped managing a DigitalOcean reserved IP` };
         case "cloud_server.create":
           return { title: t`Enrolled a server created at a provider` };
         case "cloud_server.delete":

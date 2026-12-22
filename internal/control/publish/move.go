@@ -758,7 +758,7 @@ func (p *Publisher) checkCloudEntryForMove(ctx context.Context, domain, fromProv
 		}
 		for i := range entries {
 			a := entries[i]
-			if !strings.EqualFold(a.Name, domain) || a.State == "retired" {
+			if !strings.EqualFold(a.Name, domain) || store.HistoricalEntry(a.State) {
 				continue
 			}
 			switch {

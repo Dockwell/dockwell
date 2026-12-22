@@ -160,7 +160,7 @@ type ChangeServiceClient interface {
 	// deleting the servers it names by ID, or none, and closing the create
 	// with its ticket (ADR 0146).
 	PlanResolveCloudCreate(context.Context, *connect.Request[v1.PlanResolveCloudCreateRequest]) (*connect.Response[v1.PlanResolveCloudCreateResponse], error)
-	// PlanFleetEntry prepares a change for review before writing to Hetzner.
+	// PlanFleetEntry prepares a change for review before writing to the provider.
 	PlanFleetEntry(context.Context, *connect.Request[v1.PlanFleetEntryRequest]) (*connect.Response[v1.PlanFleetEntryResponse], error)
 	// ProposeChange plans a set of edits and records them as a planned
 	// change, ready to apply or discard. Planning asks each server's agent
@@ -803,7 +803,7 @@ type ChangeServiceHandler interface {
 	// deleting the servers it names by ID, or none, and closing the create
 	// with its ticket (ADR 0146).
 	PlanResolveCloudCreate(context.Context, *connect.Request[v1.PlanResolveCloudCreateRequest]) (*connect.Response[v1.PlanResolveCloudCreateResponse], error)
-	// PlanFleetEntry prepares a change for review before writing to Hetzner.
+	// PlanFleetEntry prepares a change for review before writing to the provider.
 	PlanFleetEntry(context.Context, *connect.Request[v1.PlanFleetEntryRequest]) (*connect.Response[v1.PlanFleetEntryResponse], error)
 	// ProposeChange plans a set of edits and records them as a planned
 	// change, ready to apply or discard. Planning asks each server's agent

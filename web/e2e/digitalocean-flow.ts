@@ -2,6 +2,7 @@
 
 import type { Locator, Page } from "playwright-core";
 import type { Flow } from "./flows.ts";
+import { setLocale } from "./phone-zh.ts";
 import { bytes, number } from "./wire.ts";
 
 // DigitalOcean is reached by no test, so the panel's reads of it are answered
@@ -18,6 +19,11 @@ const SCOPES = [
   "tag:read",
   "actions:read",
   "account:read",
+  "reserved_ip:create",
+  "reserved_ip:read",
+  "reserved_ip:update",
+  "reserved_ip:delete",
+  "byoip_prefix:read",
 ];
 
 const accounts = (connected: boolean, needsReview: number) =>
@@ -54,6 +60,7 @@ const catalog = Buffer.concat([
 ]);
 const candidate = (id: string, ipv4: string) => bytes(5, Buffer.concat([bytes(1, id), bytes(3, ipv4)]));
 const review = Buffer.concat([
+  bytes(1, bytes(1, "digitalocean")),
   bytes(
     2,
     Buffer.concat([
@@ -149,6 +156,135 @@ async function connectAndDisconnect(page: Page, origin: string, step: (what: str
   step("DigitalOcean: disconnected again, saying the servers it made keep billing");
 }
 
+async function reservedEntry(page: Page, origin: string, zh: boolean) {
+  const domain = "shop.example.com";
+  const names = ["web-1", "web-2"];
+  const message = (...fields: Buffer[]) => Buffer.concat(fields);
+  const identity = (name: string) => message(bytes(1, `srv_${name}`), bytes(2, name));
+  const frame = (body: Buffer, flag = 0) => {
+    const header = Buffer.alloc(5);
+    header[0] = flag;
+    header.writeUInt32BE(body.length, 1);
+    return message(header, body);
+  };
+  await page.route(/ServerService\/WatchServers(\?|$)/, (route) =>
+    route.fulfill({
+      contentType: "application/connect+proto",
+      body: message(
+        ...names.map((name) =>
+          frame(
+            bytes(
+              1,
+              message(
+                identity(name),
+                number(4, 1),
+                bytes(20, choice("pool", "web")),
+                bytes(610, message(bytes(1, "digitalocean"), bytes(3, "fra1"))),
+              ),
+            ),
+          ),
+        ),
+        frame(number(3, 1)),
+        frame(Buffer.from("{}"), 2),
+      ),
+    }),
+  );
+  await page.route(/DomainService\/ListDomains(\?|$)/, (route) =>
+    route.fulfill({
+      contentType: "application/proto",
+      body: bytes(
+        1,
+        message(
+          bytes(1, domain),
+          bytes(2, "env_shop"),
+          bytes(3, `https://${domain}`),
+          ...names.map((name) => bytes(5, identity(name))),
+          number(560, 1),
+        ),
+      ),
+    }),
+  );
+  let entry = Buffer.alloc(0) as Buffer;
+  await page.route(/DomainService\/GetTrafficPath(\?|$)/, (route) =>
+    route.fulfill({
+      contentType: "application/proto",
+      body: bytes(
+        1,
+        message(
+          bytes(1, domain),
+          bytes(2, choice("cloudflare", "example.com")),
+          ...names.map((name) => bytes(3, message(identity(name), number(4, 1)))),
+          number(6, 1),
+          number(8, 2),
+          entry,
+        ),
+      ),
+    }),
+  );
+  const url = `${origin}/domains?traffic=${domain}`;
+  const open = async (holder: string, review = false) => {
+    entry = bytes(
+      610,
+      message(
+        bytes(1, "digitalocean"),
+        bytes(3, "fra1"),
+        bytes(4, "web"),
+        number(5, 1),
+        bytes(6, "203.0.113.10"),
+        bytes(830, holder),
+        number(832, review ? 1 : 0),
+      ),
+    );
+    await page.goto(url);
+  };
+  if (zh) await setLocale(page, "zh-CN");
+  try {
+    await page.goto(url);
+    const add = zh ? "添加预留 IP" : "Add a reserved IP";
+    await page.getByRole("button", { name: add }).click();
+    const sheet = page.getByRole("dialog", { name: add });
+    if (
+      (await sheet.getByLabel(zh ? "区域" : "Region", { exact: true }).inputValue()) !== "fra1" ||
+      (await sheet.getByLabel(zh ? "池" : "Pool", { exact: true }).inputValue()) !== "web"
+    )
+      throw new Error("wrong DigitalOcean region or pool");
+    await fits(page, sheet, "reserved IP sheet");
+    const request = page.waitForRequest(/ChangeService\/PlanFleetEntry/);
+    await page.route(/ChangeService\/PlanFleetEntry/, (route) =>
+      route.fulfill({
+        status: 412,
+        contentType: "application/json",
+        body: JSON.stringify({ code: "failed_precondition", message: "held for review" }),
+      }),
+    );
+    await sheet.getByRole("button", { name: zh ? "查看入口计划" : "Review entry" }).click();
+    const body = (await request).postDataBuffer();
+    if (!body?.includes(bytes(830, "digitalocean")) || !body.includes("fra1") || !body.includes("web"))
+      throw new Error("reserved IP plan lost provider or selection");
+    await open("srv_web-1");
+    await page
+      .getByText(/203.0.113.10.*web-1/)
+      .first()
+      .waitFor();
+    await open("");
+    await page.getByText(zh ? "未连接到任何服务器" : "Reaches no server", { exact: true }).waitFor();
+    const direct = zh ? "使用服务器自己的记录" : "Use servers' own records";
+    await page.getByRole("button", { name: direct }).click();
+    const removal = page.getByRole("dialog", { name: direct });
+    await removal.getByRole("radio", { name: zh ? "保留在 DigitalOcean" : "Keep it at DigitalOcean" }).check();
+    await fits(page, removal, "reserved IP removal");
+    await open("srv_web-2", true);
+    await page.getByRole("button", { name: zh ? "保留在 web-2 上" : "Keep it on web-2" }).waitFor();
+    await page
+      .getByRole("button", { name: zh ? "重新检查" : "Check again" })
+      .first()
+      .waitFor();
+    await fits(page, page.locator(".traffic").first(), "reserved IP review");
+  } finally {
+    if (zh) await setLocale(page, null);
+  }
+}
+
 export const flow: Flow = {
   order: 82.6,
   async run(signedIn, { context, origin, step, shoot }) {
@@ -213,6 +349,7 @@ export const flow: Flow = {
           }
           await fits(page, create, `the DigitalOcean create sheet at ${at}`);
           if (first) await shoot(page, "digitalocean-create");
+          await reservedEntry(page, origin, colorScheme === "dark");
           step(`DigitalOcean at ${at}: the scopes to copy, a lost create to review, and a server's live price`);
         } finally {
           await page.close();

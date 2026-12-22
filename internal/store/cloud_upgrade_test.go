@@ -3,9 +3,13 @@
 package store_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"net/url"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dockwell/dockwell/internal/id"
@@ -130,4 +134,118 @@ func TestABundleFromBefore96RestoresItsCloudReceipts(t *testing.T) {
 		defer restored.Close()
 		check0096(t, restored)
 	})
+}
+
+func TestUpgradeFrom96EntryClaims(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		ctx := t.Context()
+		location := storetest.New(t, b)
+		old, err := store.OpenAt(ctx, location, 96)
+		if err != nil {
+			t.Fatal(err)
+		}
+		populate0095(t, location)
+		if err := old.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.PutCloudAsset(ctx, store.CloudAsset{Kind: "fleet.entry", ResourceID: "fen_b", ProviderID: 8}); err != nil {
+				return err
+			}
+			if err := tx.PutSetting(ctx, "install.id", []byte(id.New("ins"))); err != nil {
+				return err
+			}
+			return tx.InitControlBackup(ctx, id.New("gen"), id.New("rec"), []byte("sealed"))
+		}); err != nil {
+			t.Fatal(err)
+		}
+		snapshot := filepath.Join(t.TempDir(), "state.db")
+		if _, err := old.SnapshotControl(ctx, snapshot); err != nil {
+			t.Fatal(err)
+		}
+		if err := old.Close(); err != nil {
+			t.Fatal(err)
+		}
+		locations := map[string]string{"upgraded": location, "bundle": snapshot}
+		if b == store.Postgres {
+			dest := storetest.New(t, b)
+			t.Run("restore pg_dump", func(t *testing.T) {
+				restoreEntryDump(t, location, dest)
+				locations["pg_dump"] = dest
+			})
+		}
+		for name, loc := range locations {
+			t.Run(name, func(t *testing.T) {
+				db, err := store.Open(ctx, loc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				a := store.CloudAsset{Kind: "fleet.entry", Provider: "digitalocean", ProviderKey: "203.0.113.10", ProviderClaim: "203.0.113.10", Account: "team-1", ResourceID: "fen_ip", State: "ready"}
+				if err := db.Update(ctx, func(tx *store.Tx) error {
+					entries, err := tx.CloudAssets(ctx, a.Kind)
+					if err != nil {
+						return err
+					}
+					if len(entries) != 2 || entries[0].ProviderClaim != "" || entries[1].ProviderClaim != "" {
+						t.Fatalf("existing entries: %+v", entries)
+					}
+					return tx.PutCloudAsset(ctx, a)
+				}); err != nil {
+					t.Fatal(err)
+				}
+				a.ResourceID = "fen_twin"
+				if err := db.Update(ctx, func(tx *store.Tx) error { return tx.PutCloudAsset(ctx, a) }); !errors.Is(err, store.ErrConflict) {
+					t.Fatalf("second claim: %v", err)
+				}
+				a.Account = "team-2"
+				if err := db.Update(ctx, func(tx *store.Tx) error { return tx.PutCloudAsset(ctx, a) }); err != nil {
+					t.Fatalf("independent account: %v", err)
+				}
+			})
+		}
+	})
+}
+
+// Use two throwaway schemas on the test server. Restore the old dump before
+// opening either schema with the current migration set.
+func restoreEntryDump(t *testing.T, source, dest string) {
+	t.Helper()
+	for _, name := range []string{"pg_dump", "psql"} {
+		if _, err := exec.LookPath(name); err != nil {
+			t.Skipf("%s unavailable", name)
+		}
+	}
+	parse := func(loc string) (string, string) {
+		u, err := url.Parse(loc)
+		if err != nil {
+			t.Fatal("invalid test database URL")
+		}
+		q := u.Query()
+		schema := q.Get("search_path")
+		if !strings.HasPrefix(schema, "dwtest_") {
+			t.Fatal("expected an isolated test schema")
+		}
+		q.Del("search_path")
+		u.RawQuery = q.Encode()
+		return u.String(), schema
+	}
+	db, from := parse(source)
+	_, to := parse(dest)
+	if from == to {
+		t.Fatal("expected two test schemas")
+	}
+	dump, err := exec.CommandContext(t.Context(), "pg_dump", "--no-owner", "--no-acl", "--schema", from, "--dbname", db).Output()
+	if err != nil {
+		// As in restoreTemplateTestPostgres, an older pg_dump cannot
+		// dump a newer server. Keep the upgrade and bundle tests running.
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok && bytes.Contains(exit.Stderr, []byte("server version mismatch")) {
+			t.Skipf("pg_dump is older than the PostgreSQL test server: %s", bytes.TrimSpace(exit.Stderr))
+		}
+		t.Fatalf("dumping the 0096 schema: %v", err)
+	}
+	// storetest already created the destination schema and owns its cleanup.
+	dump = bytes.ReplaceAll(dump, []byte("CREATE SCHEMA "+from+";"), nil)
+	load := exec.CommandContext(t.Context(), "psql", "-X", "--set=ON_ERROR_STOP=1", "--dbname", db)
+	load.Stdin = bytes.NewReader(bytes.ReplaceAll(dump, []byte(from), []byte(to)))
+	if err := load.Run(); err != nil {
+		t.Fatalf("restoring the 0096 schema: %v", err)
+	}
 }

@@ -37,6 +37,7 @@ const doToken = "synthetic-digitalocean-credential-for-tests"
 // fakeDO answers as DigitalOcean's API v2 does, by its OpenAPI description
 // (github.com/digitalocean/openapi, read 2026-12-20), inside httptest only.
 type fakeDO struct {
+	reserved *fakeReserved
 	mu       sync.Mutex
 	failure  string
 	ident    *identity.Authority
@@ -122,7 +123,12 @@ func (f *fakeDO) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	if f.reserved != nil && f.reserved.serve(w, r, path, out) {
+		return
+	}
 	switch {
+	case r.Method == http.MethodGet && (path == "/reserved_ips" || path == "/reserved_ipv6" || path == "/byoip_prefixes"):
+		out(http.StatusOK, map[string]any{"reserved_ips": []any{}, "reserved_ipv6s": []any{}, "byoip_prefixes": []any{}})
 	case r.Method == http.MethodGet && path == "/account":
 		team := "team-1"
 		if strings.HasSuffix(auth, "-other") {
@@ -437,24 +443,37 @@ func TestDigitalOceanConnectionChecksScopesWithReadsAlone(t *testing.T) {
 		for _, c := range catalog.GetChecks() {
 			states[c.GetScope()] = c.GetState()
 		}
-		for _, scope := range []string{"droplet:read", "tag:read", "regions:read", "sizes:read", "image:read", "actions:read", "account:read", "ssh_key:read"} {
+		for _, scope := range []string{"droplet:read", "tag:read", "regions:read", "sizes:read", "image:read", "actions:read", "account:read", "ssh_key:read", "reserved_ip:read", "byoip_prefix:read"} {
 			if states[scope] != api.CloudCheck_STATE_HAS {
 				t.Errorf("%s = %v, want proven", scope, states[scope])
 			}
 		}
-		for _, scope := range []string{"droplet:create", "droplet:delete", "tag:create"} {
+		for _, scope := range []string{"droplet:create", "droplet:delete", "tag:create", "reserved_ip:create", "reserved_ip:update", "reserved_ip:delete"} {
 			if states[scope] != api.CloudCheck_STATE_UNKNOWN {
 				t.Errorf("%s = %v, want not checked", scope, states[scope])
 			}
 		}
 		if len(states) != len(DigitalOceanScopes) {
-			t.Errorf("checks = %v, want the 11 scopes", states)
+			t.Errorf("checks = %v, want all scopes", states)
 		}
 		if sizes := catalog.GetSizes(); len(sizes) != 1 || sizes[0].GetName() != "s-2vcpu-2gb" || sizes[0].GetPrices()[0].GetHourly() != "0.02679" {
 			t.Errorf("sizes = %v, want the one with 2 vCPUs and its own prices", sizes)
 		}
 		if images := catalog.GetImages(); len(images) != 1 || images[0].GetName() != "ubuntu-24-04-x64" {
 			t.Errorf("images = %v, want Ubuntu alone", images)
+		}
+		for _, path := range []string{"/reserved_ips", "/reserved_ipv6", "/byoip_prefixes"} {
+			fake.mu.Lock()
+			fake.lacks = path
+			fake.mu.Unlock()
+			check, err := m.checkAccount(t.Context(), DigitalOcean, doToken+"-rotated", nil)
+			scope := "reserved_ip:read"
+			if path == "/byoip_prefixes" {
+				scope = "byoip_prefix:read"
+			}
+			if err != nil || !slices.ContainsFunc(check.Scopes, func(s Scope) bool { return s.Name == scope && s.State == ScopeLacks }) {
+				t.Fatal(path, check, err)
+			}
 		}
 		fake.mu.Lock()
 		fake.lacks = "/sizes"

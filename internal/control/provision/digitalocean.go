@@ -28,6 +28,7 @@ const digitalOceanAPI = "https://api.digitalocean.com/v2"
 var DigitalOceanScopes = []string{
 	"droplet:create", "droplet:read", "droplet:delete", "regions:read", "sizes:read", "image:read",
 	"ssh_key:read", "tag:create", "tag:read", "actions:read", "account:read",
+	"reserved_ip:create", "reserved_ip:read", "reserved_ip:update", "reserved_ip:delete", "byoip_prefix:read",
 }
 
 // digitalOcean is a client of DigitalOcean's API for Droplets. It reads only
@@ -211,6 +212,11 @@ func (d *digitalOcean) call(ctx context.Context, c doCall, output any) error {
 		_ = res.Body.Close()
 		wait := retryAfter(res.Header, backoff)
 		d.budget.hold(time.Now().Add(wait))
+		// Retrying a reserved IP write here would reuse stale ownership and room.
+		// Keep the token's pause and let a fresh pass make the decision.
+		if c.method != http.MethodGet && strings.HasPrefix(c.path, "/reserved_ips") {
+			return fmt.Errorf("DigitalOcean asked Dockwell to wait %s before checking the reserved IP again", wait.Round(time.Second))
+		}
 		if deadline, ok := ctx.Deadline(); ok && time.Now().Add(wait).After(deadline) {
 			if c.once {
 				// Not sent late, past the plan's own deadline: the create stays
@@ -288,19 +294,21 @@ func doList[T any](ctx context.Context, d *digitalOcean, path, key string, query
 		query.Set("per_page", "200")
 		query.Set("page", strconv.Itoa(page))
 		var raw map[string]json.RawMessage
-		if err := d.call(ctx, doCall{method: http.MethodGet, path: path + "?" + query.Encode(), keys: keys}, &raw); err != nil {
+		if err := d.call(ctx, doCall{method: http.MethodGet, path: path + "?" + query.Encode(), keys: keys, want: http.StatusOK}, &raw); err != nil {
 			return nil, err
 		}
 		var rows []T
-		if err := json.Unmarshal(raw[key], &rows); err != nil {
+		if err := json.Unmarshal(raw[key], &rows); err != nil || rows == nil {
 			return nil, errors.New("DigitalOcean didn't send the list Dockwell asked for")
 		}
 		out = append(out, rows...)
 		var links doLinks
 		if body := raw["links"]; len(body) > 0 {
-			_ = json.Unmarshal(body, &links.Links)
+			if err := json.Unmarshal(body, &links.Links); err != nil {
+				return nil, errors.New("DigitalOcean sent unreadable pagination")
+			}
 		}
-		if links.Links.Pages.Next == "" || len(rows) == 0 {
+		if links.Links.Pages.Next == "" {
 			return out, nil
 		}
 	}
@@ -361,6 +369,14 @@ func (d *digitalOcean) Check(ctx context.Context) (Check, error) {
 		}
 		for _, s := range r.scopes {
 			proven[s] = state
+		}
+	}
+	for _, read := range []struct{ scope, path string }{
+		{"reserved_ip:read", "/reserved_ips"}, {"reserved_ip:read", "/reserved_ipv6"}, {"byoip_prefix:read", "/byoip_prefixes"},
+	} {
+		state, _ := scopeRead(d.call(ctx, doCall{method: http.MethodGet, path: read.path + "?per_page=1", want: http.StatusOK}, nil))
+		if old, ok := proven[read.scope]; !ok || old == ScopeHas || state == ScopeLacks {
+			proven[read.scope] = state
 		}
 	}
 	for _, s := range DigitalOceanScopes {
@@ -613,13 +629,13 @@ func (d *digitalOcean) Wait(ctx context.Context, action string) error {
 		var out struct {
 			Action struct{ Status string } `json:"action"`
 		}
-		if err := d.call(ctx, doCall{method: http.MethodGet, path: "/actions/" + action}, &out); err != nil {
+		if err := d.call(ctx, doCall{method: http.MethodGet, path: "/actions/" + action, want: http.StatusOK}, &out); err != nil {
 			return err
 		}
 		switch out.Action.Status {
 		case "completed":
 			return nil
-		case "in-progress", "":
+		case "in-progress":
 			if err := pause(ctx, interval); err != nil {
 				return err
 			}

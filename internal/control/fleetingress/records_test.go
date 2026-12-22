@@ -1143,3 +1143,22 @@ func TestKeeperWarnsAboutUnconfirmedOldAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestIPv4FailureRequiresThreeConsecutiveBadLooks(t *testing.T) {
+	r := Records{looks: map[lookKey]*looks{}}
+	k := lookKey{"srv_1", "shop.example.com", IPv4}
+	for _, v := range []struct{ healthy, known, failed bool }{
+		{false, true, false},
+		{false, true, false},
+		{false, false, false},
+		{false, true, false},
+		{false, true, false},
+		{false, true, true},
+		{true, true, false},
+	} {
+		r.look(k, v.healthy, v.known)
+		if r.IPv4Failed("srv_1", "shop.example.com") != v.failed {
+			t.Fatal(v)
+		}
+	}
+}

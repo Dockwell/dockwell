@@ -93,9 +93,10 @@ type FleetRestart struct {
 // no server shown to serve it, each leaving server's records, and each service
 // it restarts by moving it.
 type FleetOutage struct {
-	Gaps     []FleetGap     `json:",omitempty"`
-	Leaving  []FleetLeaving `json:",omitempty"`
-	Restarts []FleetRestart `json:",omitempty"`
+	EntryMoves []Note         `json:",omitempty"`
+	Gaps       []FleetGap     `json:",omitempty"`
+	Leaving    []FleetLeaving `json:",omitempty"`
+	Restarts   []FleetRestart `json:",omitempty"`
 	// Touched are the fleet domains the guard read for the change, whether or
 	// not they lose anything.
 	Touched []string `json:",omitempty"`
@@ -107,7 +108,7 @@ func (o *FleetOutage) Refused() bool { return o != nil && len(o.Gaps) > 0 }
 // Empty says the change costs no fleet domain anything, nor restarts a service
 // it serves.
 func (o *FleetOutage) Empty() bool {
-	return o == nil || len(o.Gaps) == 0 && len(o.Leaving) == 0 && len(o.Restarts) == 0
+	return o == nil || len(o.Gaps) == 0 && len(o.Leaving) == 0 && len(o.Restarts) == 0 && len(o.EntryMoves) == 0
 }
 
 // GrewFrom says o exposes something reviewed doesn't, whatever gaps remain: a
@@ -190,7 +191,7 @@ func (o *FleetOutage) notes() []Note {
 	if o == nil {
 		return nil
 	}
-	var out []Note
+	out := slices.Clone(o.EntryMoves)
 	for _, g := range o.Gaps {
 		out = append(out, Note{Reason: "fleet_outage", Names: []string{g.Domain, FamilyName(g.Family), g.Reason}, Message: g.Message})
 	}
@@ -299,6 +300,10 @@ func fleetEdits(items []item) []FleetEdit {
 			continue
 		}
 		switch it.ref.Kind {
+		case "fleet.entry":
+			if s, ok := it.current.(*resourcev1.FleetEntry); !ok || s.GetProvider() != "digitalocean" || it.spec != nil {
+				continue
+			}
 		case routeKind:
 		case serviceKind:
 			leaves := slices.ContainsFunc(it.placed, func(s string) bool { return !slices.Contains(it.servers, s) })

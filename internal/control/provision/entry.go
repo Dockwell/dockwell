@@ -35,6 +35,9 @@ type Target struct {
 	ServerID, Owner string
 	ProviderID      int64
 	Healthy, Known  bool
+	Droplet         string
+	Failed          bool
+	ProvenUntil     time.Time
 }
 
 // EntryRoutes connects provider targets to the existing fleet ingress implementation.
@@ -60,8 +63,17 @@ func (m *Manager) PlanEntry(ctx context.Context, r *api.PlanFleetEntryRequest, b
 	if err != nil {
 		return nil, err
 	}
+	if r.GetProvider() == DigitalOcean {
+		return m.planAddress(ctx, r, ref, by)
+	}
+	if r.GetProvider() != "" && r.GetProvider() != Hetzner || r.GetKeepAddress() || r.GetAcceptHolder() != "" {
+		return nil, fault.New(revision.ErrInvalid, "Only Hetzner load balancers can be a fleet entry. Use a reserved IP at DigitalOcean, or keep %s’s servers’ own records", domain)
+	}
 	if r.GetRemove() {
-		row, _, err := m.namedAsset(ctx, cloud.EntryKind, domain)
+		row, current, err := m.namedAsset(ctx, cloud.EntryKind, domain)
+		if err == nil && current.Provider == DigitalOcean {
+			return nil, fault.New(revision.ErrInvalid, "review the reserved IP at DigitalOcean before removing it")
+		}
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, fault.New(revision.ErrInvalid, "%s has no Hetzner Cloud entry to remove", domain)
 		}
@@ -630,14 +642,16 @@ func (m *Manager) finishEntryReceipt(ctx context.Context, a store.CloudAsset) er
 }
 
 func retireEntry(ctx context.Context, tx *store.Tx, a store.CloudAsset) error {
-	if err := tx.DeleteCloudAsset(ctx, a.ResourceID); err != nil {
+	if a.Configured == "" {
+		return tx.DeleteCloudAsset(ctx, a.ResourceID)
+	}
+	// Hetzner may have recorded several target updates during the operation.
+	current, err := tx.CloudAsset(ctx, a.ResourceID)
+	if err != nil {
 		return err
 	}
-	if a.Configured == "" {
-		return nil
-	}
-	a.ResourceID, a.State = "retired/"+a.Marker, stateRetired
-	return tx.PutCloudAsset(ctx, a)
+	a.Version, a.State = current.Version, stateRetired
+	return tx.ArchiveEntry(ctx, a)
 }
 
 func (m *Manager) deletedEntrySpec(ctx context.Context, resourceID string) (*spec.FleetEntry, error) {
@@ -684,7 +698,11 @@ func (m *Manager) reconcileEntries(ctx context.Context) {
 	}
 	for i := range assets {
 		a := &assets[i]
-		if a.State != stateRetired {
+		if a.Provider == DigitalOcean {
+			m.reconcileAddress(ctx, *a)
+			continue
+		}
+		if !store.HistoricalEntry(a.State) {
 			continue
 		}
 		clean, stop := context.WithTimeout(ctx, 10*time.Second)
@@ -694,7 +712,7 @@ func (m *Manager) reconcileEntries(ctx context.Context) {
 		}
 		stop()
 	}
-	if !slices.ContainsFunc(assets, func(a store.CloudAsset) bool { return a.State == stateReady }) {
+	if !slices.ContainsFunc(assets, func(a store.CloudAsset) bool { return a.Provider == Hetzner && a.State == stateReady }) {
 		return
 	}
 	_, provider, err := m.project(ctx, true)
@@ -703,7 +721,7 @@ func (m *Manager) reconcileEntries(ctx context.Context) {
 	}
 	for i := range assets {
 		a := &assets[i]
-		if a.State == stateReady {
+		if a.Provider == Hetzner && a.State == stateReady {
 			m.reconcileEntry(ctx, provider, a.ResourceID)
 		}
 	}
@@ -785,8 +803,11 @@ func (m *Manager) TrafficEntry(ctx context.Context, domain string) (*api.CloudTr
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
 	}
-	if err != nil || a.State == stateRetired {
+	if err != nil || store.HistoricalEntry(a.State) {
 		return nil, err
+	}
+	if a.Provider == DigitalOcean {
+		return m.addressTraffic(ctx, row, a)
 	}
 	if a.State == stateCreating {
 		return &api.CloudTrafficEntry{Provider: Hetzner, Name: a.Marker, Location: a.Location}, nil
@@ -828,7 +849,11 @@ func (m *Manager) EligibleTargets(ctx context.Context, domain string) (servers [
 	if err != nil {
 		return nil, "", true, err
 	}
-	if a.State == stateRetired {
+	if a.Provider == DigitalOcean {
+		e, ok, err := m.AddressEntry(ctx, domain)
+		return e.Eligible, e.Pool, ok, err
+	}
+	if store.HistoricalEntry(a.State) {
 		return nil, "", false, nil
 	}
 	s := &spec.FleetEntry{}

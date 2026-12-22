@@ -6,6 +6,7 @@ import { Code, ConnectError, type HandlerContext } from "@connectrpc/connect";
 import {
   ChangeSchema,
   ChangeState,
+  CloudCheck_State,
   Connection,
   DnsMoveDetailCode,
   DnsMovePhase,
@@ -4404,5 +4405,142 @@ describe("a fleet domain's traffic path", () => {
       ).toBeVisible();
       rHiddenBatch.unmount();
     });
+  });
+});
+
+describe("DigitalOcean reserved IPv4", () => {
+  const provider = "digitalocean";
+  const ip = "203.0.113.10";
+  const entry = { provider, addresses: [ip], holder: "srv_1", location: "fra1", pool: "web", floatingIp: true };
+  const open = (
+    cloudEntry?: Partial<typeof entry> & { needsReview?: boolean; stateReason?: string },
+    occupied = false,
+    missing = false,
+  ) => {
+    const planFleetEntry = vi.fn(() => ({
+      change: create(ChangeSchema, { id: "chg_ip", state: ChangeState.PLANNED, plan: { fingerprint: "fp_ip" } }),
+    }));
+    const listCloudCatalog = vi.fn(() => ({
+      checks: ["reserved_ip:read", "byoip_prefix:read"].map((scope, i) => ({
+        scope,
+        state: missing && i === 1 ? CloudCheck_State.LACKS : CloudCheck_State.HAS,
+      })),
+    }));
+    const watchServers = async function* (req: unknown, ctx: HandlerContext) {
+      for (const s of kept.ingress)
+        yield changed(
+          aServer({
+            id: s.serverId,
+            name: s.serverName,
+            cloud: { provider, location: s.region === "eu" ? "fra1" : "nyc3" },
+            labels: { pool: "web" },
+          }),
+        );
+      yield snapshotComplete;
+      yield* quietWatch(req, ctx);
+    };
+    const getTrafficPath = vi.fn(() => ({
+      path: { ...kept, ...(cloudEntry ? { cloudEntry: { ...entry, ...cloudEntry } } : {}) },
+    }));
+    renderWithApi(
+      <ChangeSheetProvider>
+        <TrafficPathSheet domain={kept.domain} onClose={() => {}} />
+      </ChangeSheetProvider>,
+      {
+        domains: { getTrafficPath },
+        servers: {
+          watchServers,
+          listCloudCatalog,
+          listCloudReview: () => ({
+            account: { provider },
+            entries: occupied ? [{ provider, location: "fra1", name: "prior.example.com" }] : [],
+          }),
+        },
+        changes: { planFleetEntry },
+        auth: { getAuthState: () => authState() },
+        system: { getVersion: version },
+      },
+    );
+    return { planFleetEntry, listCloudCatalog, getTrafficPath };
+  };
+  it("plans the eligible region and pool, with the listed price", async () => {
+    const { planFleetEntry } = open();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add a reserved IP" }));
+    expect(screen.getByLabelText("Region")).toHaveValue("fra1");
+    expect(screen.getByLabelText("Pool")).toHaveValue("web");
+    expect(screen.getByText(/reserved IPv4 as free while assigned/)).toHaveTextContent("$5.00");
+    await user.click(screen.getByRole("button", { name: "Review entry" }));
+    await waitFor(() =>
+      expect(planFleetEntry).toHaveBeenCalledWith(
+        expect.objectContaining({ provider, domain: kept.domain, location: "fra1", pool: "web", floatingIp: true }),
+        expect.anything(),
+      ),
+    );
+  });
+  it.each([
+    [true, false],
+    [false, true],
+  ])("does not offer an occupied region or a token without room reads (%s, %s)", async (occupied, missing) => {
+    const { listCloudCatalog } = open(undefined, occupied, missing);
+    await waitFor(() => expect(listCloudCatalog).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Add a reserved IP" })).toBeNull();
+  });
+  it("offers the new owned holder only for a reviewed plan", async () => {
+    const user = userEvent.setup();
+    const { planFleetEntry } = open({ needsReview: true, holder: "srv_2" });
+    await user.click(await screen.findByRole("button", { name: "Keep it on web-2" }));
+    await waitFor(() =>
+      expect(planFleetEntry).toHaveBeenCalledWith(
+        expect.objectContaining({ provider, acceptHolder: "srv_2", remove: false }),
+        expect.anything(),
+      ),
+    );
+  });
+  it("offers only release on an address Dockwell cannot write", async () => {
+    const user = userEvent.setup();
+    const { planFleetEntry } = open({ needsReview: true, holder: "" });
+    await user.click(await screen.findByRole("button", { name: "Use servers' own records" }));
+    expect(screen.queryByRole("radio", { name: "Delete the reserved IP" })).toBeNull();
+    expect(screen.getByRole("radio", { name: "Keep it at DigitalOcean" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Review entry removal" }));
+    await waitFor(() =>
+      expect(planFleetEntry).toHaveBeenCalledWith(
+        expect.objectContaining({ provider, remove: true, keepAddress: true }),
+        expect.anything(),
+      ),
+    );
+  });
+  it.each([
+    [{}, `${ip} on web-1`],
+    [{ stateReason: "moving" }, "Moving to web-1"],
+    [{ holder: "" }, "Reaches no server"],
+    [{ holder: "", stateReason: "unreadable" }, "Can't tell at DigitalOcean"],
+  ] as const)("shows the current observation %j", async (value, words) => {
+    open(value);
+    expect(await screen.findByText(words)).toBeVisible();
+  });
+  it("opens Servers for a pending reserved IP and never guesses a state from English", async () => {
+    open({ addresses: [], holder: "" });
+    expect(await screen.findByRole("link", { name: "Review reserved IP setup on Servers" })).toHaveAttribute(
+      "href",
+      "/servers",
+    );
+  });
+  it("offers a safe way out of an interrupted DNS cutover", async () => {
+    open({ needsReview: true, stateReason: "cutover", holder: "" });
+    expect(await screen.findByText(/stopped while switching DNS/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Use servers' own records" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Keep it on/ })).toBeNull();
+  });
+  it("names the new holder and release in zh-CN", async () => {
+    await activateLocale("zh-CN");
+    try {
+      open({ needsReview: true, holder: "srv_2" });
+      expect(await screen.findByRole("button", { name: "保留在 web-2 上" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "使用服务器自己的记录" })).toBeVisible();
+    } finally {
+      await activateLocale("en");
+    }
   });
 });

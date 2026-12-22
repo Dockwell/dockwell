@@ -106,7 +106,7 @@ type Check struct {
 func (c Check) Lacking() []string {
 	var out []string
 	for _, s := range c.Scopes {
-		if s.State == ScopeLacks {
+		if s.State == ScopeLacks && s.Name != "reserved_ip:read" && s.Name != "byoip_prefix:read" {
 			out = append(out, s.Name)
 		}
 	}
@@ -114,8 +114,7 @@ func (c Check) Lacking() []string {
 }
 
 // Servers is what Dockwell needs of a provider to create, find and delete
-// servers there, by string IDs (ADR 0146). Fleet entries stay Hetzner's
-// Provider.
+// servers there, by string IDs (ADR 0146). Reserved IPv4 entries use Addresses.
 type Servers interface {
 	// Check reads what the token reaches and which scopes reads prove,
 	// creating nothing.

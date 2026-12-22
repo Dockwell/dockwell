@@ -20,8 +20,7 @@ const (
 	ServerKind  resource.Kind = "cloud.server"
 	EntryKind   resource.Kind = "fleet.entry"
 	Hetzner                   = "hetzner"
-	// DigitalOcean and Vultr create servers too, though no fleet entries
-	// (ADR 0146).
+	// DigitalOcean also supports reserved IPv4 entries (ADR 0148).
 	DigitalOcean = "digitalocean"
 	Vultr        = "vultr"
 )
@@ -145,6 +144,9 @@ func (Entry) CheckName(name string) error {
 // Validate checks the shape of the desired spec.
 func (Entry) Validate(m proto.Message) error {
 	e, ok := m.(*spec.FleetEntry)
+	if ok && e.GetProvider() == DigitalOcean && e.GetFloatingIp() && e.GetLoadBalancerType() == "" && e.GetLocation() != "" && e.GetPool() != "" && e.GetConnectionRevision() > 0 {
+		return resource.CheckLabels(map[string]string{"pool": e.GetPool()})
+	}
 	if !ok || e.GetProvider() != Hetzner || e.GetLocation() == "" || e.GetPool() == "" ||
 		e.GetConnectionRevision() <= 0 || !e.GetFloatingIp() && e.GetLoadBalancerType() == "" {
 		return errors.New("choose a location, pool and entry type from the connected Hetzner project")

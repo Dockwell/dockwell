@@ -80,7 +80,7 @@ func CloudEntryOwnsDNS(ctx context.Context, tx *store.Tx, domain string) (asset 
 	}
 	for i := range entries {
 		a := entries[i]
-		if strings.EqualFold(a.Name, domain) && (a.State == "ready" || a.State == "switching") {
+		if a.EntryPublishes() && strings.EqualFold(a.Name, domain) {
 			return a, a.IPv4 != "", a.IPv6 != "", nil
 		}
 	}
@@ -99,7 +99,7 @@ func BlockingCloudEntryStates(ctx context.Context, tx *store.Tx) (map[string]Clo
 	out := map[string]CloudEntryBlockReason{}
 	for i := range entries {
 		a := entries[i]
-		if a.State == "retired" || a.Name == "" {
+		if store.HistoricalEntry(a.State) || a.Name == "" {
 			continue
 		}
 		if !cloudEntryReady(ctx, tx, a) {
@@ -778,10 +778,10 @@ func checkEntryRoute(ctx context.Context, tx *store.Tx, r revision.PublishRoute)
 	if err != nil {
 		return err
 	}
-	hasEntry := slices.ContainsFunc(entries, func(a store.CloudAsset) bool {
-		return strings.EqualFold(a.Name, domain) && a.State != "retired"
+	entry := slices.IndexFunc(entries, func(a store.CloudAsset) bool {
+		return strings.EqualFold(a.Name, domain) && !store.HistoricalEntry(a.State)
 	})
-	if !hasEntry {
+	if entry < 0 {
 		return nil
 	}
 	if r.ServerRemoval && r.Before != nil && r.After != nil &&
@@ -793,6 +793,12 @@ func checkEntryRoute(ctx context.Context, tx *store.Tx, r revision.PublishRoute)
 	}
 	if isEntryNeutralEdit(r) || isEntryMoveTransition(r) {
 		return nil
+	}
+	if entries[entry].Provider == cloud.DigitalOcean {
+		if entries[entry].State != "ready" {
+			return fmt.Errorf("%s has a reserved IP at DigitalOcean that needs review. Review it on the Servers page before changing the route or its servers", domain)
+		}
+		return fmt.Errorf("%s uses a reserved IP at DigitalOcean. Remove it in Traffic path before changing the route or its servers", domain)
 	}
 	if r.Before == nil {
 		return fmt.Errorf("%s uses a Hetzner Cloud entry, so publishing a new route directly for it could conflict with the entry's DNS. Remove the Hetzner Cloud entry in Traffic path first", domain)

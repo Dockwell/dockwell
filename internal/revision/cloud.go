@@ -28,6 +28,8 @@ type CloudEdit struct {
 	// RemovedServer is the server this change takes out of the fleet.
 	RemovedServer string
 	Compromised   bool
+	// AcceptedOutage applies only to this domain’s reviewed IPv4 gap.
+	AcceptedOutage bool
 	// Resolve is set on the cloud server whose lost create the change resolves
 	// (ADR 0146).
 	Resolve *CloudResolve
@@ -38,7 +40,14 @@ type CloudEdit struct {
 // IDs at the provider, none to only close it (ADR 0146).
 type CloudResolve struct {
 	Receipt string
-	Delete  []string `json:",omitempty"`
+	// Entry pins the reviewed choice for an address. It carries no failover destination.
+	Entry          bool     `json:",omitempty"`
+	KeepAddress    bool     `json:",omitempty"`
+	ReleaseOnly    bool     `json:",omitempty"`
+	ObservedHolder string   `json:",omitempty"`
+	AcceptHolder   string   `json:",omitempty"`
+	RemoveAddress  bool     `json:",omitempty"`
+	Delete         []string `json:",omitempty"`
 	// Version is the receipt's version the plan was made at, and Shown the
 	// candidates its review listed: the commit refuses a receipt that moved
 	// since, and nothing outside Shown counts as reviewed (ADR 0146).
@@ -69,10 +78,13 @@ func checkCloudDetach(ctx context.Context, tx *store.Tx, plan *Plan) error {
 	}
 	for i := range entries {
 		entry := &entries[i]
-		if entry.State == "retired" || entry.State == "cleanup" || !slices.Contains(strings.Split(entry.Configured, ","), plan.Removes.Server) {
+		if store.HistoricalEntry(entry.State) || entry.State == "cleanup" || !slices.Contains(strings.Split(entry.Configured, ","), plan.Removes.Server) {
 			continue
 		}
 		if !slices.ContainsFunc(plan.Resources, func(r ResourcePlan) bool { return r.Ref.Kind == cloud.EntryKind && r.Ref.Name == entry.Name }) {
+			if entry.Provider == cloud.DigitalOcean {
+				return fault.New(ErrStale, "the server now holds %s's reserved IP at DigitalOcean. Review a new server removal plan", entry.Name)
+			}
 			return fault.New(ErrStale, "the server now serves the Hetzner entry for %s. Review a new server removal plan", entry.Name)
 		}
 	}
@@ -96,6 +108,12 @@ func cloudEditOf(it *item, removes *Removal, resolve *CloudResolve) CloudEdit {
 		edit.Resolve = resolve
 	}
 	return edit
+}
+
+func (o *FleetOutage) includesIPv4Gap(domain string) bool {
+	return o != nil && slices.ContainsFunc(o.Gaps, func(g FleetGap) bool {
+		return g.Family == 4 && strings.EqualFold(g.Domain, domain)
+	})
 }
 
 func cloudStepOrder(step *resource.Step, removing bool) int {
@@ -131,11 +149,11 @@ func cloudWords(state StepState, step *resource.ProviderStep) string {
 	case resource.ProviderResolveCreate:
 		doing, done = "Resolving the lost create at "+at, "Resolved the lost create at "+at
 	case resource.ProviderCreateEntry:
-		doing, done = "Creating the fleet entry at Hetzner", "Created the fleet entry at Hetzner"
+		doing, done = "Creating the fleet entry at "+at, "Created the fleet entry at "+at
 	case resource.ProviderDeleteEntry:
-		doing, done = "Removing the fleet entry at Hetzner", "Removed the fleet entry at Hetzner"
+		doing, done = "Removing the fleet entry at "+at, "Removed the fleet entry at "+at
 	case resource.ProviderDetachEntryTarget:
-		doing, done = "Taking the server out of the Hetzner entry", "Took the server out of the Hetzner entry"
+		doing, done = "Updating the entry at "+at, "Updated the entry at "+at
 	default:
 		return ""
 	}
@@ -214,16 +232,16 @@ func (p *Plan) CloudChange() bool {
 }
 
 // cloudProviderOf is the provider a cloud item runs at: its server's spec says,
-// or its receipt when it has none; fleet entries are Hetzner's. Other items
+// or its receipt when it has none. Other items
 // have none.
 func cloudProviderOf(ctx context.Context, tx *store.Tx, it *item) (string, error) {
 	if !cloudKind(it.ref.Kind) {
 		return "", nil
 	}
-	if it.ref.Kind != cloud.ServerKind {
-		return cloud.Hetzner, nil
-	}
 	for _, m := range []proto.Message{it.spec, it.current} {
+		if s, ok := m.(*spec.FleetEntry); ok && s.GetProvider() != "" {
+			return s.GetProvider(), nil
+		}
 		if s, ok := m.(*spec.CloudServerSpec); ok && s != nil && s.GetProvider() != "" {
 			return s.GetProvider(), nil
 		}

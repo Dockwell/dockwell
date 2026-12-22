@@ -165,6 +165,9 @@ func (m *Manager) planServerAt(ctx context.Context, req *api.PlanProvisionServer
 // planCloudAt gives the steps of a server edit at a provider other than
 // Hetzner. They carry the provider's name, so the plan says where it runs.
 func (m *Manager) planCloudAt(ctx context.Context, provider, change string, edit revision.CloudEdit) ([]resource.Step, error) {
+	if edit.Ref.Kind == cloud.EntryKind {
+		return m.addressSteps(ctx, change, edit)
+	}
 	makeStep := providerSteps(provider, edit)
 	at := Title(provider)
 	if edit.Resolve != nil {
@@ -219,6 +222,9 @@ func (m *Manager) planCloudAt(ctx context.Context, provider, change string, edit
 
 // applyCloudAt runs a reviewed step at a provider other than Hetzner.
 func (m *Manager) applyCloudAt(ctx context.Context, provider string, change store.Change, edit revision.CloudEdit, step resource.ProviderStep) error {
+	if edit.Ref.Kind == cloud.EntryKind {
+		return m.runAddress(ctx, change, edit, step)
+	}
 	project, p, err := m.connectedAt(ctx, provider)
 	if err != nil {
 		// A create already sent keeps its receipt open for review, whatever
@@ -318,12 +324,12 @@ func (m *Manager) runAt(ctx context.Context, p Servers, provider string, connect
 	if a.ChangeID != change.ID {
 		return fmt.Errorf("another change owns this %s server. Review its activity", at)
 	}
-	switch a.State {
-	case stateReady:
+	switch {
+	case a.State == stateReady:
 		return nil
-	case stateCleanup:
+	case a.State == stateCleanup:
 		return cleanupError(a)
-	case stateUnsure, stateClosed, stateDeleting:
+	case a.State == stateUnsure, a.ServerClosed(), a.State == stateDeleting:
 		return unsureError(a)
 	}
 	if step == resource.ProviderCreateServer {
@@ -519,6 +525,17 @@ func (m *Manager) deleteRecorded(ctx context.Context, p Servers, a *store.CloudA
 	if err := m.stillAt(ctx, *a, pinned); err != nil {
 		return err
 	}
+	if err := m.offDroplet(ctx, p, *a, a.ProviderKey); err != nil {
+		return err
+	}
+	if a.Provider == DigitalOcean {
+		if err := m.heldAfterRestore(ctx, *a); err != nil {
+			return err
+		}
+		if err := m.stillAt(ctx, *a, pinned); err != nil {
+			return err
+		}
+	}
 	action, err := p.DeleteServer(ctx, a.ProviderKey)
 	if errors.Is(err, ErrMissing) {
 		return nil
@@ -604,6 +621,9 @@ func (m *Manager) PlanResolve(ctx context.Context, req *api.PlanResolveCloudCrea
 		a, err = tx.CloudAsset(ctx, req.GetReceipt())
 		return err
 	})
+	if err == nil && a.Kind == string(cloud.EntryKind) && provider == DigitalOcean && a.Provider == provider {
+		return m.planLostAddress(ctx, row, a, req.GetDeleteIds(), by)
+	}
 	if errors.Is(err, store.ErrNotFound) || err == nil && (providerOf(a) != provider || a.Kind != string(cloud.ServerKind)) {
 		return nil, fault.New(revision.ErrInvalid, "there's no such create at %s. Reload the Servers page", at)
 	}
@@ -699,7 +719,7 @@ func (m *Manager) planResolveSteps(ctx context.Context, provider string, edit re
 		return nil, err
 	}
 	switch {
-	case a.State == stateClosed || a.State == stateDeleting:
+	case a.ServerClosed() || a.State == stateDeleting:
 		// Resolved as it committed; the step deletes what it named.
 	case a.State != stateUnsure || a.ProviderKey != "":
 		return nil, fault.New(revision.ErrStale, "%s's create changed since review. Review a new plan", a.Name)
@@ -740,6 +760,9 @@ func (m *Manager) planResolveSteps(ctx context.Context, provider string, edit re
 // servers it deletes, all in that one transaction (ADR 0146). The receipt
 // stays open, in review, until DigitalOcean confirms each of them gone.
 func (m *Manager) CheckResolve(ctx context.Context, r revision.CloudResolve) (func(*store.Tx) error, error) {
+	if r.Entry {
+		return m.checkAddressReview(ctx, r)
+	}
 	return func(tx *store.Tx) error {
 		a, err := tx.CloudAsset(ctx, r.Receipt)
 		if errors.Is(err, store.ErrNotFound) {
@@ -888,6 +911,9 @@ func (m *Manager) deleteMarked(ctx context.Context, p Servers, a store.CloudAsse
 	if err := m.stillAt(ctx, a, true); err != nil {
 		return err
 	}
+	if err := m.offDroplet(ctx, p, a, serverID); err != nil {
+		return err
+	}
 	action, err := p.DeleteServer(ctx, serverID)
 	if errors.Is(err, ErrMissing) {
 		return nil
@@ -918,6 +944,7 @@ func (m *Manager) Watch(ctx context.Context) {
 // them. Each write is made only while the receipt is still as it was read, so
 // a search that ran across a resolution can't put back an older state.
 func (m *Manager) reconcile(ctx context.Context, now time.Time) {
+	m.searchAddresses(ctx, now)
 	for _, provider := range Providers {
 		if provider == Hetzner {
 			continue
@@ -974,7 +1001,7 @@ func (m *Manager) reconcile(ctx context.Context, now time.Time) {
 				continue
 			}
 			switch {
-			case a.State == stateRetired:
+			case a.ServerRetired():
 				// Only a token of the account it was made in can say it's gone.
 				if connect() && a.Account == account {
 					m.confirmGone(ctx, p, a)
@@ -987,7 +1014,7 @@ func (m *Manager) reconcile(ctx context.Context, now time.Time) {
 					}
 				}
 				continue
-			case a.State != stateUnsure && a.State != stateClosed, now.Sub(a.AttemptedAt) > searchFor, !connect():
+			case a.State != stateUnsure && !a.ServerClosed(), now.Sub(a.AttemptedAt) > searchFor, !connect():
 				continue
 			case a.Account != "" && a.Account != account:
 				// A receipt keeps the account it was made under for the whole
@@ -1005,10 +1032,10 @@ func (m *Manager) reconcile(ctx context.Context, now time.Time) {
 			}
 			slices.Sort(seen)
 			next := a
-			switch a.State {
-			case stateUnsure:
+			switch {
+			case a.State == stateUnsure:
 				next.Configured = strings.Join(seen, ",")
-			case stateClosed:
+			case a.ServerClosed():
 				known := ids(a.Configured)
 				if !slices.ContainsFunc(seen, func(id string) bool { return !slices.Contains(known, id) }) {
 					continue
@@ -1044,7 +1071,11 @@ func (m *Manager) stillAt(ctx context.Context, a store.CloudAsset, pinned bool) 
 	if err != nil {
 		return err
 	}
-	if current.State == stateRetired {
+	if current.Kind == string(cloud.EntryKind) {
+		if store.HistoricalEntry(current.State) || current.ChangeID != a.ChangeID {
+			return retiredError(current)
+		}
+	} else if current.ServerRetired() {
 		return retiredError(current)
 	}
 	if pinned && current.Version != a.Version {
@@ -1063,7 +1094,7 @@ func (m *Manager) recordRun(ctx context.Context, a store.CloudAsset) error {
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		if err == nil && current.Kind == string(cloud.ServerKind) && current.State == stateRetired {
+		if err == nil && current.Kind == string(cloud.ServerKind) && current.ServerRetired() {
 			retired = &current
 			if a.ProviderKey == "" || current.ProviderKey != "" {
 				return nil
@@ -1089,7 +1120,7 @@ func (m *Manager) closeIfRetired(ctx context.Context, receipt string, gone []str
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
 		}
-		if err != nil || a.Kind != string(cloud.ServerKind) || a.State != stateRetired {
+		if err != nil || a.Kind != string(cloud.ServerKind) || !a.ServerRetired() {
 			return err
 		}
 		retired = true
