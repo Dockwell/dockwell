@@ -206,12 +206,12 @@ func (t *Tx) changeColumns() string {
 	proposed_via, applied_by, applied_via, acts_for, fleet, ` + t.progressColumns()
 }
 
-func scanChange(row interface{ Scan(...any) error }) (Change, error) {
+func (t *Tx) scanChange(row interface{ Scan(...any) error }) (Change, error) {
 	var c Change
 	var reverts, errText, appliedBy, appliedVia sql.NullString
 	var created int64
 	var applied sql.NullInt64
-	err := scanProgress(row, &c.Progress, &c.ID, &c.Summary, &c.Actor, &c.State, &reverts, &c.Fingerprint, &c.FingerprintScheme, &c.Plan, &errText, &created, &applied,
+	err := t.scanProgress(row, &c.Progress, &c.ID, &c.Summary, &c.Actor, &c.State, &reverts, &c.Fingerprint, &c.FingerprintScheme, &c.Plan, &errText, &created, &applied,
 		&c.ProposedVia, &appliedBy, &appliedVia, &c.ActsFor, &c.Fleet)
 	c.Reverts, c.Error, c.CreatedAt = reverts.String, errText.String, fromMillis(created)
 	c.AppliedBy, c.AppliedVia = appliedBy.String, appliedVia.String
@@ -223,7 +223,7 @@ func scanChange(row interface{ Scan(...any) error }) (Change, error) {
 
 // GetChange returns a change with its items, or ErrNotFound.
 func (t *Tx) GetChange(ctx context.Context, changeID string) (Change, error) {
-	c, err := scanChange(t.queryRow(ctx, `SELECT `+t.changeColumns()+` FROM changes WHERE id = ?`, changeID))
+	c, err := t.scanChange(t.queryRow(ctx, `SELECT `+t.changeColumns()+` FROM changes WHERE id = ?`, changeID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Change{}, ErrNotFound
 	}
@@ -272,7 +272,7 @@ func (t *Tx) GetChanges(ctx context.Context, changeIDs []string) (map[string]Cha
 	}
 	defer rows.Close()
 	for rows.Next() {
-		c, err := scanChange(rows)
+		c, err := t.scanChange(rows)
 		if err != nil {
 			return nil, fmt.Errorf("can't read changes: %w", err)
 		}
@@ -305,7 +305,7 @@ func (t *Tx) GetChangeProgress(ctx context.Context, changeIDs []string) (map[str
 	for rows.Next() {
 		var id string
 		var c ChangeProgress
-		if err := scanProgress(rows, &c.Progress, &id, &c.State); err != nil {
+		if err := t.scanProgress(rows, &c.Progress, &id, &c.State); err != nil {
 			return nil, fmt.Errorf("can't read change progress: %w", err)
 		}
 		out[id] = c
@@ -386,7 +386,7 @@ func (t *Tx) ListChanges(ctx context.Context, page ChangePage, limit int) ([]Cha
 	defer rows.Close()
 	var out []Change
 	for rows.Next() {
-		c, err := scanChange(rows)
+		c, err := t.scanChange(rows)
 		if err != nil {
 			return nil, fmt.Errorf("can't list changes: %w", err)
 		}
@@ -420,7 +420,7 @@ func (t *Tx) ListApplyingAndRecentFleetChanges(ctx context.Context, serverIDs, f
 	defer rows.Close()
 	var out []Change
 	for rows.Next() {
-		c, err := scanChange(rows)
+		c, err := t.scanChange(rows)
 		if err != nil {
 			return nil, fmt.Errorf("can't list applying and recent fleet changes: %w", err)
 		}
@@ -451,7 +451,7 @@ func (t *Tx) Reverting(ctx context.Context, changeIDs []string) ([]Change, error
 	for rows.Next() {
 		var c Change
 		var errText sql.NullString
-		if err := scanProgress(rows, &c.Progress, &c.ID, &c.Actor, &c.State, &c.Reverts, &errText, &c.Plan); err != nil {
+		if err := t.scanProgress(rows, &c.Progress, &c.ID, &c.Actor, &c.State, &c.Reverts, &errText, &c.Plan); err != nil {
 			return nil, fmt.Errorf("can't read the changes that revert others: %w", err)
 		}
 		c.Error = errText.String

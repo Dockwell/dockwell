@@ -6,6 +6,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"log/slog"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -162,4 +169,128 @@ func TestAllChangeReadersIncludeRecordedSteps(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestBadStepDoesNotHideOtherChanges(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		ctx := t.Context()
+		db, _ := storetest.Open(t, backend)
+		checkpoint := []byte(`{"steps":[{"state":1},{"state":1}]}`)
+		changes := []struct {
+			id    string
+			index int
+			step  []byte
+		}{
+			{"chg_good", 1, []byte(`{"state":2}`)},
+			{"chg_range", 5, []byte(`{"state":2}`)},
+			{"chg_broken", 1, []byte(`{"state":`)},
+			{"chg_binary", 1, []byte{0xff}},
+			{"chg_null", 1, []byte("null")},
+			{"chg_type", 1, []byte(`{"state":"bad"}`)},
+		}
+		revise(t, db, func(tx *store.RevisionTx) error {
+			for _, test := range changes {
+				c := exportChange(test.id)
+				if err := tx.CreateChange(ctx, c); err != nil {
+					return err
+				}
+				if err := tx.StartApplying(ctx, c.ID, c.Actor, "panel", checkpoint, time.Now()); err != nil {
+					return err
+				}
+				if err := tx.SetStepProgress(ctx, c.ID, 0, []byte(`{"state":3}`)); err != nil {
+					return err
+				}
+				if err := tx.SetStepProgress(ctx, c.ID, test.index, test.step); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		logs := &captureLogHandler{}
+		previous := slog.Default()
+		slog.SetDefault(slog.New(logs))
+		t.Cleanup(func() { slog.SetDefault(previous) })
+		for range 2 {
+			if err := db.View(ctx, func(tx *store.Tx) error {
+				list, err := tx.ListChanges(ctx, store.ChangePage{Started: true}, 10)
+				if err != nil {
+					return err
+				}
+				if len(list) != len(changes) {
+					t.Errorf("got %d changes, want %d", len(list), len(changes))
+				}
+				for i := range list {
+					want := checkpoint
+					if list[i].ID == "chg_good" {
+						want = []byte(`{"steps":[{"state":3},{"state":2}]}`)
+					}
+					if !bytes.Equal(list[i].Progress, want) {
+						t.Errorf("%s: got %s, want %s", list[i].ID, list[i].Progress, want)
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n := logs.countMsg("using the change's checkpoint because a step is unreadable"); n != len(changes)-1 {
+			t.Errorf("logged %d warnings across two reads, want one per damaged change", n)
+		}
+	})
+}
+
+// New readers must fetch the step rows in the same statement as the
+// checkpoint. Include projections assembled from local SQL fragments.
+func TestOnlyProgressColumnsReadsTheCheckpoint(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "progressColumns" {
+				continue
+			}
+			ast.Inspect(d, func(n ast.Node) bool {
+				expr, ok := n.(ast.Expr)
+				if !ok {
+					return true
+				}
+				switch expr.(type) {
+				case *ast.BasicLit, *ast.BinaryExpr:
+					if checkpointRead.MatchString(sqlFragment(expr)) {
+						t.Errorf("%s reads the checkpoint without progressColumns()", fset.Position(n.Pos()))
+						return false
+					}
+				}
+				return true
+			})
+		}
+	}
+}
+
+var checkpointRead = regexp.MustCompile(`(?i)\bchanges\s*\.\s*(?:progress\b|\*)|\bselect\b[^;]*(?:\bprogress\b|(?:\s|\.)\*)[^;]*\b(?:from|join)\s+changes\b`)
+
+func TestCheckpointReadGuard(t *testing.T) {
+	for query, want := range map[string]bool{
+		"changes.progress":                          true,
+		"SELECT id, progress FROM changes":          true,
+		"select c.progress\nfrom changes c":         true,
+		"SELECT * FROM changes":                     true,
+		"SELECT count(*) FROM changes":              false,
+		"SELECT progress FROM change_step_progress": false,
+		"UPDATE changes SET progress = ?":           false,
+	} {
+		if checkpointRead.MatchString(query) != want {
+			t.Errorf("%q: want checkpoint read = %t", query, want)
+		}
+	}
 }

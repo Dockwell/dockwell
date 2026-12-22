@@ -371,7 +371,7 @@ func (t *Tx) TimelineEntries(ctx context.Context, places []TimelinePlace) ([]Tim
 			return nil, fmt.Errorf("can't read the timeline's changes: %w", err)
 		}
 		for rows.Next() {
-			c, err := scanChange(rows)
+			c, err := t.scanChange(rows)
 			if err != nil {
 				_ = rows.Close()
 				return nil, fmt.Errorf("can't read the timeline's changes: %w", err)

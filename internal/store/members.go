@@ -148,7 +148,7 @@ func (t *Tx) PlannedChangesOf(ctx context.Context, userID string) ([]Change, err
 	defer rows.Close()
 	var out []Change
 	for rows.Next() {
-		c, err := scanChange(rows)
+		c, err := t.scanChange(rows)
 		if err != nil {
 			return nil, fmt.Errorf("can't read a change: %w", err)
 		}

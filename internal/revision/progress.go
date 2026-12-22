@@ -1063,6 +1063,13 @@ func DecodePlan(b []byte) (*Plan, error) {
 	return &p, nil
 }
 
+func init() {
+	store.RegisterStepProgressValidator(func(raw []byte) bool {
+		var step StepProgress
+		return json.Unmarshal(raw, &step) == nil
+	})
+}
+
 // decodeProgress reads progress as the store keeps it; none is empty.
 func decodeProgress(b []byte) (Progress, error) {
 	var p Progress
