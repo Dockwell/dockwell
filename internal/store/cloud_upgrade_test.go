@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -237,6 +238,10 @@ func restoreEntryDump(t *testing.T, source, dest string) {
 		// As in restoreTemplateTestPostgres, an older pg_dump cannot
 		// dump a newer server. Keep the upgrade and bundle tests running.
 		if exit, ok := errors.AsType[*exec.ExitError](err); ok && bytes.Contains(exit.Stderr, []byte("server version mismatch")) {
+			// In CI a skip hides that nothing proves the restore (#1310).
+			if os.Getenv("CI") == "true" {
+				t.Fatalf("pg_dump is older than the PostgreSQL test server, so CI would skip the restore: %s. Put the service's own client on PATH with scripts/ci-pg-client.sh.", bytes.TrimSpace(exit.Stderr))
+			}
 			t.Skipf("pg_dump is older than the PostgreSQL test server: %s", bytes.TrimSpace(exit.Stderr))
 		}
 		t.Fatalf("dumping the 0096 schema: %v", err)
