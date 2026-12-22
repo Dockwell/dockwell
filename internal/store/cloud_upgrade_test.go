@@ -178,7 +178,7 @@ func TestUpgradeFrom96EntryClaims(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer db.Close()
-				a := store.CloudAsset{Kind: "fleet.entry", Provider: "digitalocean", ProviderKey: "203.0.113.10", ProviderClaim: "203.0.113.10", ResourceID: "fen_ip", State: "ready"}
+				a := store.CloudAsset{Kind: "fleet.entry", Provider: "digitalocean", ProviderKey: "203.0.113.10", ProviderClaim: "203.0.113.10", Account: "team-1", ResourceID: "fen_ip", State: "ready"}
 				if err := db.Update(ctx, func(tx *store.Tx) error {
 					entries, err := tx.CloudAssets(ctx, a.Kind)
 					if err != nil {
@@ -194,6 +194,10 @@ func TestUpgradeFrom96EntryClaims(t *testing.T) {
 				a.ResourceID = "fen_twin"
 				if err := db.Update(ctx, func(tx *store.Tx) error { return tx.PutCloudAsset(ctx, a) }); !errors.Is(err, store.ErrConflict) {
 					t.Fatalf("second claim: %v", err)
+				}
+				a.Account = "team-2"
+				if err := db.Update(ctx, func(tx *store.Tx) error { return tx.PutCloudAsset(ctx, a) }); err != nil {
+					t.Fatalf("independent account: %v", err)
 				}
 			})
 		}

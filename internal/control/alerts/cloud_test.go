@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/alert"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -30,6 +31,7 @@ func TestACloudServerNeedingReviewHoldsFromTheStoresTime(t *testing.T) {
 		if err := db.Update(ctx, func(tx *store.Tx) error {
 			for _, a := range []store.CloudAsset{
 				{ResourceID: "fen_unsure", Kind: "fleet.entry", Name: "shop.example.com", Provider: "digitalocean", AttemptedAt: attempted, State: "unsure"},
+				{ResourceID: "fen_switch", Kind: "fleet.entry", Name: "cutover.example.com", Provider: "digitalocean", State: "review", IPv4: "203.0.113.10", ExpiresAt: failed, FailedAt: failed},
 				{ResourceID: "fen_cleanup", Kind: "fleet.entry", Name: "app.example.com", Provider: "digitalocean", FailedAt: failed, State: "cleanup"},
 				{ResourceID: "fen_retired/2", Kind: "fleet.entry", Name: "old.example.com", Provider: "digitalocean", ExpiresAt: time.Now().Add(-time.Hour), State: "retired"},
 				{ResourceID: "fen_old/2", Kind: "fleet.entry", Name: "expired.example.com", Provider: "digitalocean", ExpiresAt: time.Now().Add(-8 * 24 * time.Hour), State: "retired"},
@@ -50,7 +52,7 @@ func TestACloudServerNeedingReviewHoldsFromTheStoresTime(t *testing.T) {
 		}
 		for restart := range 2 {
 			got, err := (&signals{e: &Evaluator{DB: db}}).cloudNeedsReview(ctx)
-			if err != nil || len(got) != 7 {
+			if err != nil || len(got) != 8 {
 				t.Fatalf("findings after %d restarts: %+v, %v", restart, got, err)
 			}
 			byThing := map[string]finding{}
@@ -59,6 +61,11 @@ func TestACloudServerNeedingReviewHoldsFromTheStoresTime(t *testing.T) {
 			}
 			if f := byThing["cloud:fen_unsure"]; !f.since.Equal(attempted) || !strings.Contains(f.title, "reserved IP") {
 				t.Errorf("lost reserved IP: %+v", f)
+			}
+			e := &Evaluator{pending: map[string]time.Time{}, clearing: map[string]time.Time{}}
+			opened, _ := e.judge(rule{id: "cloud", spec: &spec.AlertRule{Duration: "1h"}}, []finding{byThing["cloud:fen_switch"], byThing["cloud:fen_cleanup"]}, nil, failed, false)
+			if len(opened) != 1 || opened[0].SubjectID != "fen_switch" {
+				t.Fatalf("only an interrupted switch should alert immediately: %+v", opened)
 			}
 			if f := byThing["cloud:fen_cleanup"]; !f.since.Equal(failed) || f.path != "/servers" {
 				t.Errorf("reserved IP cleanup: %+v", f)

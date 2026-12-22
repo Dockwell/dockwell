@@ -45,12 +45,9 @@ func (m *Manager) runAddress(ctx context.Context, c store.Change, edit revision.
 	}
 	if step.Action == resource.ProviderDetachEntryTarget {
 		if edit.RemovedServer != "" {
-			return m.keepAddress(ctx, a, edit.RemovedServer, edit.Compromised)
+			return m.keepAddress(ctx, a, edit.RemovedServer, edit.Compromised, edit.AcceptedOutage)
 		}
 		return m.addressAlert(ctx, a, "", "")
-	}
-	if step.Action == resource.ProviderDeleteEntry && edit.Resolve != nil && edit.Resolve.KeepAddress {
-		return m.removeAddress(ctx, nil, a, c, true)
 	}
 	_, _, p, err := m.addressClient(ctx, a.Account)
 	if err != nil {
@@ -77,7 +74,7 @@ func (m *Manager) runAddress(ctx context.Context, c store.Change, edit revision.
 		}
 		return m.createAddress(ctx, p, a, c, edit.After.(*spec.FleetEntry))
 	case resource.ProviderDeleteEntry:
-		return m.removeAddress(ctx, p, a, c, false)
+		return m.removeAddress(ctx, p, a, c, edit.Resolve)
 	case resource.ProviderResolveCreate:
 		return m.deleteCandidates(ctx, p, a)
 	default:
@@ -109,13 +106,18 @@ func (m *Manager) claimAddress(ctx context.Context, a *store.CloudAsset, ip stri
 		}
 		for i := range rows {
 			other := &rows[i]
-			if other.Provider != a.Provider || other.ProviderClaim != ip || other.ResourceID == a.ResourceID {
+			if other.Provider != a.Provider || other.Account != a.Account || other.ProviderClaim != ip || other.ResourceID == a.ResourceID {
 				continue
 			}
 			collision = other
-			a.State, other.State = stateReview, stateReview
-			if err := tx.PutCloudAsset(ctx, *other); err != nil {
-				return err
+			if !retired {
+				a.State = stateReview
+			}
+			if !retired && !store.HistoricalEntry(other.State) {
+				other.State = stateReview
+				if err := tx.PutCloudAsset(ctx, *other); err != nil {
+					return err
+				}
 			}
 			break
 		}
@@ -133,14 +135,16 @@ func (m *Manager) claimAddress(ctx context.Context, a *store.CloudAsset, ip stri
 		return err
 	}
 	a.Version++
-	if collision != nil {
-		for _, row := range []*store.CloudAsset{a, collision} {
-			_ = m.addressAlert(ctx, *row, "Needs review", ip+" is recorded on two DigitalOcean receipts.")
-		}
-		return fmt.Errorf("another receipt already claims %s. Review both entries: %w", ip, revision.ErrCloudCleanup)
-	}
 	if retired {
 		return retiredError(*a)
+	}
+	if collision != nil {
+		for _, row := range []*store.CloudAsset{a, collision} {
+			if !store.HistoricalEntry(row.State) {
+				_ = m.addressAlert(ctx, *row, "Needs review", ip+" is recorded on two DigitalOcean receipts.")
+			}
+		}
+		return fmt.Errorf("another receipt already claims %s. Review the reserved IP on the Servers page: %w", ip, revision.ErrCloudCleanup)
 	}
 	return nil
 }
@@ -193,18 +197,18 @@ func (m *Manager) createAddress(ctx context.Context, p Addresses, a store.CloudA
 		err = m.probeAddress(ctx, a)
 	}
 	if err == nil {
-		a.State = stateSwitching
+		a.State, a.ExpiresAt = stateSwitching, time.Now().Add(operationTimeout)
 		if err = m.saveAddress(ctx, &a); err == nil {
 			err = m.EntryRoutes.DNS(ctx, a, true)
 		}
 	}
 	if err == nil {
-		a.State = stateReady
+		a.State, a.ExpiresAt = stateReady, time.Time{}
 		return m.finishAddress(ctx, a, c, "cloud_entry.create")
 	}
 	clean, stop := context.WithTimeout(context.WithoutCancel(ctx), operationTimeout)
 	defer stop()
-	if cleanup := m.removeAddress(clean, p, a, c, false); cleanup != nil {
+	if cleanup := m.removeAddress(clean, p, a, c, nil); cleanup != nil {
 		return errors.Join(err, revision.ErrCloudCleanup, cleanup)
 	}
 	return fmt.Errorf("%w. Dockwell deleted the reserved IP at DigitalOcean", err)
@@ -239,7 +243,8 @@ func (m *Manager) finishAddress(ctx context.Context, a store.CloudAsset, c store
 	})
 }
 
-func (m *Manager) removeAddress(ctx context.Context, p Addresses, a store.CloudAsset, c store.Change, keep bool) error {
+func (m *Manager) removeAddress(ctx context.Context, p Addresses, a store.CloudAsset, c store.Change, resolve *revision.CloudResolve) error {
+	keep := resolve != nil && resolve.KeepAddress
 	if a.IPv4 != "" && a.State != stateDraining && a.State != stateCleanup && a.State != stateCreating {
 		if err := m.EntryRoutes.DNS(ctx, a, false); err != nil {
 			return err
@@ -256,13 +261,16 @@ func (m *Manager) removeAddress(ctx context.Context, p Addresses, a store.CloudA
 		}
 	}
 	action := "cloud_entry.release"
-	a.State = stateReleased
-	if !keep {
-		a.State, a.IPv4 = stateCleanup, ""
+	if keep && resolve.ReleaseOnly {
+		a.State = stateReleased
+	} else {
+		if a.State != stateConfirming {
+			a.State, a.IPv4 = stateCleanup, ""
+		}
 		if err := m.saveAddress(ctx, &a); err != nil {
 			return err
 		}
-		if err := m.deleteIP(ctx, p, &a, a.ProviderKey, false); err != nil {
+		if err := m.vacateIP(ctx, p, &a, a.ProviderKey, false, keep); err != nil {
 			a.FailedAt = time.Now()
 			if errors.Is(err, errHolder) || errors.Is(err, ErrMissing) {
 				a.State = stateReview
@@ -270,7 +278,10 @@ func (m *Manager) removeAddress(ctx context.Context, p Addresses, a store.CloudA
 			}
 			return errors.Join(err, revision.ErrCloudCleanup, m.saveAddress(context.WithoutCancel(ctx), &a))
 		}
-		action, a.State = "cloud_entry.delete", stateClosed
+		a.State = stateReleased
+		if !keep {
+			action, a.State = "cloud_entry.delete", stateClosed
+		}
 	}
 	if err := m.finishAddress(ctx, a, c, action); err != nil {
 		return err
@@ -285,17 +296,20 @@ func (m *Manager) uncontested(ctx context.Context, a store.CloudAsset) error {
 	}
 	for i := range rows {
 		other := &rows[i]
-		if other.ResourceID != a.ResourceID && other.Provider == DigitalOcean && other.ProviderKey == a.ProviderKey && (other.ProviderClaim != "" || !store.HistoricalEntry(other.State)) {
+		if other.ResourceID != a.ResourceID && other.Provider == DigitalOcean && other.Account == a.Account && other.ProviderKey == a.ProviderKey && (other.ProviderClaim != "" || !store.HistoricalEntry(other.State)) {
 			return errHolder
 		}
 	}
 	return nil
 }
 
-func (m *Manager) deleteIP(ctx context.Context, p Addresses, a *store.CloudAsset, ip string, candidate bool) error {
+func (m *Manager) vacateIP(ctx context.Context, p Addresses, a *store.CloudAsset, ip string, candidate, keep bool) error {
+	if a.State == stateConfirming {
+		return confirmDeleted(ctx, p, ip)
+	}
 	read := func() (Address, error) {
 		if candidate {
-			if err := m.unclaimedIP(ctx, ip); err != nil {
+			if err := m.unclaimedIP(ctx, a.Account, ip); err != nil {
 				return Address{}, err
 			}
 			addr, err := p.Address(ctx, ip)
@@ -346,12 +360,25 @@ func (m *Manager) deleteIP(ctx context.Context, p Addresses, a *store.CloudAsset
 			return err
 		}
 	}
+	if keep {
+		return nil
+	}
 	if err := m.writable(ctx, *a); err != nil {
 		return err
 	}
 	if err := p.DeleteAddress(ctx, ip); err != nil {
 		return err
 	}
+	// Only a documented 204 permits interpreting a later 404 as our delete.
+	// Capture it before the read, including for a reviewed candidate list.
+	a.State, a.FailedAt = stateConfirming, time.Now()
+	if err := m.saveAddress(context.WithoutCancel(ctx), a); err != nil {
+		return err
+	}
+	return confirmDeleted(ctx, p, ip)
+}
+
+func confirmDeleted(ctx context.Context, p Addresses, ip string) error {
 	if _, err := p.Address(ctx, ip); !errors.Is(err, ErrMissing) {
 		return errors.Join(err, errors.New("DigitalOcean hasn't confirmed the reserved IP is gone"))
 	}

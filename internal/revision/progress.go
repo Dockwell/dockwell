@@ -115,6 +115,7 @@ type slowStepLog struct {
 // Progress is how each step of an applying change is going: the plan's
 // steps, server by server, each in the order it runs there.
 type Progress struct {
+	AcceptedFleetOutage     bool                                `json:"accepted_fleet_outage,omitempty"`
 	RemainingStepsSettled   bool                                `json:"remaining_steps_settled,omitempty"`
 	RemainingStepsAppliedBy string                              `json:"remaining_steps_applied_by,omitempty"`
 	FleetCacheCutover       bool                                `json:"fleet_cache_cutover,omitempty"`

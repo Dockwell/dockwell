@@ -13,7 +13,10 @@ import (
 	"testing"
 	"time"
 
+	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	api "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/cloud"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
@@ -22,6 +25,9 @@ import (
 const testIP = "203.0.113.10"
 
 type fakeReserved struct {
+	do                                             *fakeDO
+	reads                                          []string
+	failAfterDelete                                bool
 	holder, v4, v6                                 int
 	unreadable                                     bool
 	missing, locked, byoip, lost, errored, limited bool
@@ -31,6 +37,9 @@ type fakeReserved struct {
 }
 
 func (f *fakeReserved) serve(w http.ResponseWriter, r *http.Request, path string, out func(int, any)) bool {
+	if r.Method == http.MethodGet {
+		f.reads = append(f.reads, path)
+	}
 	droplet := func(id int) any {
 		if id == 0 {
 			return nil
@@ -93,6 +102,9 @@ func (f *fakeReserved) serve(w http.ResponseWriter, r *http.Request, path string
 			return true
 		}
 		switch {
+		case f.missing && f.failAfterDelete:
+			f.failAfterDelete = false
+			out(http.StatusForbidden, nil)
 		case f.missing:
 			out(404, nil)
 		case r.Method == http.MethodDelete:
@@ -153,14 +165,15 @@ func addressFixture(t *testing.T, b store.Backend) (*Manager, *fakeReserved, *fa
 		d.budget = nil
 		return d
 	}
-	f := &fakeReserved{missing: true}
+	f := &fakeReserved{missing: true, do: do}
 	do.reserved = f
 	connectDO(t, m)
 	rt := &fakeRoutes{}
 	for i, server := range []string{"web-1", "web-2"} {
 		key := providerID(int64(i + 1))
+		do.droplets[int64(i+1)] = &fakeDroplet{id: int64(i + 1), name: server, status: "active", tags: []string{ownerTag(server)}, v4: "198.51.100." + key}
 		rt.targets = append(rt.targets, Target{ServerID: server, Droplet: key, ProvenUntil: time.Now().Add(time.Hour)})
-		if err := m.record(t.Context(), store.CloudAsset{Kind: "cloud.server", ResourceID: "csv_" + key, ServerID: server, State: stateReady, Provider: DigitalOcean, Account: "team-1", Location: "fra1", ProviderKey: key, ProviderClaim: key}); err != nil {
+		if err := m.record(t.Context(), store.CloudAsset{Kind: "cloud.server", ResourceID: "csv_" + key, ServerID: server, Marker: server, State: stateReady, Provider: DigitalOcean, Account: "team-1", Location: "fra1", ProviderKey: key, ProviderClaim: key}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -251,14 +264,26 @@ func TestReservedIPCreateMoveReviewRelease(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if !strings.Contains(notesOf(release), "Unassign "+testIP) || !strings.Contains(notesOf(release), "$5.00 a month while unassigned") {
+			t.Fatal(notesOf(release))
+		}
 		if err := m.Engine.Apply(ctx, release.Change); err != nil {
 			t.Fatal(err)
 		}
 		m.reconcileEntries(ctx)
 		rows, err := m.entries(ctx)
-		if err != nil || len(rows) != 1 || rows[0].State != stateReleased || rows[0].ProviderClaim != "" || !strings.HasPrefix(rows[0].ResourceID, a.ResourceID+"/") || rt.dns || len(f.writes) != 2 {
+		if err != nil || len(rows) != 1 || rows[0].State != stateReleased || rows[0].ProviderClaim != "" || !strings.HasPrefix(rows[0].ResourceID, a.ResourceID+"/") || rt.dns || f.holder != 0 || !slices.Equal(f.writes, []string{"create", "assign", "unassign"}) {
 			t.Fatalf("release: %+v %v", rows, err)
 		}
+		_, _, client, err := m.addressClient(ctx, a.Account)
+		if err != nil {
+			t.Fatal(err)
+		}
+		candidates, err := m.candidates(ctx, client, store.CloudAsset{Account: a.Account, Location: a.Location, Configured: "web-1"})
+		if err != nil || len(candidates) != 0 || m.unclaimedIP(ctx, a.Account, testIP) == nil {
+			t.Fatal("released address appeared in a later lost create", candidates, err)
+		}
+		deleteTestDroplet(t, m, f, "2")
 		rt.targets[0].Failed = false
 		rt.targets[0].ProvenUntil = time.Now().Add(time.Hour)
 		if err := m.Engine.Apply(ctx, planIP(t, m, addressDomain).Change); err != nil {
@@ -374,11 +399,36 @@ func TestReservedIPPartialCreateAndClaimCollision(t *testing.T) {
 				m.reconcileEntries(ctx)
 				old, err := m.asset(ctx, prior.ResourceID)
 				a := currentIP(t, m)
-				if err != nil || old.State != stateReview || old.ProviderClaim != testIP || a.State != stateReview || a.ProviderKey != testIP || a.ProviderClaim != "" || len(f.writes) != 1 {
+				want := stateReview
+				if state == stateRetired {
+					want = stateRetired
+				}
+				if err != nil || old.State != want || old.ProviderClaim != testIP || a.State != stateReview || a.ProviderKey != testIP || a.ProviderClaim != "" || len(f.writes) != 1 {
 					t.Fatal(old, a, f.writes, err)
 				}
 				checkTargetAlert(t, m, a.ResourceID, true)
-				checkTargetAlert(t, m, prior.ResourceID, true)
+				checkTargetAlert(t, m, prior.ResourceID, state != stateRetired)
+				if state == stateRetired {
+					review, err := m.Review(ctx, DigitalOcean)
+					if err != nil || len(review.GetEntries()) != 1 || review.GetEntries()[0].GetName() != addressDomain || !review.GetEntries()[0].GetNeedsReview() {
+						t.Fatal(review, err)
+					}
+					resolve, err := m.PlanEntry(ctx, &api.PlanFleetEntryRequest{Provider: DigitalOcean, Domain: addressDomain, Remove: true, KeepAddress: true}, byAdmin)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := m.Engine.Apply(ctx, resolve.Change); err != nil || len(f.writes) != 1 {
+						t.Fatal(err, f.writes)
+					}
+					if err := m.refuseWhileOpen(ctx, DigitalOcean); err != nil {
+						t.Fatal(err)
+					}
+					if err := m.DB.View(ctx, func(tx *store.Tx) error {
+						return checkRegion(ctx, tx, store.CloudAsset{Name: prior.Name, Account: prior.Account, Location: prior.Location})
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
 			})
 		}
 	})
@@ -463,7 +513,7 @@ func TestReservedIPRoomHoldAndCompromise(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		ctx := t.Context()
 		m, f, rt := readyAddress(t, b)
-		if err := m.keepAddress(ctx, currentIP(t, m), "web-2", true); err != nil || len(f.writes) != 1 {
+		if err := m.keepAddress(ctx, currentIP(t, m), "web-2", true, false); err != nil || len(f.writes) != 1 {
 			t.Fatalf("revoking a non-holder moved the address: %v, %v", f.writes, err)
 		}
 		rt.targets[0].Failed = true
@@ -496,13 +546,13 @@ func TestReservedIPRoomHoldAndCompromise(t *testing.T) {
 		if err := m.DB.Update(ctx, func(tx *store.Tx) error { return tx.ResumeDNSWork(ctx) }); err != nil {
 			t.Fatal(err)
 		}
-		if err := m.keepAddress(ctx, currentIP(t, m), "web-1", true); err != nil {
+		if err := m.keepAddress(ctx, currentIP(t, m), "web-1", true, false); err != nil {
 			t.Fatal(err)
 		}
 		if f.holder != 2 {
 			t.Fatal(f.writes)
 		}
-		if err := m.keepAddress(ctx, currentIP(t, m), "web-2", true); err != nil {
+		if err := m.keepAddress(ctx, currentIP(t, m), "web-2", true, false); err != nil {
 			t.Fatal(err)
 		}
 		if f.holder != 0 || !slices.Equal(f.writes, []string{"create", "assign", "unassign"}) {
@@ -533,7 +583,20 @@ func TestReservedIPInterruptedDeletion(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := m.removeAddress(ctx, client, a, store.Change{ID: remove.Change}, false); !errors.Is(err, errHolder) || currentIP(t, m).State != stateReview || len(f.writes) != 3 {
+		if err := m.removeAddress(ctx, client, a, store.Change{ID: remove.Change}, nil); !errors.Is(err, errHolder) || currentIP(t, m).State != stateReview || len(f.writes) != 3 {
+			t.Fatal(err, f.writes)
+		}
+		// The entry spec was cleared when removal committed. Its receipt
+		// must still be reachable and resolvable from Traffic path.
+		view, err := m.TrafficEntry(ctx, addressDomain)
+		if err != nil || !view.GetNeedsReview() {
+			t.Fatal(view, err)
+		}
+		release, err := m.PlanEntry(ctx, &api.PlanFleetEntryRequest{Domain: addressDomain, Provider: DigitalOcean, Remove: true, KeepAddress: true}, byAdmin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Engine.Apply(ctx, release.Change); err != nil || f.holder != 0 || f.missing {
 			t.Fatal(err, f.writes)
 		}
 	})
@@ -608,7 +671,8 @@ func TestReservedIPSelection(t *testing.T) {
 		if rng.IntN(2) == 0 {
 			holder = "1"
 		}
-		compromised := rng.IntN(10) == 0
+		leaving := []string{"", "1", "2"}[rng.IntN(3)]
+		compromised := rng.IntN(10) == 0 && leaving == holder
 		var targets []Target
 		var available []string
 		keep := false
@@ -625,24 +689,96 @@ func TestReservedIPSelection(t *testing.T) {
 			}
 			targets = append(targets, target)
 			if holder == key {
-				keep = !failed && !compromised
+				keep = !failed && !compromised && key != leaving
 				continue
 			}
-			if !failed && proven && !busy && !room.BYOIP {
+			if key != leaving && !failed && proven && !busy && !room.BYOIP {
 				available = append(available, key)
 			}
 		}
-		if retainsAddress(targets, holder, "", compromised) != keep {
+		if retainsAddress(targets, holder, leaving, compromised) != keep {
 			t.Fatalf("wrong holder decision for %q, %+v", holder, targets)
 		}
 		if keep {
 			continue
 		}
+		targets = slices.DeleteFunc(targets, func(candidate Target) bool { return candidate.ServerID == leaving })
 		got := replacement(targets, room, holder, now)
 		if len(available) == 0 && got.ServerID != "" || len(available) > 0 && !slices.Contains(available, got.ServerID) {
 			t.Fatalf("holder %q, available %v, got %+v", holder, available, got)
 		}
 	}
+
+	// Exercise the real pass as well, including the two reads bracketing
+	// target selection, the room lists, the write and its read-back.
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		ctx := t.Context()
+		m, f, rt := readyAddress(t, b)
+		rnd := rand.New(rand.NewPCG(148, 2))
+		for n := range 64 {
+			a := currentIP(t, m)
+			f.holder = 1
+			a.Configured = "web-1"
+			if err := m.saveAddress(ctx, &a); err != nil {
+				t.Fatal(err)
+			}
+			f.writes, f.reads = nil, nil
+			leaving := []string{"", "web-1", "web-2"}[rnd.IntN(3)]
+			compromised, accepted := rnd.IntN(3) == 0, rnd.IntN(3) == 0
+			f.unreadable = rnd.IntN(4) == 0
+			f.v6 = 2 * rnd.IntN(2)
+			rt.targets[0].Failed = rnd.IntN(3) == 0
+			rt.targets[0].ProvenUntil = time.Time{}
+			rt.targets[1].Failed = false
+			rt.targets[1].ProvenUntil = time.Now().Add(time.Minute)
+			if rnd.IntN(3) == 0 {
+				rt.targets[1].ProvenUntil = time.Time{}
+			}
+			switch n {
+			case 0: // all agents reconnecting, neither failure nor proof
+				leaving = ""
+				rt.targets[0].Failed = false
+				rt.targets[1].ProvenUntil = time.Time{}
+			case 1: // a compromised holder must be disconnected despite a failed list
+				leaving, compromised, f.unreadable = "web-1", true, true
+			case 2: // past the fleet's down bound, a proven replacement
+				leaving, f.unreadable, f.v6 = "", false, 0
+				rt.targets[0].Failed = true
+				rt.targets[1].ProvenUntil = time.Now().Add(time.Minute)
+			}
+			keep := leaving != "web-1" && !rt.targets[0].Failed
+			free := leaving != "web-2" && !f.unreadable && f.v6 == 0 && !rt.targets[1].ProvenUntil.IsZero()
+			want := 1
+			if !keep && free {
+				want = 2
+			} else if leaving == "web-1" && (compromised || accepted) {
+				want = 0
+			}
+			err := m.keepAddress(ctx, a, leaving, compromised, accepted)
+			if err != nil && !f.unreadable {
+				t.Fatal(err)
+			}
+			if f.holder != want || len(f.writes) > 1 || (want == 1) != (len(f.writes) == 0) {
+				t.Fatalf("pass %d: want %d, got %d, leaving %s, writes %v, reads %v", n, want, f.holder, leaving, f.writes, f.reads)
+			}
+			reads := []string{"/reserved_ips/" + testIP}
+			if !keep {
+				reads = append(reads, reads[0], "/reserved_ips", "/reserved_ipv6")
+				if !f.unreadable {
+					reads = append(reads, "/byoip_prefixes")
+				}
+				if want != 1 {
+					reads = append(reads, "/actions/91", reads[0])
+				}
+			}
+			if !slices.Equal(f.reads, reads) {
+				t.Fatalf("pass %d: reads %v, want %v", n, f.reads, reads)
+			}
+			if keep {
+				checkTargetAlert(t, m, a.ResourceID, false)
+			}
+		}
+	})
 }
 
 func TestReservedIPRetirement(t *testing.T) {
@@ -727,6 +863,234 @@ func TestReservedIPCrashAfterAssign(t *testing.T) {
 		f.holder = 1
 		if err := m.Engine.Apply(ctx, plan.Change); err == nil || len(f.writes) != 2 {
 			t.Fatal("removal did not pin the reviewed holder", err, f.writes)
+		}
+	})
+}
+
+func deleteTestDroplet(t *testing.T, m *Manager, f *fakeReserved, id string) {
+	t.Helper()
+	ctx := t.Context()
+	srv, err := m.asset(ctx, "csv_"+id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, client, err := m.addressClient(ctx, srv.Account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.deleteRecorded(ctx, client.(Servers), &srv, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.do.saw("DELETE /v2/droplets/"+id)) != 1 {
+		t.Fatal("no Droplet delete")
+	}
+}
+
+func TestReservedIPAcceptedOutageDetachesOnlyHolder(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		ctx := t.Context()
+		m, f, rt := readyAddress(t, b)
+		rt.targets = rt.targets[:1]
+		a := currentIP(t, m)
+		edit := revision.CloudEdit{ID: a.ResourceID, Ref: resource.Ref{Kind: cloud.EntryKind, Name: addressDomain}, RemovedServer: "web-1"}
+		step := resource.ProviderStep{Action: resource.ProviderDetachEntryTarget}
+		if err := m.runAddress(ctx, store.Change{}, edit, step); err != nil || f.holder != 1 {
+			t.Fatal(err, f.writes)
+		}
+		edit.AcceptedOutage = true
+		if err := m.runAddress(ctx, store.Change{}, edit, step); err != nil || f.holder != 0 || currentIP(t, m).Configured != "" || !slices.Equal(f.writes, []string{"create", "unassign"}) {
+			t.Fatal(err, f.writes)
+		}
+		deleteTestDroplet(t, m, f, "1")
+	})
+}
+
+// Only the verdict is stubbed. A real removal must pass the accepted gap to
+// the detach step before the provider can delete the departing Droplet.
+type reservedIPGap struct{}
+
+func (reservedIPGap) Outage(context.Context, []revision.FleetEdit) (*revision.FleetOutage, error) {
+	return &revision.FleetOutage{Gaps: []revision.FleetGap{{Domain: addressDomain, Family: 4, Reason: "not_shown", Message: "No other server is shown to serve this domain over IPv4."}}}, nil
+}
+
+func (g reservedIPGap) Hold(ctx context.Context, edits []revision.FleetEdit, commit func(context.Context, func(context.Context, *store.Tx) (*revision.FleetOutage, error)) error) error {
+	return commit(ctx, func(context.Context, *store.Tx) (*revision.FleetOutage, error) { return g.Outage(ctx, edits) })
+}
+
+func TestReservedIPRemovalWithAcceptedOutage(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		ctx := t.Context()
+		m, f, rt := addressFixture(t, b)
+		if err := m.Engine.Apply(ctx, planDroplet(t, m).Change); err != nil {
+			t.Fatal(err)
+		}
+		_, srv, err := m.namedAsset(ctx, cloud.ServerKind, "web-4")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rt.targets[0].ServerID, rt.targets[0].Droplet = srv.ServerID, srv.ProviderKey
+		rt.targets[1].ProvenUntil = time.Time{}
+		if err := m.Engine.Apply(ctx, planIP(t, m, addressDomain).Change); err != nil {
+			t.Fatal(err)
+		}
+		// The service placement makes this removal a guarded change.
+		if err := m.DB.Revise(ctx, func(tx *store.RevisionTx) error {
+			envs, err := tx.ListKind(ctx, "environment")
+			if err != nil {
+				return err
+			}
+			const change, id = "chg_shop", "svc_shop"
+			now := time.Now()
+			if err := tx.CreateChange(ctx, store.Change{ID: change, State: store.ChangeApplied, CreatedAt: now, Plan: []byte("{}")}); err != nil {
+				return err
+			}
+			raw, err := resource.Encode(&spec.Service{Runs: &spec.Service_App{App: &spec.Container{Image: "nginx:1.27"}}})
+			if err != nil {
+				return err
+			}
+			sealed, err := m.Secrets.Seal(ctx, tx.Tx, store.InRevision(id, "service", 1), raw)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.AddRevision(ctx, store.NewRevision{Kind: "service", Scope: envs[0].ID, Name: "shop", ID: id, Number: 1, Change: change, Spec: sealed, At: now}); err != nil {
+				return err
+			}
+			return tx.PlaceRevision(ctx, id, 1, []string{srv.ServerID}, now)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		m.Engine.SetFleetProver(reservedIPGap{})
+		edit, notes, err := m.Removal(ctx, srv.ServerID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := m.Engine.RemoveServer(ctx, revision.RemoveServer{Server: srv.ServerID, Apps: revision.AppsLeave, CloudDelete: &edit, CloudAt: "DigitalOcean", Notes: notes}, byAdmin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Engine.ApplyBy(ctx, plan.Change, byAdmin); !errors.Is(err, revision.ErrFleetOutage) || f.holder == 0 {
+			t.Fatal(err, f.writes)
+		}
+		by := byAdmin
+		by.AcceptsFleetOutage = true
+		if err := m.Engine.ApplyBy(ctx, plan.Change, by); err != nil {
+			t.Fatal(err)
+		}
+		if f.holder != 0 || currentIP(t, m).Configured != "" || !slices.Equal(f.writes, []string{"create", "unassign"}) || len(f.do.saw("DELETE /v2/droplets/"+srv.ProviderKey)) != 1 {
+			t.Fatal(f.writes, f.do.saw("DELETE"))
+		}
+	})
+}
+
+func TestReservedIPInterruptedCutover(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		ctx := t.Context()
+		m, f, rt := readyAddress(t, b)
+		a := currentIP(t, m)
+		rt.dns = false
+		a.State, a.ExpiresAt = stateSwitching, time.Now().Add(operationTimeout)
+		if err := m.saveAddress(ctx, &a); err != nil {
+			t.Fatal(err)
+		}
+		m.reconcileEntries(ctx)
+		if currentIP(t, m).State != stateSwitching {
+			t.Fatal("early review")
+		}
+		a.ExpiresAt = time.Now().Add(-time.Second)
+		if err := m.saveAddress(ctx, &a); err != nil {
+			t.Fatal(err)
+		}
+		m.reconcileEntries(ctx)
+		view, err := m.TrafficEntry(ctx, a.Name)
+		if err != nil || !view.GetNeedsReview() || view.GetStateReason() != "cutover" || !currentIP(t, m).InterruptedCutover() || rt.dns || len(f.writes) != 1 {
+			t.Fatal(view, err, f.writes)
+		}
+		review, err := m.Review(ctx, DigitalOcean)
+		if err != nil || len(review.GetUnresolved()) != 1 || review.GetUnresolved()[0].GetReceipt() != a.ResourceID {
+			t.Fatal(review, err)
+		}
+		m.reconcileEntries(ctx)
+		if rt.dns || len(f.writes) != 1 {
+			t.Fatal("resumed cutover")
+		}
+		plan, err := m.PlanEntry(ctx, &api.PlanFleetEntryRequest{Domain: a.Name, Provider: DigitalOcean, Remove: true, KeepAddress: true}, byAdmin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Engine.Apply(ctx, plan.Change); err != nil || rt.dns || f.holder != 0 {
+			t.Fatal(err, f.writes)
+		}
+	})
+}
+
+func TestReservedIPDeleteReadBackAfterRestart(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		ctx := t.Context()
+		m, f, _ := readyAddress(t, b)
+		remove, err := m.PlanEntry(ctx, &api.PlanFleetEntryRequest{Domain: addressDomain, Provider: DigitalOcean, Remove: true}, byAdmin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.failAfterDelete = true
+		if err := m.Engine.Apply(ctx, remove.Change); !errors.Is(err, revision.ErrCloudCleanup) {
+			t.Fatal(err)
+		}
+		a := currentIP(t, m)
+		if !f.missing || a.State != stateConfirming || a.ProviderClaim != testIP {
+			t.Fatal(a)
+		}
+		m.reconcileEntries(ctx)
+		rows, err := m.entries(ctx)
+		if err != nil || len(rows) != 1 || !rows[0].EntryClosed() || rows[0].ProviderClaim != "" || !slices.Equal(f.writes, []string{"create", "unassign", "delete"}) {
+			t.Fatal(rows, err, f.writes)
+		}
+	})
+}
+
+func TestReservedIPKeepOwnership(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		for _, mode := range []string{"foreign", "missing"} {
+			t.Run(mode, func(t *testing.T) {
+				ctx := t.Context()
+				m, f, _ := readyAddress(t, b)
+				r := &api.PlanFleetEntryRequest{Domain: addressDomain, Provider: DigitalOcean, Remove: true, KeepAddress: true}
+				f.locked = true
+				if _, err := m.PlanEntry(ctx, r, byAdmin); err == nil {
+					t.Fatal("released while locked")
+				}
+				f.locked = false
+				f.missing, f.holder = mode == "missing", 999
+				m.reconcileEntries(ctx)
+				plan, err := m.PlanEntry(ctx, r, byAdmin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := m.Engine.Apply(ctx, plan.Change); err != nil || len(f.writes) != 1 {
+					t.Fatal(err, f.writes)
+				}
+				rows, err := m.entries(ctx)
+				if err != nil || len(rows) != 1 || rows[0].State != stateReleased {
+					t.Fatal(rows, err)
+				}
+			})
+		}
+	})
+}
+
+func TestReservedIPIndependentAccounts(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		ctx := t.Context()
+		m, f, _ := addressFixture(t, b)
+		prior := store.CloudAsset{Kind: "fleet.entry", ResourceID: "fen_prior/2", Name: addressDomain, Location: "fra1", Provider: DigitalOcean, Account: "team-2", ProviderClaim: testIP, ProviderKey: testIP, State: stateRetired}
+		if err := m.record(ctx, prior); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Engine.Apply(ctx, planIP(t, m, addressDomain).Change); err != nil {
+			t.Fatal(err)
+		}
+		old, err := m.asset(ctx, prior.ResourceID)
+		if err != nil || !old.EntryRetired() || currentIP(t, m).State != stateReady || currentIP(t, m).ProviderClaim != testIP || len(f.writes) != 1 {
+			t.Fatal(old, err, f.writes)
 		}
 	})
 }

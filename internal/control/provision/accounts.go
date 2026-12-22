@@ -536,7 +536,7 @@ func (m *Manager) Accounts(ctx context.Context) (*api.ListCloudAccountsResponse,
 				}
 				if a.EntryRetired() {
 					summary.Retired++
-				} else if a.State == stateUnsure || a.State == stateReview || a.State == stateDeleting || a.State == stateCleanup {
+				} else if a.State == stateUnsure || a.State == stateReview || a.State == stateDeleting || a.State == stateConfirming || a.State == stateCleanup {
 					summary.NeedsReview++
 				}
 			}

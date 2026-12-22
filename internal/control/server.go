@@ -638,7 +638,8 @@ func New(cfg Config) (*Server, error) {
 		cfg.Changes.CheckCloudResolve(cloudManager.CheckResolve)
 		if cfg.fleetIngress != nil && cfg.publisher != nil {
 			cloudManager.EntryRoutes = &cloudEntryRoutes{
-				db: cfg.Store, secrets: cfg.Secrets, records: cfg.fleetIngress.records, guard: cfg.fleetIngress.guarded,
+				started: time.Now(),
+				db:      cfg.Store, secrets: cfg.Secrets, records: cfg.fleetIngress.records, guard: cfg.fleetIngress.guarded,
 				publish: cfg.publisher, servers: cfg.Fleet.List, agents: cfg.Agents, roots: cfg.FleetProbeRoots,
 			}
 			cfg.fleetIngress.records.External = func(ctx context.Context, domain string) (bool, bool, error) {

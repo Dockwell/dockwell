@@ -4954,7 +4954,7 @@ func (e *Engine) planItems(ctx context.Context, changeID string, items []item, r
 	}
 	if r := plan.CloudResolve; r != nil {
 		if r.Entry {
-			fmt.Fprintf(fp, "cloud entry %t|%t|%q|%q\n", r.RemoveAddress, r.KeepAddress, r.AcceptHolder, r.ObservedHolder)
+			fmt.Fprintf(fp, "cloud entry %t|%t|%t|%q|%q\n", r.RemoveAddress, r.KeepAddress, r.ReleaseOnly, r.AcceptHolder, r.ObservedHolder)
 		}
 		fmt.Fprintf(fp, "cloud resolve %s|%d|%s|%s\n", r.Receipt, r.Version, strings.Join(r.Delete, ","), strings.Join(r.Shown, ","))
 	}
@@ -6108,6 +6108,9 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		by = By{Actor: c.Actor, Via: c.ProposedVia}
 	}
 	progress := newProgress(plan, items)
+	// A resumed removal needs the actual approval, even if the verdict
+	// changed between review and commit. Never infer it from a gap alone.
+	progress.AcceptedFleetOutage = plan.Removes != nil && by.AcceptsFleetOutage
 	record, err := json.Marshal(progress)
 	if err != nil {
 		return nil, err
@@ -7012,6 +7015,11 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		switch {
 		case cloudKind(it.ref.Kind) && e.cloud != nil:
 			edit := cloudEditOf(it, r.plan.Removes, r.plan.CloudResolve)
+			if edit.RemovedServer != "" && progress.AcceptedFleetOutage && r.asked != nil && r.asked.plan != nil {
+				// Only a committed, reviewed IPv4 outage on this domain permits
+				// detaching its last holder. The original plan survives a restart.
+				edit.AcceptedOutage = r.asked.plan.FleetOutage.includesIPv4Gap(edit.Ref.Name)
+			}
 			err = e.cloud.ApplyCloud(callCtx, c, edit, step)
 		case !cloudKind(it.ref.Kind) && e.publisher != nil:
 			said, err = e.publisher.Apply(callCtx, c.ID, route, step)

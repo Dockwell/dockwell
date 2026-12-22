@@ -31,7 +31,7 @@ func TestHistoricalEntryPermitsRouteAndDNSMove(t *testing.T) {
 			if err := db.View(ctx, func(tx *store.Tx) error {
 				route := &spec.Route{Domain: domain}
 				err := checkEntryRoute(ctx, tx, revision.PublishRoute{Before: route, After: route, PreviousServers: []string{"old"}, Servers: []string{"new"}})
-				if (err != nil) != active {
+				if (err != nil) != active || active && !strings.Contains(err.Error(), "Servers page") {
 					t.Fatalf("%s route: %v", state, err)
 				}
 				blocks, err := BlockingCloudEntryStates(ctx, tx)

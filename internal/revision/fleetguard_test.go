@@ -4,6 +4,7 @@ package revision
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -535,5 +536,27 @@ func TestARelabelReachesTheGuard(t *testing.T) {
 	}
 	if len(fleetEdits([]item{it})) == 0 {
 		t.Error("taking a server out of a pool never reaches the guard")
+	}
+}
+
+func TestAcceptedEntryOutageIsScopedToDomainAndIPv4(t *testing.T) {
+	const domain = "shop.example.com"
+	for _, accepted := range []bool{false, true} {
+		b, err := json.Marshal(Progress{AcceptedFleetOutage: accepted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		progress, err := decodeProgress(b)
+		if err != nil || resumed(progress, &Plan{}, nil, time.Now()).AcceptedFleetOutage != accepted {
+			t.Fatal(progress, err)
+		}
+	}
+	for _, out := range []*FleetOutage{nil, {}, {Gaps: []FleetGap{{Domain: domain, Family: 6}, {Domain: "elsewhere.example.com", Family: 4}}}} {
+		if out.includesIPv4Gap(domain) {
+			t.Fatal("unreviewed IPv4 outage", out)
+		}
+	}
+	if !(&FleetOutage{Gaps: []FleetGap{{Domain: domain, Family: 4}}}).includesIPv4Gap(domain) {
+		t.Fatal("reviewed IPv4 outage ignored")
 	}
 }

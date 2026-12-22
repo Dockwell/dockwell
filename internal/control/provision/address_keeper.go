@@ -107,7 +107,17 @@ func (m *Manager) reconcileAddress(ctx context.Context, a store.CloudAsset) {
 		}
 		return
 	}
-	if a.State != stateReady || m.heldAfterRestore(ctx, a) != nil {
+	switch a.State {
+	case stateReady:
+		if m.heldAfterRestore(ctx, a) != nil {
+			return
+		}
+	case stateConfirming:
+		if a.ProviderKey == "" {
+			return // The lost-create search confirms its named candidates.
+		}
+	case stateSwitching:
+	default:
 		return
 	}
 	claim := make(chan struct{})
@@ -117,7 +127,30 @@ func (m *Manager) reconcileAddress(ctx context.Context, a store.CloudAsset) {
 	defer func() { m.entryOperations.Delete(a.ResourceID); close(claim) }()
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	if err := m.keepAddress(ctx, a, "", false); err != nil && ctx.Err() == nil {
+	if a.State == stateSwitching {
+		if a.ExpiresAt.IsZero() {
+			a.ExpiresAt = a.AttemptedAt.Add(operationTimeout)
+		}
+		if !time.Now().Before(a.ExpiresAt) {
+			// DNS may already have changed. Only a person may resolve this.
+			a.State, a.FailedAt = stateReview, time.Now()
+			if err := m.saveAddress(ctx, &a); err != nil {
+				m.log().WarnContext(ctx, "could not record interrupted reserved IP cutover", "error", err)
+			}
+		}
+		return
+	}
+	if a.State == stateConfirming {
+		_, _, p, err := m.addressClient(ctx, a.Account)
+		if err == nil && confirmDeleted(ctx, p, a.ProviderKey) == nil {
+			a.State = stateClosed
+			if err := m.finishAddress(ctx, a, store.Change{ID: a.ChangeID}, "cloud_entry.delete"); err == nil {
+				_ = m.addressAlert(ctx, a, "", "")
+			}
+		}
+		return
+	}
+	if err := m.keepAddress(ctx, a, "", false, false); err != nil && ctx.Err() == nil {
 		m.log().WarnContext(ctx, "could not check the DigitalOcean reserved IP", "domain", a.Name, "error", err)
 	}
 }
@@ -166,7 +199,7 @@ func (m *Manager) noHolder(ctx context.Context, a store.CloudAsset) error {
 
 // keepAddress is level triggered. The chosen destination lives only on this
 // stack. After a crash a different nonempty holder always requires review.
-func (m *Manager) keepAddress(ctx context.Context, a store.CloudAsset, leaving string, compromised bool) error {
+func (m *Manager) keepAddress(ctx context.Context, a store.CloudAsset, leaving string, compromised, acceptedOutage bool) error {
 	if a.State != stateReady {
 		return nil
 	}
@@ -213,9 +246,13 @@ func (m *Manager) keepAddress(ctx context.Context, a store.CloudAsset, leaving s
 			return err
 		}
 	}
+	mustDetach := compromised || acceptedOutage && holder != "" && holder == leaving
 	targets, err := m.addressTargets(ctx, a, s.GetPool(), true)
-	if err != nil && !compromised {
+	if err != nil && !mustDetach {
 		return m.addressProblem(ctx, a, err)
+	}
+	if err != nil {
+		targets = nil
 	}
 	if retainsAddress(targets, holder, leaving, compromised) {
 		return m.addressAlert(ctx, a, "", "")
@@ -235,12 +272,15 @@ func (m *Manager) keepAddress(ctx context.Context, a store.CloudAsset, leaving s
 		return m.addressProblem(ctx, a, errHolder)
 	}
 	room, roomErr := p.Room(ctx, a.Location)
-	if roomErr != nil && !compromised {
-		return errors.Join(roomErr, m.noHolder(ctx, a))
+	if roomErr != nil {
+		if !mustDetach {
+			return errors.Join(roomErr, m.noHolder(ctx, a))
+		}
+		room = AddressRoom{}
 	}
 	targets = slices.DeleteFunc(targets, func(t Target) bool { return t.ServerID == leaving })
 	next := replacement(targets, room, holder, time.Now())
-	if next.ServerID == "" && (!compromised || holder == "") {
+	if next.ServerID == "" && (!mustDetach || holder == "") {
 		return m.noHolder(ctx, a)
 	}
 	if _, err := m.entrySpec(ctx, a.ResourceID); err != nil {
@@ -250,7 +290,10 @@ func (m *Manager) keepAddress(ctx context.Context, a store.CloudAsset, leaving s
 		return err
 	}
 	if next.ServerID != "" && !next.ProvenUntil.After(time.Now()) {
-		return m.noHolder(ctx, a)
+		if !mustDetach {
+			return m.noHolder(ctx, a)
+		}
+		next = Target{}
 	}
 	var action string
 	if next.ServerID != "" {
@@ -309,7 +352,7 @@ func (m *Manager) probeAddress(ctx context.Context, a store.CloudAsset) error {
 // Traffic path's Check again re-reads only. It can clear review only on
 // the prior holder, never on a new holder or a conflicting claim.
 func (m *Manager) addressTraffic(ctx context.Context, row store.Resource, a store.CloudAsset) (*api.CloudTrafficEntry, error) {
-	out := &api.CloudTrafficEntry{Provider: DigitalOcean, Name: a.Marker, Location: a.Location, FloatingIp: true, RemovalPending: row.Spec == nil, CleanupNeeded: a.State == stateCleanup, NeedsReview: a.State == stateReview}
+	out := &api.CloudTrafficEntry{Provider: DigitalOcean, Name: a.Marker, Location: a.Location, FloatingIp: true, RemovalPending: row.Spec == nil, CleanupNeeded: a.State == stateCleanup || a.State == stateConfirming, NeedsReview: a.State == stateReview}
 	s := &spec.FleetEntry{}
 	if row.Spec != nil {
 		if err := proto.Unmarshal(row.Spec, s); err != nil {
@@ -322,7 +365,11 @@ func (m *Manager) addressTraffic(ctx context.Context, row store.Resource, a stor
 	}
 	if _, checking := m.probingAddress.Load(a.ResourceID); checking {
 		out.Holder = a.Configured
-		out.StateReason = "Moving to " + a.Configured
+		out.StateReason = "moving"
+		return out, nil
+	}
+	if a.State == stateConfirming || a.State == stateDeleting {
+		out.StateReason = "deleting"
 		return out, nil
 	}
 	if a.State != stateReady && a.State != stateReview {
@@ -337,10 +384,14 @@ func (m *Manager) addressTraffic(ctx context.Context, row store.Resource, a stor
 		if errors.Is(err, errHolder) || errors.Is(err, ErrMissing) {
 			m.reviewObservation(ctx, a, err)
 			out.NeedsReview = true
-			out.StateReason = a.ProviderKey + " disappeared or moved at DigitalOcean without Dockwell."
+			out.StateReason = "ownership"
 		} else {
-			out.StateReason = "Dockwell can't read where " + a.ProviderKey + " is."
+			out.StateReason = "unreadable"
 		}
+		return out, nil
+	}
+	if a.InterruptedCutover() {
+		out.StateReason = "cutover"
 		return out, nil
 	}
 	out.Holder = holder
@@ -358,12 +409,12 @@ func (m *Manager) addressTraffic(ctx context.Context, row store.Resource, a stor
 	case out.NeedsReview || holder != "" && holder != a.Configured:
 		m.reviewObservation(ctx, a, errHolder)
 		out.NeedsReview = true
-		out.StateReason = a.ProviderKey + " moved at DigitalOcean without Dockwell."
+		out.StateReason = "ownership"
 		if !m.acceptable(ctx, a, holder) {
 			out.Holder = ""
 		}
 	case holder == "":
-		out.StateReason = "No server here can take " + a.ProviderKey + "."
+		out.StateReason = "unassigned"
 	}
 	return out, nil
 }
@@ -386,7 +437,7 @@ func (m *Manager) reviewObservation(ctx context.Context, a store.CloudAsset, err
 
 func (m *Manager) acceptable(ctx context.Context, a store.CloudAsset, holder string) bool {
 	s, err := m.entrySpec(ctx, a.ResourceID)
-	if err != nil || a.IPv4 == "" || holder == "" || m.uncontested(ctx, a) != nil {
+	if err != nil || a.InterruptedCutover() || a.IPv4 == "" || holder == "" || m.uncontested(ctx, a) != nil {
 		return false
 	}
 	targets, err := m.addressTargets(ctx, a, s.GetPool(), false)

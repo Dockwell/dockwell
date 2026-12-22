@@ -795,6 +795,9 @@ func checkEntryRoute(ctx context.Context, tx *store.Tx, r revision.PublishRoute)
 		return nil
 	}
 	if entries[entry].Provider == cloud.DigitalOcean {
+		if entries[entry].State != "ready" {
+			return fmt.Errorf("%s has a reserved IP at DigitalOcean that needs review. Review it on the Servers page before changing the route or its servers", domain)
+		}
 		return fmt.Errorf("%s uses a reserved IP at DigitalOcean. Remove it in Traffic path before changing the route or its servers", domain)
 	}
 	if r.Before == nil {

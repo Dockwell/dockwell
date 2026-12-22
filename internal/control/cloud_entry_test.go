@@ -9,7 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	api "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/control/fleet"
 	"github.com/dockwell/dockwell/internal/control/fleetguard"
 	"github.com/dockwell/dockwell/internal/control/provision"
 	"github.com/dockwell/dockwell/internal/store"
@@ -69,6 +72,24 @@ func TestReservedIPTargetsRequireReceiptAndFreshProof(t *testing.T) {
 		}
 	}
 	check(1, true)
+	checkDown := func(want bool) {
+		t.Helper()
+		got, err := r.AddressTargets(ctx, domain, "web", "fra1", "team", true)
+		if err != nil || len(got) != 1 || got[0].Failed != want || !got[0].ProvenUntil.IsZero() {
+			t.Fatalf("unreachable target: %+v %v, want failed=%t", got, err, want)
+		}
+	}
+	first.Connection, second.Connection = api.Connection_CONNECTION_UNREACHABLE, api.Connection_CONNECTION_CONNECTED
+	first.LastSeenTime = timestamppb.Now()
+	checkDown(false)
+	first.Connection = api.Connection_CONNECTION_CONNECTED
+	check(1, true)
+	first.Connection = api.Connection_CONNECTION_UNREACHABLE
+	first.LastSeenTime = timestamppb.New(time.Now().Add(-fleet.DownAfter - time.Second))
+	checkDown(true)
+	second.Connection = api.Connection_CONNECTION_UNREACHABLE
+	checkDown(false)
+	first.Connection, second.Connection = api.Connection_CONNECTION_CONNECTED, api.Connection_CONNECTION_CONNECTED
 	statuses.serve(ms.env, name, false, ms.server, ms.second)
 	check(1, false)
 	first.Cordoned = true

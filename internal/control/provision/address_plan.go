@@ -22,8 +22,9 @@ import (
 )
 
 const (
-	stateReview   = "review"
-	stateReleased = "released"
+	stateReview     = "review"
+	stateConfirming = "confirming"
+	stateReleased   = "released"
 	// DigitalOcean Reserved IPs, Pricing, verified 2026-12-10 (ADR 0148).
 	reservedIPPrice = "DigitalOcean lists a reserved IP as free while it's assigned to a Droplet, and $5.00 a month while it isn't. It's billed until Dockwell deletes it."
 	addressRisk     = "DigitalOcean gives a reserved IP no name or tag. If it's deleted outside Dockwell and the same address is reserved again in this account, Dockwell can't tell them apart."
@@ -88,7 +89,7 @@ func (m *Manager) planAddress(ctx context.Context, r *api.PlanFleetEntryRequest,
 	}
 	if r.GetRemove() || r.GetAcceptHolder() != "" {
 		row, a, err := m.namedAsset(ctx, cloud.EntryKind, ref.Name)
-		if err != nil || a.Provider != DigitalOcean || a.State == stateUnsure || a.State == stateDeleting || a.State == stateCreating {
+		if err != nil || a.Provider != DigitalOcean || a.State == stateUnsure || a.State == stateDeleting || a.State == stateConfirming || a.State == stateCreating {
 			return nil, fault.New(revision.ErrInvalid, "review the reserved IP on the Servers page first")
 		}
 		edit := revision.Edit{Ref: ref, Base: row.Revision}
@@ -96,20 +97,27 @@ func (m *Manager) planAddress(ctx context.Context, r *api.PlanFleetEntryRequest,
 		summary := "Use servers' own records for " + a.Name
 		reason := "reserved_ip_delete"
 		words := "Restore healthy direct records, wait 60 s for cached lookups, then unassign and delete " + a.ProviderKey + " at DigitalOcean."
-		if review.RemoveAddress && !review.KeepAddress {
+		if review.RemoveAddress {
 			_, _, client, err := m.addressClient(ctx, a.Account)
 			if err != nil {
 				return nil, err
 			}
-			_, holder, err := m.readAddress(ctx, client, a)
+			holder, releaseOnly, err := m.removalHolder(ctx, client, a)
 			if err != nil {
+				return nil, fault.New(revision.ErrInvalid, "Dockwell can't read %s at DigitalOcean. Check again before removing it", a.ProviderKey)
+			}
+			if releaseOnly && !review.KeepAddress {
 				return nil, fault.New(revision.ErrInvalid, "Dockwell can't verify %s. Keep it at DigitalOcean instead", a.ProviderKey)
 			}
-			review.ObservedHolder = holder
+			review.ObservedHolder, review.ReleaseOnly = holder, releaseOnly
 		}
 		if review.KeepAddress {
 			reason = "reserved_ip_keep"
-			words = fmt.Sprintf("Restore healthy direct records and wait 60 s. %s stays at DigitalOcean. It's billed $5.00 a month while it isn't assigned to a Droplet.", a.ProviderKey)
+			words = fmt.Sprintf("Restore healthy direct records and wait 60 s. Unassign %s and keep it at DigitalOcean. DigitalOcean lists $5.00 a month while unassigned.", a.ProviderKey)
+			if review.ReleaseOnly {
+				reason = "reserved_ip_release"
+				words = fmt.Sprintf("Stop managing %s without changing it at DigitalOcean. DigitalOcean lists $5.00 a month while unassigned.", a.ProviderKey)
+			}
 		}
 		if review.AcceptHolder != "" {
 			s := &spec.FleetEntry{}

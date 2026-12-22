@@ -7,9 +7,11 @@ import (
 	"crypto/x509"
 	"errors"
 	"slices"
+	"time"
 
 	api "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/agentapi"
+	"github.com/dockwell/dockwell/internal/control/fleet"
 	"github.com/dockwell/dockwell/internal/control/fleetguard"
 	"github.com/dockwell/dockwell/internal/control/fleetingress"
 	"github.com/dockwell/dockwell/internal/control/provision"
@@ -20,6 +22,7 @@ import (
 )
 
 type cloudEntryRoutes struct {
+	started time.Time
 	db      *store.DB
 	secrets *secrets.Keeper
 	records *fleetingress.Records
@@ -79,7 +82,10 @@ func (r *cloudEntryRoutes) targets(ctx context.Context, domain, pool, location s
 		return nil, err
 	}
 	var out []provision.Target
-	for _, server := range r.servers() {
+	servers := r.servers()
+	// Loss of every stream at once is no evidence about any one host.
+	connected := slices.ContainsFunc(servers, func(s *api.Server) bool { return s.GetConnection() == api.Connection_CONNECTION_CONNECTED })
+	for _, server := range servers {
 		id := server.GetId()
 		if leaving[id] || server.GetLabels()["pool"] != pool || server.GetCordoned() || server.GetDrainChangeId() != "" ||
 			slices.ContainsFunc(plans, func(plan fleetingress.Route) bool { return !slices.Contains(plan.Ingress, id) }) {
@@ -96,8 +102,14 @@ func (r *cloudEntryRoutes) targets(ctx context.Context, domain, pool, location s
 		}
 		a := assets[i]
 		if account != "" {
-			t := provision.Target{ServerID: id, Droplet: a.ProviderClaim, Failed: server.GetConnection() == api.Connection_CONNECTION_UNREACHABLE || r.records.IPv4Failed(id, domain)}
-			if proof && r.guard != nil && !t.Failed {
+			unreachable := server.GetConnection() == api.Connection_CONNECTION_UNREACHABLE
+			quiet := r.started
+			if seen := server.GetLastSeenTime(); seen != nil && seen.AsTime().After(quiet) {
+				quiet = seen.AsTime()
+			}
+			down := unreachable && connected && !quiet.IsZero() && time.Since(quiet) >= fleet.DownAfter
+			t := provision.Target{ServerID: id, Droplet: a.ProviderClaim, Failed: down || r.records.IPv4Failed(id, domain)}
+			if proof && r.guard != nil && !t.Failed && !unreachable {
 				t.ProvenUntil = r.guard.EntryProof(ctx, id, domain, plans)
 			}
 			out = append(out, t)

@@ -1,6 +1,7 @@
 # 0148. Fleet entries at DigitalOcean and Vultr
 
 - Status: Proposed
+- Amended 2026-12-21 after the slice 1 implementation review. Ownership is per account, so the unique claim includes the provider account and a collision never reopens an archived receipt.
 - Date: 2026-12-21
 - Amended: 2026-12-21, slice 1: cites the reserved IP read, action read and list responses in DigitalOcean’s OpenAPI.
 - Revised: 2026-12-21, after review round 1, by the lead's decisions. The keeper reads where the address is and acts on that alone, each tick, with nothing remembered between ticks. At DigitalOcean a move is a direct reassignment, which DigitalOcean documents. An address found unassigned is a state the keeper fills. A target must have room for the address, which the guard checks. A lost create also searches the region's unassigned addresses. Retiring an entry at its provider is apart from clearing its servers. An address that disappears, or moves without Dockwell moving it, waits for a review. Vultr waits for a documented sign that an address is detached. The findings and their answers are in Review, at the end.
@@ -122,7 +123,7 @@ A reserved IP maps onto ADR 0125's floating entry:
 | The last read's holder failed (below) or no longer eligible, or no holder at all | Assigns the address to a target that is eligible, free and proven: two healthy looks within `ProvenFor`, and a verified upstream for each route from a fresh status. With none, it writes nothing and alerts |
 
 - **Only the keeper moves the address, and only on this pass.** After its own `assign`, the keeper accepts a read that shows the target it chose, in the same pass, and records it as the last read. Any other change of holder between two reads goes to review: a person moved it, or the read can't be explained. That includes a move between two Droplets Dockwell made, and a move the keeper sent before a crash and didn't read back. A crash costs a review, never a guess.
-- **A holder loses the address only on a confirmed failure.** Failed means ADR 0120's three bad looks in a row at the holder, or the server is offline, compromised, or no longer eligible after a committed change. A holder whose proof is merely old or unknown keeps the address. Lost proof alone never moves it. A replacement still needs fresh proof, so the address moves only from a server shown failing to one shown serving.
+- **A holder loses the address only on a confirmed failure.** Failed means ADR 0120's three bad looks in a row at the holder, or the server is offline past the fleet’s `DownAfter` bound, compromised, or no longer eligible after a committed change. Losing every agent stream together is insufficient evidence of a host failure. A holder whose proof is merely old or unknown keeps the address. Lost proof alone never moves it. A replacement still needs fresh proof, so the address moves only from a server shown failing to one shown serving.
 
 - **An entry being removed is the removal's.** The keeper passes over an entry whose removal has committed (its spec cleared), as main's keeper reads only `ready` entries, so an address the removal has unassigned isn't filled again.
 - **An unassigned address is a state, not a half-done move.** The keeper fills it from what it reads on that pass, as it would replace a failed holder. Nothing about an earlier pass carries over, so a crash or a failed action leaves nothing to finish.
@@ -130,7 +131,7 @@ A reserved IP maps onto ADR 0125's floating entry:
 - **A move is one reassignment.** At DigitalOcean the keeper sends `assign` with the new Droplet, as DigitalOcean documents for reassigning, follows the action, and reads the address again. That read, not the action's answer, says where the address is. It never unassigns to move.
 - **Room is read just before the move.** One entry per account and region (section 1) means no other entry of Dockwell's wants the same target. Something outside Dockwell still can, so the keeper reads the three lists again just before its `assign`, and DigitalOcean refuses a second address on a Droplet in any case. The next read decides.
 - **Failover is the keeper's, and a change that takes the holder away is the guard's.** As ADR 0147 section 4 has it, failover is not a change the guard sees. A drain, a cordon, a removal or a `pool` relabel of the holder is judged by the guard (section 4). Once the change commits, the keeper reads a holder that's no longer eligible, which counts as failed, and moves the address on its next pass.
-- **A compromised holder loses the address at once,** as ADR 0125's compromised targets leave the entry on revocation. The keeper reassigns it to a free proven target in the same pass, or unassigns it when there's none, so the compromised server receives nothing more. ADR 0147 never refuses that removal, and its plan states the outage.
+- **A compromised holder loses the address at once,** as ADR 0125's compromised targets leave the entry on revocation. The keeper reassigns it to a free proven target in the same pass, or unassigns it when there's none, so the compromised server receives nothing more. ADR 0147 never refuses that removal, and its plan states the outage. Removing the last holder with **Stop serving anyway** also unassigns when the reviewed outage includes this domain’s IPv4 family and no replacement can take it.
 
 ### 3. Receipts and ownership
 
@@ -141,12 +142,12 @@ ADR 0146's rules hold for an entry, with an entry's own claim:
 - **Claims are unique.** Migration `0097_cloud_entry_claims.sql` adds, exactly:
 
   ```sql
-  CREATE UNIQUE INDEX cloud_assets_entry_claim ON cloud_assets (provider, provider_claim)
+  CREATE UNIQUE INDEX cloud_assets_entry_claim ON cloud_assets (provider, account, provider_claim)
     WHERE kind = 'fleet.entry' AND provider_claim <> '';
   ```
 
   Hetzner's entries keep `provider_id` and an empty claim, so they're outside it. A receipt that becomes `closed` or `released` (below) clears its claim and keeps `provider_key` for display. A `retired` receipt keeps its claim, as ADR 0146's do.
-  - **One receipt never takes another's claim,** as ADR 0146 has it. DigitalOcean can give an address it deleted to a later create, and the answer may name an address that a `retired` or open receipt still claims. The new receipt then records the `ip` as its `provider_key` without a claim, and both receipts go to `review`. Neither is acted on until a person resolves them, as the older one may still be billed somewhere Dockwell can't see.
+  - **One receipt never takes another's claim,** as ADR 0146 has it. DigitalOcean can give an address it deleted to a later create, and the answer may name an address that a `retired` or open receipt still claims. Within one account the new receipt records the `ip` as its `provider_key` without a claim and goes to `review`. An open prior receipt goes to `review` too. An archived receipt keeps its historical state, key and claim. Servers links to the review for each open receipt. A released address is excluded from later lost-create searches.
 - **Nothing else makes an address Dockwell's.** An address that happens to be on a recorded server, or an unassigned one in the right region, never does.
 - **A create whose answer is lost** goes `unsure`, is never sent again, and stays open until an admin resolves it. The assign action may have failed after the address was made, so its candidates are every reserved IP the account lists in the region that is either:
   - assigned to the Droplet the create named; or
@@ -171,7 +172,7 @@ ADR 0146's rules hold for an entry, with an entry's own claim:
 1. restore healthy direct records;
 2. wait 60 s for cached lookups;
 3. then either **delete the address** (the default): unassign, read it back unassigned, and delete by `ip` after the fresh read;
-4. or **keep it at DigitalOcean** (`keep_address`): stop managing it without writing to it. The receipt closes as `released`, the address stays, and the plan says it's still billed while unassigned: "203.0.113.10 stays at DigitalOcean. It's billed $5.00 a month while it isn't assigned to a Droplet."
+4. or **keep it at DigitalOcean** (`keep_address`): unassign it after a fresh, pinned read of an owned holder and confirm the address is vacant before closing as `released`. If the address is missing, foreign or unclaimed due to a collision, only release is available and Dockwell sends no provider write. A locked or unreadable address waits. The plan states DigitalOcean’s listed $5.00 monthly cost while unassigned.
 
 A Droplet that holds an entry's address is never deleted at its provider until a read shows the address off it. DigitalOcean doesn't document what happens to an assigned reserved IP when its Droplet is deleted.
 
@@ -236,6 +237,7 @@ Its family stays protected and unproven, so a change the guard looks at on that 
 ### 6. Failure and money
 
 - **A partial create.** The create answered, but its assign action `errored`. The address may exist unassigned, billed $5.00 a month. The read by recorded `ip` decides: unassigned, it's deleted as setup cleanup. A cleanup that can't finish leaves the receipt in `cleanup` with **Review deletion** and `CONDITION_CLOUD_NEEDS_REVIEW`.
+- **Interrupted operations.** An entry still in `switching` after `operationTimeout` goes to `review` and alerts immediately through `CONDITION_CLOUD_NEEDS_REVIEW`. Dockwell never resumes the DNS cutover. After a documented DELETE response of `204` the receipt records `confirming` before the final read. A later `404` under the same account confirms deletion even after a restart. Only the confirmation read is retried.
 - **Async actions.** A DigitalOcean action is followed to `completed` or `errored` within `operationTimeout` (2 minutes). Either way, the read afterwards decides, and the next pass starts from that read.
 - **An assignment that never settles.** While the address reads `locked`, or reads fail, the keeper writes nothing. After 20 minutes the entry's health alert fires, with the reason and **Check again**.
 - **The HTTPS look through the address.** The create's last step, and every move, ends with the control plane's look at the reserved IP with the domain's name. Until two looks pass, Traffic path shows the entry as moving.
@@ -263,7 +265,7 @@ Within `design/system/README.md`'s text budget:
 Fields added to existing messages take 830 to 839. They're free on main at `be322fbad` and on every open `t3/` branch; 820 to 827 are ADR 0147's on `t3/0147-guard`.
 
 - `change.proto`: `PlanFleetEntryRequest.provider` 830, where empty is Hetzner, as every client sends now; `PlanFleetEntryRequest.keep_address` 831, with `remove`, to stop managing the address without deleting it; `PlanFleetEntryRequest.accept_holder` 832, a server ID, to keep a holder found in review (section 3).
-- `domain.proto`: `CloudTrafficEntry.holder` 830 (server ID), `CloudTrafficEntry.state_reason` 831 (the state's words, empty when the holder is proven) and `CloudTrafficEntry.needs_review` 832.
+- `domain.proto`: `CloudTrafficEntry.holder` 830 (server ID), `CloudTrafficEntry.state_reason` 831 (a stable code such as `moving`, `unreadable`, `ownership`, `unassigned`, `cutover` or `deleting`, empty when the holder is proven) and `CloudTrafficEntry.needs_review` 832.
 - `server.proto`: `UnresolvedCloudCreate.domain` 830, the fleet domain of an entry's create, empty for a server's; `CloudCandidate.holder` 831, the server a candidate address is assigned to, empty when it's unassigned.
 - `server.proto`: `ListCloudReviewResponse.entries` 830 (repeated `CloudTrafficEntry`, with the fleet domain in `name`) lists managed entries for install admins, so Traffic path can exclude occupied regions and Integrations can show held entries.
 - `fleetguard.Entry` gains `Provider`, `Location`, `Holder` and `Free`, in Go only.
@@ -307,7 +309,7 @@ Slice 1 ships after ADR 0147's slice 1, as both read `fleetguard.Entry`.
     - a `404`, and an address on a Droplet Dockwell didn't make: `review`, nothing written, the alert at once;
     - the address moved by someone else between two Droplets Dockwell made: `review`, and a crash between the keeper's `assign` and its read: `review` too;
     - **Check again** clearing it only when the address is back on the last read's holder, and **Keep it on web-3** refused at commit when the holder changed;
-    - a create answer naming an address a `retired` or open receipt claims: no claim taken, both in `review`.
+    - a create answer naming an address a `retired` or open receipt claims: no claim taken, only open receipts in `review`.
   - **The guard:**
     - a drain of the holder passing with a free proven target and its move line, and refused when the only other target holds another address;
     - a second entry in an account and region refused at plan and at commit, and allowed in another region or after the first is historical;
@@ -427,4 +429,4 @@ The re-check, on `66473efb0`, found H1, H3, H4, M1, M3 and L1 answered, H2 and M
 | **R4. (Medium)** A move between two Droplets Dockwell made was accepted | By rule | Only the keeper's own move on this pass is accepted. Any other change of holder between two reads goes to `review`, with **Keep it on web-3** as a reviewed plan (sections 2, 3) |
 | **R5. (Medium)** Flapping: a holder whose proof lapsed could lose the address | By rule | A holder loses it only on a confirmed failure: three bad looks, offline, compromised, or no longer eligible. A replacement still needs fresh proof (section 2) |
 | **R6. (Low)** "Never billed unassigned" overstated the create | By correction | Removed. The create asks for the assignment, which can fail and is cleaned up (sections 1, 3, Alternatives) |
-| **R7.** A create answer naming a claimed address took the other receipt's claim | By rule | One receipt never takes another's claim, as ADR 0146 has it. Both go to `review` (section 3) |
+| **R7.** A create answer naming a claimed address took the other receipt's claim | By rule | One receipt never takes another's claim, as ADR 0146 has it. Only open receipts go to `review` (section 3) |

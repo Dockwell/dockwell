@@ -28,6 +28,8 @@ type CloudEdit struct {
 	// RemovedServer is the server this change takes out of the fleet.
 	RemovedServer string
 	Compromised   bool
+	// AcceptedOutage applies only to this domain’s reviewed IPv4 gap.
+	AcceptedOutage bool
 	// Resolve is set on the cloud server whose lost create the change resolves
 	// (ADR 0146).
 	Resolve *CloudResolve
@@ -41,6 +43,7 @@ type CloudResolve struct {
 	// Entry pins the reviewed choice for an address. It carries no failover destination.
 	Entry          bool     `json:",omitempty"`
 	KeepAddress    bool     `json:",omitempty"`
+	ReleaseOnly    bool     `json:",omitempty"`
 	ObservedHolder string   `json:",omitempty"`
 	AcceptHolder   string   `json:",omitempty"`
 	RemoveAddress  bool     `json:",omitempty"`
@@ -105,6 +108,12 @@ func cloudEditOf(it *item, removes *Removal, resolve *CloudResolve) CloudEdit {
 		edit.Resolve = resolve
 	}
 	return edit
+}
+
+func (o *FleetOutage) includesIPv4Gap(domain string) bool {
+	return o != nil && slices.ContainsFunc(o.Gaps, func(g FleetGap) bool {
+		return g.Family == 4 && strings.EqualFold(g.Domain, domain)
+	})
 }
 
 func cloudStepOrder(step *resource.Step, removing bool) int {

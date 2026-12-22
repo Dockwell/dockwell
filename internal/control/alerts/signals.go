@@ -1370,10 +1370,18 @@ func (s *signals) cloudNeedsReview(ctx context.Context) ([]finding, error) {
 			at = "Vultr"
 		}
 		if a.Kind == "fleet.entry" && !store.HistoricalEntry(a.State) {
+			if a.InterruptedCutover() {
+				out = append(out, finding{
+					thing: "cloud:" + a.ResourceID, verdict: holds, since: a.FailedAt, immediate: true,
+					title: a.Name + "'s reserved IP cutover needs review", detail: "Dockwell stopped while switching DNS. Check the reserved IP in Traffic path.",
+					subjectID: a.ResourceID, subjectName: a.Name, path: "/domains",
+				})
+				continue
+			}
 			since := a.FailedAt
 			if a.State == "unsure" {
 				since = a.AttemptedAt
-			} else if a.State != "cleanup" && a.State != "deleting" {
+			} else if a.State != "cleanup" && a.State != "deleting" && a.State != "confirming" {
 				continue
 			}
 			if since.IsZero() {

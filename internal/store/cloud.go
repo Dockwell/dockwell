@@ -179,6 +179,12 @@ func (a CloudAsset) EntryPublishes() bool {
 	return a.Kind == "fleet.entry" && !HistoricalEntry(a.State) && (a.State == "ready" || a.State == "switching" || a.State == "review" && a.ProviderClaim != "" && a.IPv4 != "")
 }
 
+// InterruptedCutover reports a reserved IP whose DNS switch timed out.
+// A successful switch clears its deadline. A completed drain clears IPv4.
+func (a CloudAsset) InterruptedCutover() bool {
+	return a.Kind == "fleet.entry" && a.Provider == "digitalocean" && a.State == "review" && !a.ExpiresAt.IsZero() && a.IPv4 != ""
+}
+
 // HistoricalEntry is the single boundary between managed fleet entries and
 // billing history, including Hetzner's deleted entries (ADR 0148).
 func HistoricalEntry(state string) bool {

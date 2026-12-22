@@ -25,9 +25,13 @@ func (m *Manager) candidates(ctx context.Context, p Addresses, a store.CloudAsse
 	if err != nil {
 		return nil, err
 	}
+	entries, err := m.entries(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var out []*api.CloudCandidate
 	for _, ip := range list {
-		if ip.Region != a.Location {
+		if ip.Region != a.Location || recordedIP(entries, a.Account, ip.IP) != nil {
 			continue
 		}
 		holder, err := m.serverFor(ctx, a, ip.Droplet)
@@ -42,19 +46,28 @@ func (m *Manager) candidates(ctx context.Context, p Addresses, a store.CloudAsse
 	return out, nil
 }
 
-func (m *Manager) unclaimedIP(ctx context.Context, ip string) error {
-	return m.DB.View(ctx, func(tx *store.Tx) error { return unclaimedIPIn(ctx, tx, ip) })
+func (m *Manager) unclaimedIP(ctx context.Context, account, ip string) error {
+	return m.DB.View(ctx, func(tx *store.Tx) error { return unclaimedIPIn(ctx, tx, account, ip) })
 }
 
-func unclaimedIPIn(ctx context.Context, tx *store.Tx, ip string) error {
+func unclaimedIPIn(ctx context.Context, tx *store.Tx, account, ip string) error {
 	all, err := tx.CloudAssets(ctx, string(cloud.EntryKind))
 	if err != nil {
 		return err
 	}
+	if a := recordedIP(all, account, ip); a != nil {
+		return fault.New(revision.ErrStale, "%s is already recorded for %s. Review that receipt first", ip, a.Name)
+	}
+	return nil
+}
+
+// Released addresses are deliberately kept. A subsequent lost create cannot
+// make one of them a deletion candidate, even though its claim was cleared.
+func recordedIP(all []store.CloudAsset, account, ip string) *store.CloudAsset {
 	for i := range all {
-		a := all[i]
-		if a.Provider == DigitalOcean && (a.ProviderClaim == ip || a.ProviderKey == ip && !store.HistoricalEntry(a.State)) {
-			return fault.New(revision.ErrStale, "%s is already recorded for %s. Review that receipt first", ip, a.Name)
+		a := &all[i]
+		if a.Provider == DigitalOcean && a.Account == account && (a.ProviderClaim == ip || a.ProviderKey == ip && !a.EntryClosed()) {
+			return a
 		}
 	}
 	return nil
@@ -88,7 +101,7 @@ func (m *Manager) planLostAddress(ctx context.Context, row store.Resource, a sto
 		if !slices.Contains(shown, ip) {
 			return nil, fault.New(revision.ErrInvalid, "choose an address from this receipt's candidates")
 		}
-		if err := m.unclaimedIP(ctx, ip); err != nil {
+		if err := m.unclaimedIP(ctx, a.Account, ip); err != nil {
 			return nil, err
 		}
 		notes = append(notes, revision.Note{Ref: ref, Message: "Unassign and delete " + ip + " at DigitalOcean. Check that it is the address you mean."})
@@ -104,39 +117,50 @@ func (m *Manager) planLostAddress(ctx context.Context, row store.Resource, a sto
 	return m.Engine.Propose(ctx, revision.Proposal{Actor: by.Actor, Via: by.Via, Summary: "Resolve the reserved IP create for " + a.Name, Edits: []revision.Edit{{Ref: ref, Base: row.Revision}}, Notes: notes, CloudResolve: &revision.CloudResolve{Entry: true, Receipt: a.ResourceID, Version: a.Version, Shown: shown, Delete: union(deletes)}})
 }
 
+// A missing or disputed address can be released without a provider write.
+// A locked address or a failed read must wait for a fresh observation.
+func (m *Manager) removalHolder(ctx context.Context, p Addresses, a store.CloudAsset) (string, bool, error) {
+	_, holder, err := m.readAddress(ctx, p, a)
+	if err == nil {
+		err = m.uncontested(ctx, a)
+	}
+	if errors.Is(err, ErrMissing) || errors.Is(err, errHolder) {
+		return "", true, nil
+	}
+	return holder, false, err
+}
+
 func (m *Manager) checkAddressReview(ctx context.Context, r revision.CloudResolve) (func(*store.Tx) error, error) {
 	a, err := m.asset(ctx, r.Receipt)
 	if err != nil || a.Kind != string(cloud.EntryKind) || a.Provider != DigitalOcean || a.Version != r.Version || store.HistoricalEntry(a.State) {
 		return nil, revision.ErrStale
 	}
-	if !r.KeepAddress {
-		_, _, p, err := m.addressClient(ctx, a.Account)
+	_, _, p, err := m.addressClient(ctx, a.Account)
+	if err != nil {
+		return nil, err
+	}
+	if r.RemoveAddress || r.AcceptHolder != "" {
+		holder, releaseOnly, err := m.removalHolder(ctx, p, a)
+		if err != nil || releaseOnly != r.ReleaseOnly || releaseOnly && !r.KeepAddress {
+			return nil, fault.New(revision.ErrStale, "Dockwell can't verify %s. Keep it at DigitalOcean instead", a.ProviderKey)
+		}
+		if r.AcceptHolder != "" {
+			if a.State != stateReview || holder != r.AcceptHolder || !m.acceptable(ctx, a, holder) {
+				return nil, fault.New(revision.ErrStale, "the reserved IP holder changed or is no longer eligible. Review a new plan")
+			}
+		} else if holder != r.ObservedHolder || holder != "" && holder != a.Configured && a.State != stateReview {
+			return nil, fault.New(revision.ErrStale, "the reserved IP moved. Review its holder or keep it at DigitalOcean")
+		}
+	} else {
+		if a.State != stateUnsure || a.ProviderKey != "" {
+			return nil, revision.ErrStale
+		}
+		found, err := m.candidates(ctx, p, a)
 		if err != nil {
 			return nil, err
 		}
-		if r.RemoveAddress || r.AcceptHolder != "" {
-			_, holder, err := m.readAddress(ctx, p, a)
-			if err != nil || m.uncontested(ctx, a) != nil {
-				return nil, fault.New(revision.ErrStale, "Dockwell can't verify %s. Keep it at DigitalOcean instead", a.ProviderKey)
-			}
-			if r.AcceptHolder != "" {
-				if a.State != stateReview || holder != r.AcceptHolder || !m.acceptable(ctx, a, holder) {
-					return nil, fault.New(revision.ErrStale, "the reserved IP holder changed or is no longer eligible. Review a new plan")
-				}
-			} else if holder != r.ObservedHolder || holder != "" && holder != a.Configured && a.State != stateReview {
-				return nil, fault.New(revision.ErrStale, "the reserved IP moved. Review its holder or keep it at DigitalOcean")
-			}
-		} else {
-			if a.State != stateUnsure || a.ProviderKey != "" {
-				return nil, revision.ErrStale
-			}
-			found, err := m.candidates(ctx, p, a)
-			if err != nil {
-				return nil, err
-			}
-			if !slices.Equal(candidateIDs(found), r.Shown) {
-				return nil, revision.ErrStale
-			}
+		if !slices.Equal(candidateIDs(found), r.Shown) {
+			return nil, revision.ErrStale
 		}
 	}
 	return func(tx *store.Tx) error {
@@ -150,7 +174,7 @@ func (m *Manager) checkAddressReview(ctx context.Context, r revision.CloudResolv
 		case r.RemoveAddress:
 			// Pin the holder the admin just reviewed for removal. This is
 			// the last actual read, never an assignment destination.
-			if !r.KeepAddress {
+			if !r.ReleaseOnly {
 				a.Configured = r.ObservedHolder
 			}
 		default:
@@ -158,7 +182,7 @@ func (m *Manager) checkAddressReview(ctx context.Context, r revision.CloudResolv
 				if !slices.Contains(r.Shown, ip) {
 					return revision.ErrStale
 				}
-				if err := unclaimedIPIn(ctx, tx, ip); err != nil {
+				if err := unclaimedIPIn(ctx, tx, a.Account, ip); err != nil {
 					return err
 				}
 			}
@@ -176,18 +200,19 @@ func (m *Manager) checkAddressReview(ctx context.Context, r revision.CloudResolv
 }
 
 func (m *Manager) deleteCandidates(ctx context.Context, p Addresses, a store.CloudAsset) error {
-	if a.State != stateDeleting || a.ProviderKey != "" {
+	if a.State != stateDeleting && a.State != stateConfirming || a.ProviderKey != "" {
 		return revision.ErrStale
 	}
 	pending := ids(a.PendingDelete)
 	for len(pending) > 0 {
-		if err := m.deleteIP(ctx, p, &a, pending[0], true); err != nil {
+		if err := m.vacateIP(ctx, p, &a, pending[0], true, false); err != nil {
 			if a.FailedAt.IsZero() {
 				a.FailedAt = time.Now()
 				_ = m.saveAddress(context.WithoutCancel(ctx), &a)
 			}
 			return errors.Join(err, revision.ErrCloudCleanup)
 		}
+		a.State = stateDeleting
 		pending = pending[1:]
 		a.PendingDelete = strings.Join(pending, ",")
 		if len(pending) > 0 {
@@ -219,7 +244,7 @@ func (m *Manager) searchAddresses(ctx context.Context, now time.Time) {
 				continue
 			}
 		}
-		if a.State != stateDeleting && !a.EntryRetired() && (a.State != stateUnsure || now.Sub(a.AttemptedAt) > searchFor) {
+		if a.State != stateDeleting && a.State != stateConfirming && !a.EntryRetired() && (a.State != stateUnsure || now.Sub(a.AttemptedAt) > searchFor) {
 			continue
 		}
 		_, _, p, err := m.addressClient(ctx, a.Account)
@@ -235,7 +260,7 @@ func (m *Manager) searchAddresses(ctx context.Context, now time.Time) {
 				a.State, a.ProviderClaim, a.Configured = stateClosed, "", ""
 				m.putIf(ctx, a)
 			}
-		case a.State == stateDeleting:
+		case a.State == stateDeleting || a.State == stateConfirming && a.ProviderKey == "":
 			claim := make(chan struct{})
 			if _, busy := m.entryOperations.LoadOrStore(a.ResourceID, claim); busy {
 				continue
@@ -299,7 +324,10 @@ func (m *Manager) reviewAddresses(ctx context.Context, out *api.ListCloudReviewR
 			item.Failure = "Review deletion of " + a.ProviderKey + " at DigitalOcean."
 		case a.State == stateReview:
 			item.Failure = "Review " + a.ProviderKey + " in Traffic path."
-		case a.State == stateDeleting:
+		case a.State == stateDeleting || a.State == stateConfirming:
+			if a.ProviderKey != "" {
+				item.Deleting = []string{a.ProviderKey}
+			}
 			item.Failure = "DigitalOcean hasn't confirmed deletion."
 		case a.State == stateUnsure:
 			_, _, p, err := m.addressClient(ctx, a.Account)
