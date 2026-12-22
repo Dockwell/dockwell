@@ -49,6 +49,8 @@ type DB struct {
 	dialect *dialect
 	// where is the store's location for messages, without secrets.
 	where string
+	// Only SQLite caches statements here. pgx already caches them.
+	readStatements, writeStatements *statementCache
 	// recorded fires when a write that recorded an audit event commits.
 	recorded signal
 	// opener opens a sealed spec for what reads one directly (Tx.Open).
@@ -138,7 +140,7 @@ func Open(ctx context.Context, location string) (*DB, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return fenceCommittedUndo(ctx, db)
+	return finishOpen(ctx, db)
 }
 
 // OpenExisting opens the store at location as it is, for a command that
@@ -169,12 +171,12 @@ func OpenExisting(ctx context.Context, location string) (*DB, error) {
 		return nil, &SchemaError{Where: db.where, Database: have, Binary: want}
 	}
 	db.checkUndoOnWrite = true
-	return fenceCommittedUndo(ctx, db)
+	return finishOpen(ctx, db)
 }
 
-// fenceCommittedUndo makes commands that open a stopped receiver observe its
-// durable undo decision, even when the filesystem marker could not be written.
-func fenceCommittedUndo(ctx context.Context, db *DB) (*DB, error) {
+// finishOpen observes a stopped receiver's durable undo decision before
+// enabling the SQLite statement cache.
+func finishOpen(ctx context.Context, db *DB) (*DB, error) {
 	var stopped int
 	err := db.read.QueryRowContext(ctx, controlUndoExists).Scan(&stopped)
 	switch {
@@ -183,6 +185,12 @@ func fenceCommittedUndo(ctx context.Context, db *DB) (*DB, error) {
 	case !errors.Is(err, sql.ErrNoRows):
 		_ = db.Close()
 		return nil, err
+	}
+	// Open has finished migrating and OpenExisting has verified the schema.
+	// A store used to migrate a database never runs with a live cache.
+	if db.Backend() == SQLite {
+		db.readStatements = &statementCache{}
+		db.writeStatements = &statementCache{}
 	}
 	return db, nil
 }
@@ -354,15 +362,17 @@ func (db *DB) About(ctx context.Context) (About, error) {
 
 // Close closes both pools.
 func (db *DB) Close() error {
-	return errors.Join(db.write.Close(), db.read.Close())
+	return errors.Join(db.writeStatements.close(), db.readStatements.close(), db.write.Close(), db.read.Close())
 }
 
 // Tx is a transaction. Its methods are the store's queries.
 type Tx struct {
-	exportErr error
-	tx        *sql.Tx
-	dialect   *dialect
-	db        *DB
+	exportErr      error
+	statements     *statementCache
+	statementInUse atomic.Uint32
+	tx             *sql.Tx
+	dialect        *dialect
+	db             *DB
 	// recorded is set once a write records an audit event; nil in a read.
 	recorded *bool
 	// opener is the DB's, when it has one.
@@ -379,17 +389,44 @@ func (t *Tx) Open(ctx context.Context, at SpecAt, stored []byte) ([]byte, error)
 	return t.opener.Open(ctx, t, at, stored)
 }
 
+func (t *Tx) statement(ctx context.Context, query string, args int) (*sql.Stmt, uint32) {
+	if t.statements == nil {
+		return nil, 0
+	}
+	stmt, bit := t.statements.find(query, args)
+	if stmt == nil {
+		return nil, 0
+	}
+	// A SQLite VM cannot run again while rows from its last run are open.
+	// Keep one cached cursor per statement in this transaction. A second
+	// call can still use an independent cursor through the direct path.
+	if t.statementInUse.Or(bit)&bit != 0 {
+		return nil, 0
+	}
+	return t.tx.StmtContext(ctx, stmt), bit
+}
+
 func (t *Tx) exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if stmt, bit := t.statement(ctx, query, len(args)); stmt != nil {
+		defer t.statementInUse.And(^bit)
+		return stmt.ExecContext(ctx, args...)
+	}
 	return t.tx.ExecContext(ctx, t.dialect.rebind(query), args...)
 }
 
 func (t *Tx) query(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	counted(ctx)
+	if stmt, _ := t.statement(ctx, query, len(args)); stmt != nil {
+		return stmt.QueryContext(ctx, args...)
+	}
 	return t.tx.QueryContext(ctx, t.dialect.rebind(query), args...)
 }
 
 func (t *Tx) queryRow(ctx context.Context, query string, args ...any) *sql.Row {
 	counted(ctx)
+	if stmt, _ := t.statement(ctx, query, len(args)); stmt != nil {
+		return stmt.QueryRowContext(ctx, args...)
+	}
 	return t.tx.QueryRowContext(ctx, t.dialect.rebind(query), args...)
 }
 
@@ -423,12 +460,13 @@ func (t *Tx) insert(ctx context.Context, query string, args ...any) error {
 // View runs fn in a read-only transaction, which sees one snapshot of the
 // store throughout.
 func (db *DB) View(ctx context.Context, fn func(*Tx) error) error {
+	db.readStatements.prepare(ctx, db.read)
 	tx, err := db.read.BeginTx(ctx, db.dialect.readOptions)
 	if err != nil {
 		return fmt.Errorf("can't begin a read: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	return fn(&Tx{tx: tx, dialect: db.dialect, db: db, opener: db.openerNow()})
+	return fn(&Tx{tx: tx, dialect: db.dialect, db: db, statements: db.readStatements, opener: db.openerNow()})
 }
 
 // Update runs fn in a write transaction and commits it if fn returns nil.
@@ -443,7 +481,7 @@ func (db *DB) Update(ctx context.Context, fn func(*Tx) error) error {
 func (db *DB) writeTx(ctx context.Context, fn func(*Tx) error) error {
 	var recorded bool
 	err := db.update(ctx, func(tx *sql.Tx) error {
-		t := &Tx{tx: tx, dialect: db.dialect, db: db, recorded: &recorded, opener: db.openerNow()}
+		t := &Tx{tx: tx, dialect: db.dialect, db: db, statements: db.writeStatements, recorded: &recorded, opener: db.openerNow()}
 		if err := fn(t); err != nil {
 			return err
 		}
@@ -463,6 +501,7 @@ func (db *DB) update(ctx context.Context, fn func(*sql.Tx) error) error {
 			return *why
 		}
 	}
+	db.writeStatements.prepare(ctx, db.write)
 	tx, err := db.write.BeginTx(ctx, nil)
 	if err != nil {
 		return stopped(ctx, fmt.Errorf("can't begin a write: %w", err))
