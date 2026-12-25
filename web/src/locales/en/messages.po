@@ -13012,6 +13012,12 @@ msgstr "{database} dump"
 msgid "Back to catalog"
 msgstr "Back to catalog"
 
+msgid "<0>amd64</0> and <1>arm64</1>"
+msgstr "<0>amd64</0> and <1>arm64</1>"
+
+msgid "<0>{archList}</0> alone"
+msgstr "<0>{archList}</0> alone"
+
 msgid "About {app}"
 msgstr "About {app}"
 
@@ -13020,6 +13026,12 @@ msgstr "App information"
 
 msgid "Built into Dockwell"
 msgstr "Built into Dockwell"
+
+msgid "Can't run on your servers"
+msgstr "Can't run on your servers"
+
+msgid "Can't run on {onlyName}"
+msgstr "Can't run on {onlyName}"
 
 msgid "Catalog to install from"
 msgstr "Catalog to install from"
@@ -13071,6 +13083,9 @@ msgstr "Install {app}"
 msgid "Licence"
 msgstr "Licence"
 
+msgid "Not on {unfitNames}"
+msgstr "Not on {unfitNames}"
+
 msgid "Not tested by Dockwell"
 msgstr "Not tested by Dockwell"
 
@@ -13100,6 +13115,12 @@ msgstr "Pick one"
 
 msgid "Reading this app"
 msgstr "Reading this app"
+
+msgid "Runs on {archList} alone, and your servers are {serverArchs}."
+msgstr "Runs on {archList} alone, and your servers are {serverArchs}."
+
+msgid "Runs on {archList} alone, and {onlyName} is {serverArchs}."
+msgstr "Runs on {archList} alone, and {onlyName} is {serverArchs}."
 
 msgid "Screens may vary by version"
 msgstr "Screens may vary by version"
@@ -13132,9 +13153,16 @@ msgstr "You review the plan before anything runs."
 msgid "Your installations"
 msgstr "Your installations"
 
+msgid "or"
+msgstr "or"
+
 #. placeholder {0}: installs.length
 msgid "{0, plural, one {# installation} other {# installations}}"
 msgstr "{0, plural, one {# installation} other {# installations}}"
+
+#. placeholder {0}: fit.unfit.length
+msgid "{0, plural, one {Not on # of your servers} other {Not on # of your servers}}"
+msgstr "{0, plural, one {Not on # of your servers} other {Not on # of your servers}}"
 
 msgid "By name"
 msgstr "By name"
@@ -13176,6 +13204,9 @@ msgstr "No app here has <0>{typed}</0> in its name or what it does."
 msgid "No app here yet"
 msgstr "No app here yet"
 
+msgid "No {archList} server"
+msgstr "No {archList} server"
+
 msgid "Not listed? Deploy any image or Compose file as an app. <0>New app</0>"
 msgstr "Not listed? Deploy any image or Compose file as an app. <0>New app</0>"
 
@@ -13194,6 +13225,9 @@ msgstr "Popular first"
 
 msgid "Read apps from a catalog in a Git repository too. <0>Sources</0>"
 msgstr "Read apps from a catalog in a Git repository too. <0>Sources</0>"
+
+msgid "Runs on {archList} alone"
+msgstr "Runs on {archList} alone"
 
 msgid "Search apps"
 msgstr "Search apps"
@@ -13612,9 +13646,6 @@ msgstr "capability"
 
 msgid "group"
 msgstr "group"
-
-msgid "or"
-msgstr "or"
 
 msgid "reaches"
 msgstr "reaches"

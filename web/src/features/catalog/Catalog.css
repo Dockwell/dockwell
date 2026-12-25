@@ -325,6 +325,25 @@
   flex: none;
 }
 
+/* A limited app's architecture fit on a card: quiet muted line when some servers fit, warning with a triangle when none does (ADR 0102). */
+.catalog-card-arch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--ink-muted);
+  line-height: 16px;
+}
+
+.catalog-card-arch.is-unfit {
+  color: var(--warning);
+  font-weight: 500;
+}
+
+.catalog-card-arch > svg {
+  flex: none;
+}
+
 .catalog-note {
   margin: 0;
   color: var(--ink-muted);
@@ -487,6 +506,14 @@
   margin: 0;
   font-size: 14px;
   overflow-wrap: anywhere;
+}
+
+.catalog-fact-note {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .catalog-detail-layout {

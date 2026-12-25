@@ -32,6 +32,7 @@ A fleet may run amd64 and arm64 servers side by side. Such an app runs on any am
 
 ### The panel
 
+- **Catalog cards and app pages** surface architecture limits before Install is opened: every app page shows a "Runs on" fact (both architectures when the list is empty, or the limited architecture alone), adds a quiet note naming unfit servers when only some fit, and shows a warning callout near the top when every server has reported and none fits (keeping Install reachable). Catalog cards stay unchanged for apps that run on both or fit every server, and show a small quiet marker only when an app is limited and at least one server can't run it, reading differently where no server fits than where some do; while servers are loading, empty, or unreported, nothing is claimed about the fleet.
 - **The install form** offers only the servers the app runs on: a server of another architecture shows it beside its name, one that hasn't said shows "Architecture not known yet", and neither can be chosen. A line under the servers says "Runs on amd64 alone."
 - **Where no server can take it,** one alone or a whole fleet, the form says why, plans nothing, and offers Add server, which opens over the form, so the new server is offered there once its agent reports (#771).
 - **Removing a server** offers to move its apps only to a server each of them runs on, with the reason beside the others; where none fits, moving them isn't offered, saying why (#771). No picker in the panel moves an existing app between servers otherwise.
