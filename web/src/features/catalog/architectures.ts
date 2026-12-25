@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /** The CPU architectures Dockwell's agent runs on (ADR 0102). */
-export const ARCHITECTURES = ["amd64", "arm64"] as const;
+const ARCHITECTURES = ["amd64", "arm64"] as const;
 
 /** A server as the fleet has it, for what its agent says of its CPU. */
 interface Reported {
@@ -16,11 +16,6 @@ export interface NamedServer extends Reported {
 /** Whether an app is limited to fewer architectures than Dockwell's agent runs on (ADR 0102). */
 export function isLimited(runsOn: readonly string[]): boolean {
   return runsOn.length > 0 && ARCHITECTURES.some((arch) => !runsOn.includes(arch));
-}
-
-/** The architectures an app runs on: both when its catalog leaves the list empty (ADR 0102). */
-export function runsOnArchitectures(runsOn: readonly string[]): readonly string[] {
-  return isLimited(runsOn) ? runsOn : ARCHITECTURES;
 }
 
 /**

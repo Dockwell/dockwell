@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { ARCHITECTURES, fleetFit, isLimited, runsOnArchitectures, unfitOn } from "./architectures";
+import { fleetFit, isLimited, unfitOn } from "./architectures";
 
 describe("unfitOn", () => {
   it("lets an app that names no architecture run anywhere", () => {
@@ -17,17 +17,14 @@ describe("unfitOn", () => {
   });
 });
 
-describe("isLimited and runsOnArchitectures", () => {
+describe("isLimited", () => {
   it("treats empty or both architectures as unlimited", () => {
     expect(isLimited([])).toBe(false);
     expect(isLimited(["amd64", "arm64"])).toBe(false);
-    expect(runsOnArchitectures([])).toEqual(ARCHITECTURES);
-    expect(runsOnArchitectures(["amd64", "arm64"])).toEqual(ARCHITECTURES);
   });
   it("keeps a limited app's own architectures", () => {
     expect(isLimited(["amd64"])).toBe(true);
     expect(isLimited(["arm64"])).toBe(true);
-    expect(runsOnArchitectures(["amd64"])).toEqual(["amd64"]);
   });
 });
 
