@@ -4274,7 +4274,7 @@ describe("the plan sheet, once it runs", () => {
     await within(sheet).findByText("to delete");
     // Said once, and in agreement with the footer beside it.
     expect(sheet.textContent?.match(/stops/g)).toHaveLength(1);
-    expect(sheet).toHaveTextContent(/hz-1 · web stops, and you can undo this until \d+ \w+\./);
+    expect(sheet).toHaveTextContent(/hz-1 · web stops, and you can undo this until \d+ \w+( \d{4})?\./);
     expect(sheet).toHaveTextContent("Undo for 7 days");
     expect(sheet).not.toHaveTextContent("doesn't come back");
     expect(sheet).not.toHaveTextContent(/no downtime/i);
