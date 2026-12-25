@@ -128,8 +128,9 @@ it("uses the catalog's Chinese summary and Dockwell's translated port label in t
       "/catalog/wordpress/install",
       api(undefined, { getCatalogEntry: () => ({ entry, project: "wordpress", values: { PORT: "8085" } }) }),
     );
-    expect(await screen.findByText("使用主题和插件搭建网站与博客")).toBeVisible();
-    expect(await screen.findByText("此服务器上的端口")).toBeVisible();
+    const sheet = await screen.findByRole("dialog", { name: "安装 WordPress" });
+    expect(await within(sheet).findByText("使用主题和插件搭建网站与博客")).toBeVisible();
+    expect(await within(sheet).findByText("此服务器上的端口")).toBeVisible();
   } finally {
     await activateLocale("en");
   }

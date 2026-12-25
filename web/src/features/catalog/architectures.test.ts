@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { unfitOn } from "./architectures";
+import { fleetFit, isLimited, unfitOn } from "./architectures";
 
 describe("unfitOn", () => {
   it("lets an app that names no architecture run anywhere", () => {
@@ -14,5 +14,113 @@ describe("unfitOn", () => {
     expect(unfitOn(["amd64"], { architecture: "arm64" })).toBe("arm64");
     expect(unfitOn(["amd64"], { architecture: "" })).toBe("unknown");
     expect(unfitOn(["amd64"], {})).toBe("unknown");
+  });
+});
+
+describe("isLimited", () => {
+  it("treats empty or both architectures as unlimited", () => {
+    expect(isLimited([])).toBe(false);
+    expect(isLimited(["amd64", "arm64"])).toBe(false);
+  });
+  it("keeps a limited app's own architectures", () => {
+    expect(isLimited(["amd64"])).toBe(true);
+    expect(isLimited(["arm64"])).toBe(true);
+  });
+});
+
+describe("fleetFit", () => {
+  it("claims nothing when an app runs on both, or servers are loading or empty", () => {
+    expect(fleetFit([], [{ name: "pi-1", architecture: "arm64" }])).toBeUndefined();
+    expect(fleetFit(["amd64", "arm64"], [{ name: "pi-1", architecture: "arm64" }])).toBeUndefined();
+    expect(fleetFit(["amd64"], undefined)).toBeUndefined();
+    expect(fleetFit(["amd64"], [])).toBeUndefined();
+  });
+
+  it("reports all when every server reported and fits", () => {
+    expect(
+      fleetFit(
+        ["amd64"],
+        [
+          { name: "hz-1", architecture: "amd64" },
+          { name: "hz-2", architecture: "amd64" },
+        ],
+      ),
+    ).toEqual({
+      kind: "all",
+      fit: [
+        { name: "hz-1", architecture: "amd64" },
+        { name: "hz-2", architecture: "amd64" },
+      ],
+      unfit: [],
+      unfitArchitectures: [],
+      unreported: [],
+    });
+  });
+
+  it("reports some when at least one fits and at least one does not", () => {
+    expect(
+      fleetFit(
+        ["amd64"],
+        [
+          { name: "hz-1", architecture: "amd64" },
+          { name: "pi-1", architecture: "arm64" },
+        ],
+      ),
+    ).toEqual({
+      kind: "some",
+      fit: [{ name: "hz-1", architecture: "amd64" }],
+      unfit: [{ name: "pi-1", architecture: "arm64" }],
+      unfitArchitectures: ["arm64"],
+      unreported: [],
+    });
+  });
+
+  it("reports none only when every server reported and none fits", () => {
+    expect(
+      fleetFit(
+        ["amd64"],
+        [
+          { name: "pi-1", architecture: "arm64" },
+          { name: "pi-2", architecture: "arm64" },
+        ],
+      ),
+    ).toEqual({
+      kind: "none",
+      fit: [],
+      unfit: [
+        { name: "pi-1", architecture: "arm64" },
+        { name: "pi-2", architecture: "arm64" },
+      ],
+      unfitArchitectures: ["arm64"],
+      unreported: [],
+    });
+  });
+
+  it("claims nothing about unreported servers, and never reports none while one hasn't reported", () => {
+    expect(fleetFit(["amd64"], [{ name: "edge-1", architecture: "" }])).toBeUndefined();
+    expect(
+      fleetFit(
+        ["amd64"],
+        [
+          { name: "hz-1", architecture: "amd64" },
+          { name: "edge-1", architecture: "" },
+        ],
+      ),
+    ).toBeUndefined();
+    expect(
+      fleetFit(
+        ["amd64"],
+        [
+          { name: "pi-1", architecture: "arm64" },
+          { name: "edge-1", architecture: "" },
+        ],
+      ),
+    ).toEqual({
+      kind: "some",
+      fit: [],
+      unfit: [{ name: "pi-1", architecture: "arm64" }],
+      unfitArchitectures: ["arm64"],
+      unreported: [{ name: "edge-1", architecture: "" }],
+    });
   });
 });

@@ -30,9 +30,11 @@ import { RouterButtonLink } from "../../lib/links";
 import { nameOf } from "../apps/app";
 import { useAllDomains } from "../apps/domains";
 import { useServices } from "../apps/useServices";
+import { useFleetView } from "../servers/useFleet";
 import { EmptyState } from "../shell/EmptyState";
 import { useListSearchShortcut } from "../shell/ListTools";
 import { Page } from "../shell/Page";
+import { type FleetFit, fleetFit } from "./architectures";
 import { AppIcon } from "./media";
 import { useOwnerWords } from "./Owner";
 import { RepositoryMark, StoreMark } from "./Stores";
@@ -68,6 +70,7 @@ export interface CatalogPageProps {
 export function CatalogPage({ search = {}, onSearch, children }: CatalogPageProps) {
   const { t, i18n } = useLingui();
   const searchInput = useListSearchShortcut();
+  const { servers } = useFleetView();
   const origins = useOrigins();
   const sources = origins.data?.sources ?? [];
   // The catalog the grid is narrowed to, by its source's name, as a source's card links to it.
@@ -398,6 +401,7 @@ export function CatalogPage({ search = {}, onSearch, children }: CatalogPageProp
                       : also.get(entry.id)
                   }
                   named={named}
+                  fit={fleetFit(entry.architectures, servers)}
                   installs={(installs ?? []).filter((i) => installOf(i, entry.id, origins.origins, origins.also))}
                 />
               ))}
@@ -486,6 +490,7 @@ function Card({
   source,
   also,
   named,
+  fit,
   installs,
   search,
 }: {
@@ -500,11 +505,15 @@ function Card({
   also?: readonly string[] | undefined;
   /** How a person says a catalog, by its source's name. */
   named: (name: string) => string;
+  /** How a limited app fits the fleet's servers, when any server can't run it (ADR 0102). */
+  fit?: FleetFit | undefined;
   installs: readonly CatalogInstall[];
   search: CatalogSearch;
 }) {
   const { t, i18n } = useLingui();
   const list = (names: readonly string[]) => new Intl.ListFormat(i18n.locale, { type: "conjunction" }).format(names);
+  const or = t`or`;
+  const archList = entry.architectures.join(` ${or} `);
   const [first] = installs;
   const count = installs.length;
   const unavailable = useUpgradeUnavailable();
@@ -544,6 +553,17 @@ function Card({
       </span>
       <span className="catalog-card-summary">{words.summary}</span>
       <span className="catalog-card-end dw-card-footer">
+        {fit?.kind === "none" ? (
+          <span className="catalog-card-arch is-unfit">
+            <Glyph shape="triangle" size={10} />
+            <span>{t`No ${archList} server`}</span>
+          </span>
+        ) : fit?.kind === "some" ? (
+          <span className="catalog-card-arch">
+            <Icon name="cpu" size={12} />
+            <span>{t`Runs on ${archList} alone`}</span>
+          </span>
+        ) : null}
         {where ? (
           // Where it's reached, on a line of its own, so a long domain or server name
           // never crowds the version, its catalog or Open off the row under it.

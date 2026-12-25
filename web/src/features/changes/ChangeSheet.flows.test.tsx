@@ -700,7 +700,9 @@ describe("a website's own services", () => {
     show(aSiteChange(PlanAction.DELETE), {}, undefined, { websites: aWebsite().websites });
     const sheet = await screen.findByRole("dialog", { name: "Review plan" });
     await within(sheet).findByText("to delete");
-    await waitFor(() => expect(sheet).toHaveTextContent(/example\.com stops, and you can undo this until \d+ \w+\./));
+    await waitFor(() =>
+      expect(sheet).toHaveTextContent(/example\.com stops, and you can undo this until \d+ \w+( \d{4})?\./),
+    );
     expect(sheet).not.toHaveTextContent("2 apps stop");
   });
 
@@ -708,7 +710,7 @@ describe("a website's own services", () => {
     show(aSiteChange(PlanAction.DELETE));
     const sheet = await screen.findByRole("dialog", { name: "Review plan" });
     await within(sheet).findByText("to delete");
-    expect(sheet).toHaveTextContent(/2 apps stop, and you can undo this until \d+ \w+\./);
+    expect(sheet).toHaveTextContent(/2 apps stop, and you can undo this until \d+ \w+( \d{4})?\./);
   });
 
   it("count a database as a database, as the Projects list and the delete that opened it do", async () => {
@@ -717,14 +719,16 @@ describe("a website's own services", () => {
     const sheet = await screen.findByRole("dialog", { name: "Review plan" });
     await within(sheet).findByText("to delete");
     await waitFor(() =>
-      expect(sheet).toHaveTextContent(/1 app and 1 database stop, and you can undo this until \d+ \w+\./),
+      expect(sheet).toHaveTextContent(/1 app and 1 database stop, and you can undo this until \d+ \w+( \d{4})?\./),
     );
     unmount();
 
     const both = { listDatabases: () => ({ databases: [{ id: "res_php" }, { id: "res_web" }] }) };
     show(aSiteChange(PlanAction.DELETE), {}, undefined, { databases: both });
     const again = await screen.findByRole("dialog", { name: "Review plan" });
-    await waitFor(() => expect(again).toHaveTextContent(/2 databases stop, and you can undo this until \d+ \w+\./));
+    await waitFor(() =>
+      expect(again).toHaveTextContent(/2 databases stop, and you can undo this until \d+ \w+( \d{4})?\./),
+    );
   });
 });
 
@@ -755,7 +759,7 @@ describe("a delete says what stops and what stays", () => {
     show(aDelete({ volume: "pg-data" }));
     const sheet = await screen.findByRole("dialog", { name: "Review plan" });
     await within(sheet).findByText("to delete");
-    expect(sheet).toHaveTextContent(/web stops\. pg-data stays, and you can undo this until \d+ \w+\./);
+    expect(sheet).toHaveTextContent(/web stops\. pg-data stays, and you can undo this until \d+ \w+( \d{4})?\./);
     expect(sheet).not.toHaveTextContent("doesn't come back");
     expect([...(sheet.querySelector(".plan-lead")?.querySelectorAll("code") ?? [])].map((c) => c.textContent)).toEqual([
       "hz-1",

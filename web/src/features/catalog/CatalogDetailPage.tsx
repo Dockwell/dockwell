@@ -10,9 +10,11 @@ import type { ReactNode } from "react";
 
 import { sentence } from "../../lib/errors";
 import { RouterButtonLink } from "../../lib/links";
+import { useFleetView } from "../servers/useFleet";
 import { Page } from "../shell/Page";
 import { RefLink } from "../shell/RefLink";
 import { Facts, useEntryFacts } from "./access";
+import { fleetFit, isLimited } from "./architectures";
 import { CatalogBack } from "./CatalogBack";
 import { Markdown } from "./Markdown";
 import { AppIcon, AppScreenshot, projectLink } from "./media";
@@ -33,6 +35,7 @@ export function CatalogDetailPage({
 }) {
   const { t, i18n } = useLingui();
   const navigate = useNavigate();
+  const { servers, only } = useFleetView();
   // Where several catalogs have the app, the one it's read and installed from: the first, unless a person picked another.
   const got = useQuery(CatalogService.method.getCatalogEntry, { id, catalog: search.catalog ?? "" });
   const catalogs = got.data?.catalogs ?? [];
@@ -73,6 +76,21 @@ export function CatalogDetailPage({
       : f,
   );
   const app = entry?.name ?? id;
+  const runsOn = entry?.architectures ?? [];
+  const limited = isLimited(runsOn);
+  const fit = entry ? fleetFit(runsOn, servers) : undefined;
+  const or = t`or`;
+  const archList = runsOn.join(` ${or} `);
+  const list = (names: readonly string[]) => new Intl.ListFormat(i18n.locale, { type: "conjunction" }).format(names);
+  const onlyName = only?.name ?? "";
+  const serverArchs = fit ? list(fit.unfitArchitectures) : "";
+  const unfitNames = fit?.kind === "some" ? list(fit.unfit.map((s) => s.name)) : "";
+  const notOnWords =
+    fit?.kind === "some"
+      ? fit.unfit.length <= 2
+        ? t`Not on ${unfitNames}`
+        : plural(fit.unfit.length, { one: "Not on # of your servers", other: "Not on # of your servers" })
+      : undefined;
   const label = categoryLabel(entry?.category ?? "");
   const category = typeof label === "string" ? label : i18n._(label);
   const back = <CatalogBack search={search} />;
@@ -152,6 +170,13 @@ export function CatalogDetailPage({
             <AppIcon name={app} path={entry.icon} large />
             <p>{words.summary}</p>
           </div>
+          {fit?.kind === "none" ? (
+            <Callout tone="warning" title={only ? t`Can't run on ${onlyName}` : t`Can't run on your servers`}>
+              {only
+                ? t`Runs on ${archList} alone, and ${onlyName} is ${serverArchs}.`
+                : t`Runs on ${archList} alone, and your servers are ${serverArchs}.`}
+            </Callout>
+          ) : null}
           <dl className="catalog-facts">
             <div>
               <dt>
@@ -165,6 +190,28 @@ export function CatalogDetailPage({
               </dt>
               <dd>
                 <code>{entry.version}</code>
+              </dd>
+            </div>
+            <div>
+              <dt>
+                <Trans>Runs on</Trans>
+              </dt>
+              <dd>
+                {limited ? (
+                  <Trans>
+                    <code>{archList}</code> alone
+                  </Trans>
+                ) : (
+                  <Trans>
+                    <code>amd64</code> and <code>arm64</code>
+                  </Trans>
+                )}
+                {notOnWords ? (
+                  <>
+                    {" "}
+                    <span className="catalog-fact-note">{notOnWords}</span>
+                  </>
+                ) : null}
               </dd>
             </div>
             {entry.appLicense ? (

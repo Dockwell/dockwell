@@ -13007,6 +13007,12 @@ msgstr "{database} 转储"
 msgid "Back to catalog"
 msgstr "返回应用目录"
 
+msgid "<0>amd64</0> and <1>arm64</1>"
+msgstr "<0>amd64</0> 和 <1>arm64</1>"
+
+msgid "<0>{archList}</0> alone"
+msgstr "仅 <0>{archList}</0>"
+
 msgid "About {app}"
 msgstr "关于 {app}"
 
@@ -13015,6 +13021,12 @@ msgstr "应用信息"
 
 msgid "Built into Dockwell"
 msgstr "Dockwell 内置"
+
+msgid "Can't run on your servers"
+msgstr "无法在你的服务器上运行"
+
+msgid "Can't run on {onlyName}"
+msgstr "无法在 {onlyName} 上运行"
 
 msgid "Catalog to install from"
 msgstr "安装来源目录"
@@ -13066,6 +13078,9 @@ msgstr "安装 {app}"
 msgid "Licence"
 msgstr "许可证"
 
+msgid "Not on {unfitNames}"
+msgstr "不能运行在 {unfitNames} 上"
+
 msgid "Not tested by Dockwell"
 msgstr "未经 Dockwell 测试"
 
@@ -13095,6 +13110,12 @@ msgstr "选择一个"
 
 msgid "Reading this app"
 msgstr "正在读取此应用"
+
+msgid "Runs on {archList} alone, and your servers are {serverArchs}."
+msgstr "只能在 {archList} 上运行，而你的服务器都是 {serverArchs}。"
+
+msgid "Runs on {archList} alone, and {onlyName} is {serverArchs}."
+msgstr "只能在 {archList} 上运行，而 {onlyName} 是 {serverArchs}。"
 
 msgid "Screens may vary by version"
 msgstr "不同版本的界面可能有所差异"
@@ -13127,9 +13148,16 @@ msgstr "运行前，你会先审核变更计划。"
 msgid "Your installations"
 msgstr "你已安装的应用"
 
+msgid "or"
+msgstr "或"
+
 #. placeholder {0}: installs.length
 msgid "{0, plural, one {# installation} other {# installations}}"
 msgstr "{0, plural, other {# 个已安装实例}}"
+
+#. placeholder {0}: fit.unfit.length
+msgid "{0, plural, one {Not on # of your servers} other {Not on # of your servers}}"
+msgstr "{0, plural, other {不能运行在你的 # 台服务器上}}"
 
 msgid "By name"
 msgstr "按名称"
@@ -13171,6 +13199,9 @@ msgstr "没有应用的名称或用途中包含 <0>{typed}</0>。"
 msgid "No app here yet"
 msgstr "这里还没有应用"
 
+msgid "No {archList} server"
+msgstr "没有 {archList} 服务器"
+
 msgid "Not listed? Deploy any image or Compose file as an app. <0>New app</0>"
 msgstr "没有找到？可以把任意镜像或 Compose 文件部署为应用。<0>新建应用</0>"
 
@@ -13189,6 +13220,9 @@ msgstr "热门优先"
 
 msgid "Read apps from a catalog in a Git repository too. <0>Sources</0>"
 msgstr "也可以从 Git 仓库中的目录读取应用。<0>来源</0>"
+
+msgid "Runs on {archList} alone"
+msgstr "只能在 {archList} 上运行"
 
 msgid "Search apps"
 msgstr "搜索应用"
@@ -13607,9 +13641,6 @@ msgstr "能力"
 
 msgid "group"
 msgstr "用户组"
-
-msgid "or"
-msgstr "或"
 
 msgid "reaches"
 msgstr "可访问"

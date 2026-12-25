@@ -932,7 +932,7 @@ volumes:
   if (!(await button.evaluate((el) => el.classList.contains("dw-btn-danger")))) fail("Delete isn't the danger button");
   const deleteText = await sheetText(page);
   if (/no downtime|destroy/i.test(deleteText)) fail(`the delete plan reads: ${deleteText}`);
-  if (!/fixme stops, and you can undo this until \d+ \w+\./.test(deleteText)) {
+  if (!/fixme stops, and you can undo this until \d+ \w+( \d{4})?\./.test(deleteText)) {
     fail(`the delete plan reads: ${deleteText}`);
   }
   if (deleteText.includes("doesn't come back")) fail(`the delete plan contradicts its undo: ${deleteText}`);

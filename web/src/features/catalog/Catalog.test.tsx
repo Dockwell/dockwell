@@ -525,6 +525,7 @@ describe("An app's catalog page", () => {
     expect(screen.getByRole("link", { name: "Documentation" })).toHaveAttribute("href", postgres.documentation);
     expect(screen.getByRole("link", { name: "Source code" })).toHaveAttribute("href", postgres.appSource);
     expect(screen.getByRole("region", { name: "Included in this install" })).toHaveTextContent("postgres:17.11");
+    expect(container.querySelector("dl.catalog-facts")).toHaveTextContent("Runs onamd64 and arm64");
     await expectAccessible(container);
 
     await user.click(screen.getByRole("link", { name: "Install PostgreSQL" }));
